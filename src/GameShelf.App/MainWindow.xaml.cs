@@ -8,6 +8,7 @@ using GameShelf.App.Artwork;
 using Microsoft.Win32;
 using GameShelf.App.Discovery;
 using GameShelf.App.Hosting;
+using GameShelf.App.Launching;
 using GameShelf.App.Views;
 using GameShelf.Core.Catalog;
 using GameShelf.Core.Discovery;
@@ -29,12 +30,16 @@ public partial class MainWindow : Window
     private IReadOnlyDictionary<string, CachedGameArtwork> _cachedArtwork = new Dictionary<string, CachedGameArtwork>();
     private CancellationTokenSource? _artworkLoad;
     private ArtworkWindow? _artworkWindow;
+    private IGameLauncher? _launcher;
+    private readonly CancellationTokenSource _launchLifetime = new();
+    private bool _launching;
+    private string? _launchStatus;
 
     public MainWindow()
     {
         InitializeComponent();
         Loaded += MainWindow_Loaded;
-        Closed += (_, _) => { _artworkWindow?.Close(); _artworkLoad?.Cancel(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); };
+        Closed += (_, _) => { _launchLifetime.Cancel(); _artworkWindow?.Close(); _artworkLoad?.Cancel(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); };
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -50,6 +55,8 @@ public partial class MainWindow : Window
             var options = Application.Current as App;
             var manual = new ManualGameLibrarySource(Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameShelf", "manual-games.json"));
+            _launcher = new GameLauncher((id, token) => WindowsLibrarySources.FindAsync(id, manual,
+                options?.SteamRoots, options?.EpicManifestDirectories, token), new WindowsLaunchExecutor());
             _library = new LibraryController(WindowsLibrarySources.Create(manual, options?.SteamRoots, options?.EpicManifestDirectories), manual);
             _library.Changed += Library_StateChanged;
             await _library.RefreshAsync(options?.StartWithInstalledGames == true);
@@ -141,6 +148,7 @@ public partial class MainWindow : Window
     private void Library_StateChanged(object? sender, EventArgs e)
     {
         if (_library is null) return;
+        if (_library.IsRefreshing) _launchStatus = null;
         if (!ReferenceEquals(_displayedSnapshot, _library.Snapshot))
         {
             _displayedSnapshot = _library.Snapshot;
@@ -166,7 +174,7 @@ public partial class MainWindow : Window
 
     private void UpdateStatus()
     {
-        HostStatus.Text = $"{_host?.Status ?? "Preview mode"} · {_library?.Status ?? "no launching"}";
+        HostStatus.Text = $"{_host?.Status ?? "Preview mode"} · {_launchStatus ?? _library?.Status ?? "Demo data"}";
         HostStatus.ToolTip = HostStatus.Text;
     }
 
@@ -228,12 +236,25 @@ public partial class MainWindow : Window
         if (e.Key == Key.Escape) Close();
     }
 
-    private void Shelf_CaseInvoked(object? sender, GameEntry game)
+    private async void Shelf_CaseInvoked(object? sender, GameEntry game)
     {
-        MessageBox.Show(this,
-            game.IsDemo ? $"{game.Title} is a visual demo only. Game launching is planned for Phase 5."
-                : $"{game.Title}\n{game.Platform} · {game.Installation?.State}\nUse Artwork in the control window to choose images. Game launching is planned for Phase 5.",
-            "Game Shelf", MessageBoxButton.OK, MessageBoxImage.Information);
+        if (_launcher is null || _launching || _library?.IsRefreshing == true) return;
+        var current = _games.FirstOrDefault(entry => entry.Id == game.Id);
+        if (current is null) return;
+        _launching = true;
+        _launchStatus = current.IsDemo ? "Visual demo" : "Checking local launch target…";
+        UpdateStatus();
+        try
+        {
+            var result = await _launcher.LaunchAsync(current, _launchLifetime.Token);
+            if (_launchLifetime.IsCancellationRequested) return;
+            _launchStatus = result.Message;
+            UpdateStatus();
+            if (result.IsError || result.Outcome == LaunchOutcome.PreviewOnly)
+                MessageBox.Show(this, result.Message, result.IsError ? "Could not launch game" : "Game Shelf",
+                    MessageBoxButton.OK, result.IsError ? MessageBoxImage.Warning : MessageBoxImage.Information);
+        }
+        finally { _launching = false; }
     }
 
     private void Artwork_Click(object sender, RoutedEventArgs e)

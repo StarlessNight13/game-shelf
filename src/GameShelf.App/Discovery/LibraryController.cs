@@ -35,7 +35,7 @@ public sealed class LibraryController(GameLibraryCatalog installed, ManualGameLi
             UsesInstalledLibrary = useInstalledLibrary;
             var warnings = snapshot.Providers.Sum(p => p.Issues.Count(i => i.Severity != LibraryIssueSeverity.Information));
             Status = useInstalledLibrary
-                ? $"{snapshot.Games.Count} library entries · {warnings} warnings · no launching"
+                ? $"{snapshot.Games.Count} library entries · {warnings} warnings · click or Enter/Space to launch"
                 : $"{snapshot.Games.Count} demo cases · no launching";
         }
         catch (OperationCanceledException) when (scan.IsCancellationRequested)

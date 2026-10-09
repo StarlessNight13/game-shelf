@@ -45,7 +45,7 @@ public static class ShelfDesktopCapture {
  public static IntPtr FindDialog(uint process) {
   IntPtr found=IntPtr.Zero;
   EnumWindows((w,p)=> { uint id; GetWindowThreadProcessId(w,out id); var t=new StringBuilder(256); GetWindowText(w,t,256);
-   if (id==process && t.ToString()=="Preview mode") { found=w; return false; } return true;
+   if (id==process && t.ToString()=="Game Shelf" && ClassName(w)=="#32770") { found=w; return false; } return true;
   },IntPtr.Zero); return found;
  }
  public static IntPtr FindShelf(uint process) {

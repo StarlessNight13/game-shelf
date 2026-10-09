@@ -50,7 +50,7 @@
     <Border x:Name="DesktopInfo" Grid.Row="1" Background="#F012161E" CornerRadius="3"
             HorizontalAlignment="Stretch" MaxWidth="740" Margin="8,0" Visibility="Collapsed" Padding="12,8">
       <TextBlock Foreground="#B3BAC4" FontSize="12" TextWrapping="Wrap"
-                 Text="The shelf is on the desktop. Use Preview to bring it back here, or × to exit. Cases do not launch games yet."/>
+                 Text="The shelf is on the desktop. Click an installed game to launch it. Demo cases are visual previews. Use Preview to bring the shelf back here, or × to exit."/>
     </Border>
     <Border Grid.Row="2" Background="#E012161E" CornerRadius="2"
             HorizontalAlignment="Center" Padding="10,3" VerticalAlignment="Top">

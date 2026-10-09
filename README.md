@@ -6,9 +6,9 @@ A Windows desktop game shelf inspired by the physical DVD-case display in the [o
 
 ## Current state
 
-**Phase 4 is in progress.** The artwork picker supports explicit SteamGridDB searches and portrait-cover selection, separate local cover/spine images, protected API-key storage and persistent offline artwork. See the [Phase 4 plan and acceptance limits](docs/phases/PHASE-04.md). Opt-in [installed-library discovery](docs/phases/PHASE-03.md) retains its limited Steam/Epic/GDK/manual coverage.
+**Phase 5 is in progress.** Installed cases now request platform launches through validated local identities or saved manual executables, with repeat protection and actionable errors. See the [Phase 5 plan and acceptance limits](docs/phases/PHASE-05.md). The [Phase 4 artwork picker/cache](docs/phases/PHASE-04.md) and opt-in [installed-library discovery](docs/phases/PHASE-03.md) retain their documented acceptance limits.
 
-The default is still a normal, movable demo preview. The opt-in [desktop host](docs/phases/PHASE-02.md) has been checked on Windows 11 at 100% scaling; Windows 10, actual mixed DPI, Explorer restart and other lifecycle acceptance remain pending. Cases use marked placeholders until images are explicitly chosen; [Phase 1 visual acceptance](docs/phases/PHASE-01.md) remains open. Cases do **not** launch games. Startup and library refresh make no artwork network requests.
+The default is still a normal, movable demo preview. The opt-in [desktop host](docs/phases/PHASE-02.md) has been checked on Windows 11 at 100% scaling; Windows 10, actual mixed DPI, Explorer restart and other lifecycle acceptance remain pending. Cases use marked placeholders until images are explicitly chosen; [Phase 1 visual acceptance](docs/phases/PHASE-01.md) remains open. **Demo cases never launch programs.** Real game launch acceptance per platform remains pending; Windows process creation is checked with an owned test executable. Startup and library refresh make no artwork network requests.
 
 ## Requirements
 
@@ -30,6 +30,7 @@ Run checks:
 dotnet run --project tests/GameShelf.Core.SmokeTests -c Release
 dotnet run --project tests/GameShelf.Discovery.SmokeTests -c Release
 dotnet run --project tests/GameShelf.Artwork.SmokeTests -c Release
+dotnet run --project tests/GameShelf.Launching.SmokeTests -c Release
 dotnet run --project tests/GameShelf.App.SmokeTests -c Release
 dotnet run --project tests/GameShelf.Hosting.SmokeTests -c Release
 ```
@@ -42,7 +43,13 @@ Choose **Installed games** in the library picker, or start with:
 dotnet run --project src/GameShelf.App -- --installed
 ```
 
-**Refresh** rescans local sources; **Cancel** keeps the previous library. **Sources** shows counts, errors and coverage limits. Empty installed libraries stay empty. **Add .exe** verifies the header of a user-selected local executable and saves its entry to `%LOCALAPPDATA%\GameShelf\manual-games.json` using atomic replacement. Missing manual targets remain listed; corrupt storage is reported and preserved. Shortcuts, script files, DLLs and network paths are not accepted. No selected file is executed.
+**Refresh** rescans local sources; **Cancel** keeps the previous library. **Sources** shows counts, errors and coverage limits. Empty installed libraries stay empty. **Add .exe** verifies the header of a user-selected local executable and saves its entry to `%LOCALAPPDATA%\GameShelf\manual-games.json` using atomic replacement. Missing manual targets remain listed; corrupt storage is reported and preserved. Shortcuts, script files, DLLs, network paths, alternate data streams and paths through links/junctions are not accepted; choose the actual local executable path. Adding an entry does not run it.
+
+Click an installed case, or focus it with Tab and press **Enter/Space**, to request a launch in either the normal window or desktop shelf. The selected provider is read again locally before dispatch. Steam uses a positive numeric app ID; Epic requires namespace, catalog item and artifact IDs; supported Store/GDK games use a registered AUMID. Unknown or malformed identities fail with guidance to refresh or use the platform launcher. No manifest `LaunchCommand`, artwork URL or generic `LaunchTarget` is executed. Platform launchers may use their own saved game options and contact their services.
+
+Manual cases recheck the saved local `.exe` header, run it directly with its containing directory as the working directory, and pass no arguments. An argument editor is not implemented. Header validation is not signature verification; the selected executable can still be replaced between validation and process creation. Game Shelf does not request elevation or bypass launcher login, updates or ownership checks.
+
+The same game cannot dispatch again while validation is pending or for two seconds after the request completes. Held-key repeats are ignored. This protects against accidental input within one app instance; it does not track running games or coordinate separate instances. Closing the shelf cancels pending validation and leaves already launched programs running. A successful status means Windows accepted the request; it does not prove the game loaded. Missing/incomplete installations and unavailable registrations show actionable errors.
 
 Steam roots come from current-user/machine registry views; extra libraries come from `libraryfolders.vdf`. Epic data comes from the Windows common-application-data location, while individual game installations can be elsewhere. To override discovery locations (repeat either option for multiple roots):
 
@@ -50,7 +57,7 @@ Steam roots come from current-user/machine registry views; extra libraries come 
 dotnet run --project src/GameShelf.App -- --installed --steam-root "D:\Steam" --epic-manifests "D:\EpicData\Manifests"
 ```
 
-Steam manifests may include tools. Epic requires game-category metadata and excludes identifiable DLC/engine entries. Xbox/Store coverage is limited to current-user registered packages with readable `MicrosoftGame.config` and matching application IDs; legacy/protected/unregistered Game Pass games may be absent. No elevation or package permission changes are requested. See the phase plan for format and real-machine coverage. Discovery records are inert metadata, separate from future launching.
+Steam manifests may include tools. Epic requires game-category metadata and excludes identifiable DLC/engine entries. Xbox/Store coverage is limited to current-user registered packages with readable `MicrosoftGame.config` and matching application IDs; legacy/protected/unregistered Game Pass games may be absent. No elevation or package permission changes are requested. See the phase plan for format and real-machine coverage. Discovery records remain neutral metadata; the app's launch service revalidates local identities separately.
 
 Choose **Use desktop** to attach the shelf to Explorer, or start there explicitly:
 
@@ -103,6 +110,14 @@ dotnet run --project tests/GameShelf.App.SmokeTests -c Release -- --local-discov
 
 Discovery captures go to ignored `artifacts/phase-03/`. Temporary fixture files are deleted. The optional native probe reads current local libraries and tests cancellation of the fixed Store-package helper; its output contains counts rather than private paths/titles.
 
+Capture a missing synthetic launch target and check physical click, Enter and Space through the actual Windows error dialog:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Capture-Launching.ps1 -IsolateDesktop
+```
+
+Captures go to ignored `artifacts/phase-05/`. The helper invokes only its missing fixture, never an installed user game. The launch smoke suite tests native process creation using a temporary owned executable; no real game is started by CI.
+
 Check desktop hosting on an interactive Windows session:
 
 ```powershell
@@ -120,15 +135,18 @@ Without `--desktop`, the hosting check verifies native regions, icon exclusions 
 - `src/GameShelf.App/Discovery/` – Windows location/package adapters and library refresh controller
 - `src/GameShelf.Core/Artwork/` – neutral artwork matching/selection contract
 - `src/GameShelf.App/Artwork/` – explicit HTTP requests, validated cache, Windows credentials and picker
+- `src/GameShelf.App/Launching/` – fresh local launch validation, repeat protection and isolated Windows dispatch
 - `tests/GameShelf.Core.SmokeTests/` – dependency-free core smoke test
 - `tests/GameShelf.Discovery.SmokeTests/` – synthetic provider, aggregation, manual-storage and cancellation checks
 - `tests/GameShelf.Artwork.SmokeTests/` – HTTP/bounds/error/cancellation, cache/offline, native credentials and picker checks
+- `tests/GameShelf.Launching.SmokeTests/` – platform/identity/cancellation checks and owned native process creation
 - `tests/GameShelf.App.SmokeTests/` – Windows WPF animation, layout, focus and artwork checks
 - `src/GameShelf.App/Hosting/` – isolated Explorer detection, native regions, monitor placement and lifecycle handling
 - `tests/GameShelf.Hosting.SmokeTests/` – Windows native region/fallback checks and opt-in actual Explorer checks
 - `scripts/Capture-Preview.ps1` – actual Windows desktop screenshots and interaction checks
 - `scripts/Capture-Discovery.ps1` – fixture library screenshots and actual refresh/source-reporting checks
 - `scripts/Capture-Artwork.ps1` – owned artwork fixtures and actual Windows picker/shelf screenshots
+- `scripts/Capture-Launching.ps1` – missing synthetic target screenshots and actual click/Enter/Space error checks
 - `scripts/Capture-Desktop.ps1` – actual Explorer-hosted screenshots, input and runtime-switch checks
 - `docs/IMPLEMENTATION_PLAN.md` – ordered phases, risks, acceptance checks and visual reference
 - `AGENTS.md` – instructions for coding agents
