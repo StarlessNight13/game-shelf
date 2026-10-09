@@ -18,6 +18,38 @@ public partial class ShelfView : UserControl
 
     public event EventHandler<GameEntry>? CaseInvoked;
 
+    /// <summary>Visible face/scrollbar bounds in this view's DIPs, without transparent padding.</summary>
+    public IReadOnlyList<Rect> GetInteractiveBounds()
+    {
+        var bounds = new List<Rect>();
+        var presenter = FindDescendant<ScrollContentPresenter>(Viewport);
+        if (presenter is null || !IsLoaded) return bounds;
+        var viewport = presenter.TransformToAncestor(this).TransformBounds(new Rect(presenter.RenderSize));
+        foreach (var item in Cases.Items)
+        {
+            var gameCase = FindDescendantCase(Cases.ItemContainerGenerator.ContainerFromItem(item));
+            if (gameCase is null) continue;
+            var rect = gameCase.TransformToAncestor(this).TransformBounds(new Rect(gameCase.RenderSize));
+            rect.Intersect(viewport);
+            if (!rect.IsEmpty && rect.Width > 0 && rect.Height > 0) bounds.Add(rect);
+        }
+        var scrollbar = FindDescendant<System.Windows.Controls.Primitives.ScrollBar>(Viewport, bar => bar.IsVisible);
+        if (scrollbar is { IsVisible: true, ActualHeight: > 0, ActualWidth: > 0 })
+            bounds.Add(scrollbar.TransformToAncestor(this).TransformBounds(new Rect(scrollbar.RenderSize)));
+        return bounds;
+    }
+
+    private static T? FindDescendant<T>(DependencyObject element, Func<T, bool>? predicate = null) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+        {
+            var child = VisualTreeHelper.GetChild(element, i);
+            if (child is T match && (predicate is null || predicate(match))) return match;
+            if (FindDescendant(child, predicate) is T descendant) return descendant;
+        }
+        return null;
+    }
+
     public void SetGames(IReadOnlyList<GameEntry> games, string? artworkDirectory = null)
     {
         Activate(null);

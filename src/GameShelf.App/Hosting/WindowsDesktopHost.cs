@@ -1,0 +1,314 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using GameShelf.App.Presentation;
+using GameShelf.App.Views;
+
+namespace GameShelf.App.Hosting;
+
+/// <summary>Owns only the disposable shelf child; the normal control window survives shell failure.</summary>
+public sealed class WindowsDesktopHost : IDesktopHost
+{
+    private readonly Func<ShelfView> _createShelf;
+    private readonly Func<ExplorerDesktopSurface?> _findSurface;
+    private readonly Dispatcher _dispatcher;
+    private readonly HwndSource _notifications;
+    private readonly DispatcherTimer _refresh;
+    private readonly DesktopNative.WinEventCallback _shellEvent;
+    private readonly uint _taskbarCreated;
+    private nint _eventHook;
+    private DesktopShelfWindow? _desktop;
+    private ExplorerDesktopSurface? _surface;
+    private string? _monitorDevice;
+    private int _generation;
+    private bool _requestedDesktop, _disposed, _rebuild, _refreshing, _pendingRefresh;
+    private string _refreshReason = "Desktop changed";
+    private Task<Rect[]>? _iconQuery;
+    private ExplorerDesktopSurface? _iconQuerySurface;
+
+    public WindowsDesktopHost(Func<ShelfView> createShelf) : this(createShelf, ExplorerDesktopSurface.Find) { }
+
+    internal WindowsDesktopHost(Func<ShelfView> createShelf, Func<ExplorerDesktopSurface?> findSurface)
+    {
+        _createShelf = createShelf;
+        _findSurface = findSurface;
+        _dispatcher = Dispatcher.CurrentDispatcher;
+        _taskbarCreated = DesktopNative.RegisterWindowMessage("TaskbarCreated");
+        // A hidden top-level window receives broadcasts; message-only windows do not.
+        _notifications = new HwndSource(new HwndSourceParameters("Game Shelf shell notifications")
+        {
+            WindowStyle = unchecked((int)DesktopNative.WsPopup), Width = 0, Height = 0,
+            PositionX = -32000, PositionY = -32000
+        });
+        _notifications.AddHook(NotificationMessage);
+        _shellEvent = OnShellEvent;
+        _refresh = new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = TimeSpan.FromMilliseconds(300) };
+        _refresh.Tick += RefreshDesktop;
+        Monitors = DesktopNative.GetMonitors();
+    }
+
+    public DesktopHostMode Mode { get; private set; }
+    public string Status { get; private set; } = "Preview mode · demo data only";
+    public IReadOnlyList<DesktopMonitor> Monitors { get; private set; }
+    public event EventHandler? StateChanged;
+    internal nint NotificationHandle => _notifications.Handle;
+
+    public async Task SetModeAsync(DesktopHostMode mode, string? monitorDevice = null)
+    {
+        _dispatcher.VerifyAccess();
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var generation = ++_generation;
+        _requestedDesktop = mode == DesktopHostMode.Desktop;
+        _monitorDevice = monitorDevice ?? _monitorDevice;
+        _refresh.Stop();
+        _rebuild = false;
+        _pendingRefresh = false;
+        ReleaseDesktop();
+        Mode = DesktopHostMode.Preview;
+        if (!_requestedDesktop)
+        {
+            SetStatus("Preview mode · demo data only");
+            return;
+        }
+        SetStatus("Checking the Windows desktop…");
+        try { await AttachAsync(generation); }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            if (generation == _generation && !_disposed) FallBack(exception.Message);
+        }
+    }
+
+    private async Task AttachAsync(int generation)
+    {
+        Monitors = DesktopNative.GetMonitors();
+        var monitor = Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice) ?? Monitors.FirstOrDefault();
+        if (monitor is null) throw new InvalidOperationException("No usable monitor was found.");
+        _monitorDevice = monitor.DeviceName;
+        var surface = _findSurface() ?? throw new InvalidOperationException("Explorer's interactive desktop surface is unavailable.");
+        var icons = await ReadIconsAsync(surface);
+        if (!IsCurrent(generation)) return;
+        if (!surface.IsAlive) throw new InvalidOperationException("Explorer changed while attaching the shelf.");
+
+        DesktopShelfWindow? child = null;
+        try
+        {
+            // SetParent can reset the entire process DPI context on a mismatch.
+            // Create only the disposable child with the parent's existing context.
+            var parentContext = DesktopNative.GetWindowDpiAwarenessContext(surface.IconView);
+            var previousContext = DesktopNative.SetThreadDpiAwarenessContext(parentContext);
+            if (previousContext == 0) throw new Win32Exception("Could not match the desktop DPI context.");
+            try
+            {
+                child = new DesktopShelfWindow(_createShelf());
+                child.CreateHandle();
+            }
+            finally { DesktopNative.SetThreadDpiAwarenessContext(previousContext); }
+
+            if (!DesktopNative.AreDpiAwarenessContextsEqual(parentContext, DesktopNative.GetWindowDpiAwarenessContext(child.Handle)))
+                throw new InvalidOperationException("Desktop DPI contexts are incompatible; keeping Preview mode.");
+            DesktopNative.SetStyle(child.Handle, (DesktopNative.GetStyle(child.Handle) & ~DesktopNative.WsPopup) | DesktopNative.WsChild);
+            Marshal.SetLastPInvokeError(0);
+            var oldParent = DesktopNative.SetParent(child.Handle, surface.IconView);
+            var error = Marshal.GetLastPInvokeError();
+            if ((oldParent == 0 && error != 0) || DesktopNative.GetParent(child.Handle) != surface.IconView)
+                throw new Win32Exception(error, "Explorer could not host the shelf.");
+
+            Position(child, surface, monitor);
+            child.SetIconBounds(icons);
+            child.SurfaceLost += Child_SurfaceLost;
+            child.DesktopDpiChanged += Child_DpiChanged;
+            child.RegionFailed += Child_RegionFailed;
+            _desktop = child;
+            _surface = surface;
+            HookShell(surface.ProcessId);
+            child.Show();
+            child.UpdateLayout();
+            Position(child, surface, monitor); // Re-read DPI after moving to the target monitor.
+            child.SetIconBounds(icons);
+            Mode = DesktopHostMode.Desktop;
+            SetStatus($"Desktop mode on {monitor.DeviceName} · demo data only");
+            child = null; // Host now owns it.
+        }
+        finally { child?.Release(); }
+    }
+
+    private static void Position(DesktopShelfWindow child, ExplorerDesktopSurface surface, DesktopMonitor monitor)
+    {
+        var dpi = DesktopNative.GetDpiForWindow(child.Handle);
+        var scale = (dpi == 0 ? 96 : dpi) / 96.0;
+        var width = (int)Math.Min(1040 * scale, monitor.WorkArea.Width);
+        var height = (int)Math.Ceiling(child.Height * scale);
+        if (height + 12 * scale > monitor.WorkArea.Height) throw new InvalidOperationException("This monitor's work area is too short for the shelf.");
+        var point = new DesktopNative.NativePoint
+        {
+            X = (int)Math.Round(monitor.WorkArea.Left + (monitor.WorkArea.Width - width) / 2),
+            Y = (int)Math.Round(monitor.WorkArea.Bottom - (ShelfMetrics.ViewHeight + 12) * scale)
+        };
+        if (!DesktopNative.ScreenToClient(surface.IconView, ref point)) throw new Win32Exception("Could not map desktop coordinates.");
+        if (!DesktopNative.SetWindowPos(child.Handle, 0, point.X, point.Y, width, height, DesktopNative.PositionFlags))
+            throw new Win32Exception("Could not position the desktop shelf.");
+        if (!DesktopNative.GetWindowRect(surface.IconView, out var parentBounds)
+            || !DesktopNative.GetWindowRect(child.Handle, out var childBounds)
+            || !parentBounds.ToRect().Contains(childBounds.ToRect()))
+            throw new InvalidOperationException("Explorer's desktop surface does not cover this monitor.");
+    }
+
+    private async Task<Rect[]> ReadIconsAsync(ExplorerDesktopSurface surface)
+    {
+        // Reuse a pending query after timeout; never accumulate blocked UIA worker threads.
+        if (_iconQuery is null || _iconQuery.IsCompleted)
+        {
+            _iconQuerySurface = surface;
+            _iconQuery = Task.Run(surface.ReadIconBounds);
+        }
+        else if (_iconQuerySurface != surface)
+            throw new InvalidOperationException("The previous desktop icon provider is still unavailable.");
+        try { return await _iconQuery.WaitAsync(TimeSpan.FromSeconds(3)); }
+        catch (TimeoutException) { throw new InvalidOperationException("Desktop icons could not be checked in time; keeping Preview mode."); }
+    }
+
+    private void HookShell(uint processId)
+    {
+        UnhookShell();
+        _eventHook = DesktopNative.SetWinEventHook(DesktopNative.EventObjectCreate, DesktopNative.EventObjectLocationChange,
+            0, _shellEvent, processId, 0, 0); // WINEVENT_OUTOFCONTEXT, scoped to Explorer.
+        if (_eventHook == 0) throw new Win32Exception("Could not observe desktop changes safely.");
+    }
+
+    private void OnShellEvent(nint hook, uint eventId, nint window, int objectId, int childId, uint thread, uint time)
+    {
+        if (_disposed || !_requestedDesktop || window == 0 || _surface is not { } surface) return;
+        if (window != surface.Root && window != surface.IconView && window != surface.IconList) return;
+        // Ignore selection/focus churn; topology, visibility and icon geometry affect hosting.
+        if (eventId is not (0x8000 or 0x8001 or 0x8002 or 0x8003 or 0x800B)) return;
+        _dispatcher.BeginInvoke(() => ScheduleRefresh("Explorer desktop changed", !surface.IsAlive));
+    }
+
+    private nint NotificationMessage(nint window, int message, nint wParam, nint lParam, ref bool handled)
+    {
+        if (_taskbarCreated != 0 && message == _taskbarCreated) ScheduleRefresh("Explorer restarted", true);
+        if (message is 0x007E or 0x001A) ScheduleRefresh("Display or work area changed", true);
+        if (message == 0x0218 && wParam.ToInt64() is 7 or 18) ScheduleRefresh("Windows resumed", true);
+        return 0;
+    }
+
+    private void Child_SurfaceLost(object? sender, EventArgs e) => ScheduleRefresh("Desktop shelf surface was lost", true);
+    private void Child_DpiChanged(object? sender, EventArgs e) => ScheduleRefresh("Desktop DPI changed", true);
+    private void Child_RegionFailed(object? sender, EventArgs e)
+    {
+        _dispatcher.BeginInvoke(() =>
+        {
+            if (!_disposed && ReferenceEquals(sender, _desktop)) { ++_generation; FallBack("The shelf input region could not be updated safely."); }
+        });
+    }
+
+    private void ScheduleRefresh(string reason, bool rebuild)
+    {
+        if (_disposed) return;
+        if (!_requestedDesktop)
+        {
+            Monitors = DesktopNative.GetMonitors();
+            StateChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+        _rebuild |= rebuild;
+        _pendingRefresh = true;
+        _refreshReason = reason;
+        // One trailing update, with no timer running while the desktop is idle.
+        if (!_refresh.IsEnabled) _refresh.Start();
+    }
+
+    private async void RefreshDesktop(object? sender, EventArgs e)
+    {
+        _refresh.Stop();
+        if (_disposed || !_requestedDesktop || _refreshing) return;
+        _refreshing = true;
+        _pendingRefresh = false;
+        var generation = _generation;
+        try
+        {
+            var rebuild = _rebuild || _desktop is null || _surface is not { IsAlive: true };
+            _rebuild = false;
+            if (!rebuild && _surface is { } surface && _desktop is { } child)
+            {
+                var icons = await ReadIconsAsync(surface);
+                if (IsCurrent(generation) && ReferenceEquals(_desktop, child)) child.SetIconBounds(icons);
+                return;
+            }
+            ReleaseDesktop();
+            Mode = DesktopHostMode.Preview;
+            SetStatus(_refreshReason + "; checking the desktop…");
+            Exception? lastError = null;
+            for (var attempt = 0; attempt < 3 && IsCurrent(generation); attempt++)
+            {
+                if (attempt > 0) await Task.Delay(TimeSpan.FromMilliseconds(attempt * 1000));
+                if (!IsCurrent(generation)) return;
+                try { await AttachAsync(generation); return; }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    lastError = exception;
+                    ReleaseDesktop();
+                }
+            }
+            if (IsCurrent(generation)) FallBack(lastError?.Message ?? "The desktop could not be restored.");
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            if (IsCurrent(generation)) FallBack(exception.Message);
+        }
+        finally
+        {
+            _refreshing = false;
+            if ((_rebuild || _pendingRefresh) && _requestedDesktop && !_disposed) _refresh.Start();
+        }
+    }
+
+    private bool IsCurrent(int generation) => generation == _generation && _requestedDesktop && !_disposed;
+
+    private void FallBack(string reason)
+    {
+        _requestedDesktop = false;
+        _refresh.Stop();
+        ReleaseDesktop();
+        Mode = DesktopHostMode.Preview;
+        SetStatus("Preview fallback: " + reason);
+    }
+
+    private void SetStatus(string status) { Status = status; StateChanged?.Invoke(this, EventArgs.Empty); }
+
+    private void ReleaseDesktop()
+    {
+        UnhookShell();
+        var child = _desktop;
+        _desktop = null;
+        _surface = null;
+        if (child is null) return;
+        child.SurfaceLost -= Child_SurfaceLost;
+        child.DesktopDpiChanged -= Child_DpiChanged;
+        child.RegionFailed -= Child_RegionFailed;
+        child.Release();
+    }
+
+    private void UnhookShell()
+    {
+        if (_eventHook == 0) return;
+        DesktopNative.UnhookWinEvent(_eventHook);
+        _eventHook = 0;
+    }
+
+    public void Dispose()
+    {
+        _dispatcher.VerifyAccess();
+        if (_disposed) return;
+        _disposed = true;
+        _requestedDesktop = false;
+        ++_generation;
+        _refresh.Stop();
+        _refresh.Tick -= RefreshDesktop;
+        ReleaseDesktop();
+        _notifications.RemoveHook(NotificationMessage);
+        _notifications.Dispose();
+    }
+}

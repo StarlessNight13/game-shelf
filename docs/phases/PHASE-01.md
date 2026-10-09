@@ -6,6 +6,8 @@
 
 **Baseline:** `dda5aab` (preview scaffold); core records/source contract stay unchanged.
 
+**Handoff:** PR #1 was merged as `53da49e` on 2026-10-09. The user then explicitly requested Phase 2, superseding this plan's earlier instruction to wait before starting desktop hosting. The unchecked Phase 1 acceptance items below remain open; merging did not supply missing DPI/artwork evidence or a recorded checklist review.
+
 ## Reference measurements (2026-10-09)
 
 Source: [original Reddit post](https://www.reddit.com/r/desktops/comments/1x1h15n/gaming_focused_desktop/), video `6y1m9rehweuh1`. The highest exposed rendition is **1920 × 1036**, 19.52 s at 30 fps. Reference frames and video are local, ignored inspection artifacts; no third-party covers or wallpaper will be committed.
@@ -91,6 +93,6 @@ Remaining Phase 1 acceptance work:
 - Run the same checks/captures at **actual 125% and 150% Windows scaling**; both current monitors are at 100%. No transform/synthetic DPI output is claimed as that validation.
 - Match rights-cleared cover/spine art, palette, crop and shadow strength side-by-side with the source. Current placeholders prove geometry/interaction only.
 - Confirm source DPI, exact easing/fade timing, full idle row extent and placement without the preview controls. The preview intentionally retains its title/close/status controls.
-- Obtain acceptance-checklist review. Keep the Phase 1 PR as a draft until these checks are satisfied; do not start Phase 2.
+- Obtain acceptance-checklist review. PR #1 is merged; the user's explicit Phase 2 request allows that work to proceed while these Phase 1 checks remain open.
 
 Phase 1 is **in progress**, not complete.

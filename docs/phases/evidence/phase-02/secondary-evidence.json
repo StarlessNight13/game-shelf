@@ -1,0 +1,19 @@
+{
+    "Windows":  "10.0.26200.0",
+    "Dpi":  96,
+    "ParentClass":  "SHELLDLL_DefView",
+    "RootClass":  "Progman",
+    "MonitorIndex":  1,
+    "Left":  2360,
+    "Top":  542,
+    "WindowWidth":  1040,
+    "WindowHeight":  486,
+    "CaseCount":  8,
+    "IdleWidth":  50,
+    "IdleHeight":  430,
+    "DesktopIconCount":  1,
+    "HoverWidth":  294,
+    "HoverHeight":  442,
+    "Interaction":  "PASS: actual Explorer child, Show desktop toggle in both directions, stationary hover, full sweep, exit collapse, normal-window occlusion, transparent padding, inert physical click and runtime Preview switch",
+    "Capture":  "CopyFromScreen over a temporary neutral Explorer child; backdrop removed for input check"
+}

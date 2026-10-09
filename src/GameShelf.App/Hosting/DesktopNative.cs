@@ -1,0 +1,94 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows;
+
+namespace GameShelf.App.Hosting;
+
+internal static class DesktopNative
+{
+    internal const int GwlStyle = -16;
+    internal const long WsChild = 0x40000000, WsPopup = 0x80000000;
+    internal const uint PositionFlags = 0x0010 | 0x0020; // NOACTIVATE | FRAMECHANGED
+    internal const uint EventObjectCreate = 0x8000, EventObjectLocationChange = 0x800B;
+    internal delegate bool WindowCallback(nint window, nint parameter);
+    internal delegate bool MonitorCallback(nint monitor, nint dc, ref NativeRect rect, nint parameter);
+    internal delegate void WinEventCallback(nint hook, uint eventId, nint window, int objectId, int childId, uint thread, uint time);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeRect
+    {
+        internal int Left, Top, Right, Bottom;
+        internal readonly Rect ToRect() => new(Left, Top, Math.Max(0, Right - Left), Math.Max(0, Bottom - Top));
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativePoint { internal int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    internal struct MonitorInfo
+    {
+        internal int Size;
+        internal NativeRect Monitor, Work;
+        internal uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] internal string Device;
+    }
+
+    [DllImport("user32.dll")] internal static extern bool EnumWindows(WindowCallback callback, nint parameter);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern nint FindWindowEx(nint parent, nint after, string className, string? title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern int GetClassName(nint window, StringBuilder name, int length);
+    [DllImport("user32.dll")] internal static extern bool IsWindow(nint window);
+    [DllImport("user32.dll")] internal static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll")] internal static extern nint GetParent(nint window);
+    [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint window, out uint process);
+    [DllImport("user32.dll")] internal static extern nint GetWindowDpiAwarenessContext(nint window);
+    [DllImport("user32.dll")] internal static extern bool AreDpiAwarenessContextsEqual(nint first, nint second);
+    [DllImport("user32.dll", SetLastError = true)] internal static extern nint SetThreadDpiAwarenessContext(nint context);
+    [DllImport("user32.dll")] internal static extern uint GetDpiForWindow(nint window);
+    [DllImport("user32.dll", SetLastError = true)] internal static extern nint SetParent(nint child, nint parent);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)] private static extern nint GetWindowLongPtr64(nint window, int index);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)] private static extern int GetWindowLong32(nint window, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)] private static extern nint SetWindowLongPtr64(nint window, int index, nint value);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)] private static extern int SetWindowLong32(nint window, int index, int value);
+    [DllImport("user32.dll", SetLastError = true)] internal static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll", SetLastError = true)] internal static extern bool GetWindowRect(nint window, out NativeRect rect);
+    [DllImport("user32.dll")] internal static extern bool ScreenToClient(nint window, ref NativePoint point);
+    [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorCallback callback, nint parameter);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern uint RegisterWindowMessage(string message);
+    [DllImport("user32.dll", SetLastError = true)] internal static extern nint SendMessageTimeout(nint window, uint message, nint wParam, nint lParam, uint flags, uint timeout, out nuint result);
+    [DllImport("user32.dll")] internal static extern nint SetWinEventHook(uint first, uint last, nint module, WinEventCallback callback, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] internal static extern bool UnhookWinEvent(nint hook);
+    [DllImport("gdi32.dll")] internal static extern nint CreateRectRgn(int left, int top, int right, int bottom);
+    [DllImport("gdi32.dll")] internal static extern int CombineRgn(nint target, nint first, nint second, int operation);
+    [DllImport("gdi32.dll")] internal static extern bool DeleteObject(nint region);
+    [DllImport("user32.dll", SetLastError = true)] internal static extern int SetWindowRgn(nint window, nint region, bool redraw);
+
+    internal static long GetStyle(nint window) => nint.Size == 8 ? GetWindowLongPtr64(window, GwlStyle).ToInt64() : (uint)GetWindowLong32(window, GwlStyle);
+
+    internal static void SetStyle(nint window, long style)
+    {
+        Marshal.SetLastPInvokeError(0);
+        var previous = nint.Size == 8 ? SetWindowLongPtr64(window, GwlStyle, (nint)style) : (nint)SetWindowLong32(window, GwlStyle, unchecked((int)style));
+        if (previous == 0 && Marshal.GetLastPInvokeError() != 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+    }
+
+    internal static string ClassName(nint window)
+    {
+        var name = new StringBuilder(256);
+        GetClassName(window, name, name.Capacity);
+        return name.ToString();
+    }
+
+    internal static IReadOnlyList<DesktopMonitor> GetMonitors()
+    {
+        var monitors = new List<DesktopMonitor>();
+        EnumDisplayMonitors(0, 0, (nint monitor, nint dc, ref NativeRect rect, nint parameter) =>
+        {
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>(), Device = "" };
+            if (GetMonitorInfo(monitor, ref info)) monitors.Add(new(info.Device, info.Monitor.ToRect(), info.Work.ToRect(), (info.Flags & 1) != 0));
+            return true;
+        }, 0);
+        return monitors.OrderByDescending(m => m.IsPrimary).ThenBy(m => m.DeviceName, StringComparer.Ordinal).ToArray();
+    }
+}

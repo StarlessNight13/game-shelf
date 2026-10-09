@@ -12,28 +12,37 @@
   <Grid>
     <Grid.RowDefinitions>
       <RowDefinition Height="42"/>
-      <RowDefinition Height="478"/>
+      <RowDefinition x:Name="ShelfRow" Height="478"/>
       <RowDefinition Height="24"/>
     </Grid.RowDefinitions>
-    <!-- Normal preview controls; desktop hosting belongs to Phase 2. -->
+    <!-- This normal control window survives destruction of the Explorer-hosted child. -->
     <Border Grid.Row="0" Background="#F012161E" CornerRadius="3" Padding="12,0"
-            HorizontalAlignment="Center" Width="420" Height="32"
+            HorizontalAlignment="Stretch" MaxWidth="740" Margin="8,0" Height="32"
             MouseLeftButtonDown="DragArea_MouseLeftButtonDown">
       <DockPanel>
         <Button DockPanel.Dock="Right" Width="26" Height="26" Click="Close_Click"
                 Background="Transparent" BorderThickness="0" Foreground="#E1E5EB"
-                Content="×" FontSize="19" ToolTip="Close preview"
-                AutomationProperties.Name="Close preview"/>
-        <TextBlock Text="GAME SHELF  /  PREVIEW · DEMO ART"
+                Content="×" FontSize="19" ToolTip="Exit Game Shelf"
+                AutomationProperties.Name="Exit Game Shelf"/>
+        <Button x:Name="ModeButton" DockPanel.Dock="Right" Content="Use desktop" Click="Mode_Click"
+                Margin="8,3" Padding="8,0" IsEnabled="False"/>
+        <ComboBox x:Name="MonitorPicker" DockPanel.Dock="Right" Width="155" Margin="0,3"
+                  AutomationProperties.Name="Shelf monitor" SelectionChanged="Monitor_Changed"/>
+        <TextBlock x:Name="WindowLabel" Text="GAME SHELF · DEMO ART"
                    Foreground="#B3BAC4" FontSize="11" FontFamily="Segoe UI"
                    VerticalAlignment="Center"/>
       </DockPanel>
     </Border>
     <views:ShelfView x:Name="Shelf" Grid.Row="1" CaseInvoked="Shelf_CaseInvoked"/>
+    <Border x:Name="DesktopInfo" Grid.Row="1" Background="#F012161E" CornerRadius="3"
+            HorizontalAlignment="Stretch" MaxWidth="740" Margin="8,0" Visibility="Collapsed" Padding="12,8">
+      <TextBlock Foreground="#B3BAC4" FontSize="12" TextWrapping="Wrap"
+                 Text="The shelf is on the desktop. Use Preview to bring it back here, or × to exit. Demo cases still do not launch games."/>
+    </Border>
     <Border Grid.Row="2" Background="#E012161E" CornerRadius="2"
             HorizontalAlignment="Center" Padding="10,3" VerticalAlignment="Top">
-      <TextBlock Text="PREVIEW MODE · NO GAME SCANNING OR LAUNCHING"
-                 Foreground="#9EA7B3" FontSize="9"/>
+      <TextBlock x:Name="HostStatus" Text="PREVIEW MODE · NO GAME SCANNING OR LAUNCHING"
+                 MaxWidth="980" TextTrimming="CharacterEllipsis" Foreground="#9EA7B3" FontSize="9"/>
     </Border>
   </Grid>
 </Window>

@@ -1,0 +1,240 @@
+# Run on an interactive Windows desktop after a Release build. No Explorer restart/settings changes.
+[CmdletBinding()]
+param(
+    [string]$ApplicationPath,
+    [string]$OutputDirectory,
+    [int]$MonitorIndex = 0
+)
+$ErrorActionPreference = 'Stop'
+if (!$ApplicationPath) { $ApplicationPath = Join-Path $PSScriptRoot '..\src\GameShelf.App\bin\Release\net10.0-windows\GameShelf.App.exe' }
+if (!$OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot '..\artifacts\phase-02' }
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+Add-Type @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class ShelfDesktopCapture {
+ public delegate bool Callback(IntPtr window, IntPtr parameter);
+ [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left,Top,Right,Bottom; }
+ [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X,Y; }
+ [DllImport("user32.dll")] public static extern bool EnumWindows(Callback callback, IntPtr parameter);
+ [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr window, Callback callback, IntPtr parameter);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, StringBuilder text, int count);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr window, StringBuilder text, int count);
+ [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+ [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr window);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string className,string title);
+ [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window,uint flags);
+ [DllImport("user32.dll")] private static extern IntPtr SendMessageTimeout(IntPtr window,uint message,IntPtr wParam,IntPtr lParam,uint flags,uint timeout,out UIntPtr result);
+ [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out RECT rect);
+ [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+ [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int cx,int cy,uint flags);
+ [DllImport("user32.dll")] public static extern IntPtr SetParent(IntPtr child, IntPtr parent);
+ [DllImport("user32.dll",EntryPoint="GetWindowLongW")] public static extern int GetWindowStyle(IntPtr window,int index);
+ [DllImport("user32.dll",EntryPoint="SetWindowLongW")] public static extern int SetWindowStyle(IntPtr window,int index,int value);
+ [DllImport("user32.dll")] public static extern IntPtr GetWindowDpiAwarenessContext(IntPtr window);
+ [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+ [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+ [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
+ [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr window,ref POINT point);
+ [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+ [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
+ [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
+ [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr window);
+ [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
+ public static IntPtr FindDialog(uint process) {
+  IntPtr found=IntPtr.Zero;
+  EnumWindows((w,p)=> { uint id; GetWindowThreadProcessId(w,out id); var t=new StringBuilder(256); GetWindowText(w,t,256);
+   if (id==process && t.ToString()=="Preview mode") { found=w; return false; } return true;
+  },IntPtr.Zero); return found;
+ }
+ public static IntPtr FindShelf(uint process) {
+  IntPtr found=IntPtr.Zero;
+  EnumWindows((w,p)=> { EnumChildWindows(w,(c,q)=> {
+   uint id; GetWindowThreadProcessId(c,out id); var t=new StringBuilder(256); GetWindowText(c,t,256);
+   if (id==process && t.ToString()=="Game Shelf - Desktop") { found=c; return false; } return true;
+  },IntPtr.Zero); return found==IntPtr.Zero; },IntPtr.Zero); return found;
+ }
+ public static string ClassName(IntPtr window) { var t=new StringBuilder(256); GetClassName(window,t,256); return t.ToString(); }
+ public static ulong IconCount(IntPtr parent) {
+  var list=FindWindowEx(parent,IntPtr.Zero,"SysListView32",null); UIntPtr count;
+  if(SendMessageTimeout(list,0x1004,IntPtr.Zero,IntPtr.Zero,2,1000,out count)==IntPtr.Zero) throw new InvalidOperationException("Desktop icon count is unavailable.");
+  return count.ToUInt64();
+ }
+}
+'@
+[ShelfDesktopCapture]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null
+New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
+$originalCursor = New-Object ShelfDesktopCapture+POINT
+[ShelfDesktopCapture]::GetCursorPos([ref]$originalCursor) | Out-Null
+# Local staging avoids Windows UNC executable trust dialogs; no global SDK/PATH changes.
+$stage = Join-Path ([IO.Path]::GetTempPath()) ('GameShelf-desktop-capture-' + [Guid]::NewGuid())
+New-Item -ItemType Directory -Path $stage | Out-Null
+Copy-Item (Join-Path (Split-Path (Resolve-Path $ApplicationPath).Path) '*') $stage -Recurse
+$process = $null
+$backdrop = $null
+$probe = $null
+$shell = $null
+$desktopMinimized = $false
+try {
+    $process = Start-Process -FilePath (Join-Path $stage 'GameShelf.App.exe') -ArgumentList @('--desktop','--monitor',"$MonitorIndex") -PassThru
+    $handle = [IntPtr]::Zero
+    for ($i=0; $i -lt 60; $i++) {
+        Start-Sleep -Milliseconds 250
+        $process.Refresh()
+        if ($process.HasExited) { throw 'Application exited before desktop capture.' }
+        $handle = [ShelfDesktopCapture]::FindShelf($process.Id)
+        if ($handle -ne [IntPtr]::Zero) { break }
+    }
+    if ($handle -eq [IntPtr]::Zero) { throw 'Desktop attachment failed; inspect the Preview fallback status.' }
+    Start-Sleep -Milliseconds 600
+    $parent = [ShelfDesktopCapture]::GetParent($handle)
+    if ([ShelfDesktopCapture]::ClassName($parent) -ne 'SHELLDLL_DefView') { throw 'Shelf is not parented to the Explorer icon view.' }
+    $rect = New-Object ShelfDesktopCapture+RECT
+    [ShelfDesktopCapture]::GetWindowRect($handle,[ref]$rect) | Out-Null
+    $dpi = [ShelfDesktopCapture]::GetDpiForWindow($handle)
+    $iconCount = [ShelfDesktopCapture]::IconCount($parent)
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+    $condition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty),([System.Windows.Automation.ControlType]::Button)
+    $cases = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition) | Sort-Object { $_.Current.BoundingRectangle.Left })
+    if ($cases.Count -ne 8) { throw "Expected eight demo cases, found $($cases.Count)." }
+
+    # Temporarily show the desktop; the paired undo in finally restores other windows.
+    [ShelfDesktopCapture]::SetForegroundWindow($process.MainWindowHandle) | Out-Null
+    $shell = New-Object -ComObject Shell.Application
+    $shell.MinimizeAll()
+    $desktopMinimized = $true
+    Start-Sleep -Milliseconds 600
+    # Exercise both directions of the shell's Show desktop command, then return to the desktop.
+    $shell.ToggleDesktop()
+    Start-Sleep -Milliseconds 400
+    $shell.ToggleDesktop()
+    Start-Sleep -Milliseconds 400
+
+    # A neutral child behind the shelf keeps unrelated wallpaper/content out of screenshots.
+    # CopyFromScreen still captures the real Explorer-hosted shelf; no offscreen rendering/compositing.
+    $previousDpi = [ShelfDesktopCapture]::SetThreadDpiAwarenessContext([ShelfDesktopCapture]::GetWindowDpiAwarenessContext($parent))
+    try {
+        $backdrop = New-Object System.Windows.Forms.Form
+        $backdrop.FormBorderStyle = 'None'
+        $backdrop.ShowInTaskbar = $false
+        $backdrop.StartPosition = 'Manual'
+        $backdrop.BackColor = [System.Drawing.Color]::FromArgb(32,37,44)
+        $backdrop.Size = New-Object System.Drawing.Size ($rect.Right-$rect.Left),($rect.Bottom-$rect.Top)
+        $backdropHandle = $backdrop.Handle
+        $style = [ShelfDesktopCapture]::GetWindowStyle($backdropHandle,-16)
+        [ShelfDesktopCapture]::SetWindowStyle($backdropHandle,-16,($style -band 0x7FFFFFFF) -bor 0x40000000) | Out-Null
+        [ShelfDesktopCapture]::SetParent($backdrop.Handle,$parent) | Out-Null
+    } finally { [ShelfDesktopCapture]::SetThreadDpiAwarenessContext($previousDpi) | Out-Null }
+    $origin = New-Object ShelfDesktopCapture+POINT
+    $origin.X = $rect.Left; $origin.Y = $rect.Top
+    [ShelfDesktopCapture]::ScreenToClient($parent,[ref]$origin) | Out-Null
+    [ShelfDesktopCapture]::SetWindowPos($backdrop.Handle,$handle,$origin.X,$origin.Y,$rect.Right-$rect.Left,$rect.Bottom-$rect.Top,0x50) | Out-Null
+    [System.Windows.Forms.Application]::DoEvents()
+
+    function Save-Capture([string]$State) {
+        [System.Windows.Forms.Application]::DoEvents()
+        $bitmap = New-Object System.Drawing.Bitmap ($rect.Right-$rect.Left),($rect.Bottom-$rect.Top)
+        $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+        try { $graphics.CopyFromScreen($rect.Left,$rect.Top,0,0,$bitmap.Size); $bitmap.Save((Join-Path $OutputDirectory "after-$State.png"),[System.Drawing.Imaging.ImageFormat]::Png) }
+        finally { $graphics.Dispose(); $bitmap.Dispose() }
+    }
+    [ShelfDesktopCapture]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
+    Start-Sleep -Milliseconds 500
+    Save-Capture 'desktop-idle'
+    $idle = $cases[0].Current.BoundingRectangle
+    [ShelfDesktopCapture]::SetCursorPos([int]($idle.Left+$idle.Width/2),[int]($idle.Top+$idle.Height/2)) | Out-Null
+    Start-Sleep -Milliseconds 600
+    Save-Capture 'desktop-hover'
+    $hover = $cases[0].Current.BoundingRectangle
+    if ([Math]::Abs($hover.Width-294*$dpi/96) -gt 2) { throw 'Desktop hover did not expand the first cover.' }
+    Start-Sleep -Milliseconds 1000
+    if ([Math]::Abs($cases[0].Current.BoundingRectangle.Width-$hover.Width) -gt 1) { throw 'Native region changes lost stationary hover.' }
+    foreach ($case in $cases) {
+        $bounds = $case.Current.BoundingRectangle
+        [ShelfDesktopCapture]::SetCursorPos([int]($bounds.Left+$bounds.Width/2),[int]($bounds.Top+$bounds.Height/2)) | Out-Null
+        Start-Sleep -Milliseconds 400
+        if ([Math]::Abs($case.Current.BoundingRectangle.Width-294*$dpi/96) -gt 2) { throw 'Desktop mouse sweep failed.' }
+    }
+    Save-Capture 'desktop-last-hover'
+    [ShelfDesktopCapture]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
+    Start-Sleep -Milliseconds 500
+    if (@($cases | Where-Object { [Math]::Abs($_.Current.BoundingRectangle.Width-50*$dpi/96) -gt 2 }).Count -ne 0) { throw 'Desktop exit did not collapse the cases.' }
+
+    $probe = New-Object System.Windows.Forms.Form
+    $probe.FormBorderStyle = 'None'; $probe.StartPosition = 'Manual'; $probe.ShowInTaskbar = $false
+    $probe.Location = New-Object System.Drawing.Point ([int]$idle.Left),([int]$idle.Top+100)
+    $probe.Size = New-Object System.Drawing.Size 220,140
+    $probe.BackColor = [System.Drawing.Color]::FromArgb(62,69,80)
+    $label = New-Object System.Windows.Forms.Label
+    $label.Text = 'NORMAL WINDOW'; $label.ForeColor = [System.Drawing.Color]::White
+    $label.Dock = 'Fill'; $label.TextAlign = 'MiddleCenter'; $probe.Controls.Add($label)
+    $probe.Show(); [System.Windows.Forms.Application]::DoEvents()
+    Start-Sleep -Milliseconds 300
+    $point = New-Object ShelfDesktopCapture+POINT
+    $point.X = [int]$idle.Left+20; $point.Y = [int]$idle.Top+120
+    if ([ShelfDesktopCapture]::GetAncestor([ShelfDesktopCapture]::WindowFromPoint($point),2) -ne $probe.Handle) { throw 'Normal-window occlusion did not reach the test window.' }
+    Save-Capture 'desktop-occluded'
+    $probe.Close(); $probe.Dispose(); $probe = $null
+    $backdrop.Close(); $backdrop.Dispose(); $backdrop = $null
+
+    $point.X = $rect.Left+1; $point.Y = $rect.Top+1
+    if ([ShelfDesktopCapture]::WindowFromPoint($point) -eq $handle) { throw 'Transparent padding captures desktop input.' }
+    # Real pointer click must reach the inert demo action without a global forwarding hook.
+    $bounds = $cases[0].Current.BoundingRectangle
+    [ShelfDesktopCapture]::SetCursorPos([int]($bounds.Left+$bounds.Width/2),[int]($bounds.Top+$bounds.Height/2)) | Out-Null
+    Start-Sleep -Milliseconds 400
+    [ShelfDesktopCapture]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    [ShelfDesktopCapture]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 400
+    $dialogHandle = [ShelfDesktopCapture]::FindDialog($process.Id)
+    if ($dialogHandle -eq [IntPtr]::Zero) { throw 'Desktop click did not reach the inert demo action.' }
+    $dialog = [System.Windows.Automation.AutomationElement]::FromHandle($dialogHandle)
+    $texts = @($dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' '
+    if (!$texts.Contains('visual demo only')) { throw 'Demo click did not show the expected inert preview message.' }
+    # Framework PowerShell may expose native buttons as panes without InvokePattern.
+    # Use the verified dialog's button bounds for the same physical click path.
+    $okClass = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ClassNameProperty),'Button'
+    $ok = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$okClass)
+    if ($null -eq $ok) { throw 'The demo message has no native button.' }
+    $okBounds = $ok.Current.BoundingRectangle
+    [ShelfDesktopCapture]::SetCursorPos([int]($okBounds.Left+$okBounds.Width/2),[int]($okBounds.Top+$okBounds.Height/2)) | Out-Null
+    [ShelfDesktopCapture]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    [ShelfDesktopCapture]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 300
+    if ([ShelfDesktopCapture]::IsWindow($dialogHandle)) { throw 'The demo message did not close.' }
+    [ShelfDesktopCapture]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
+
+    # Switch using the real control window and verify the old Explorer child is gone.
+    $controller = [System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+    $previewCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Use preview'
+    $previewButtonCondition = New-Object System.Windows.Automation.AndCondition $previewCondition,$condition
+    $preview = $controller.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$previewButtonCondition)
+    if ($null -eq $preview) { throw 'The control window has no Preview button.' }
+    ([System.Windows.Automation.InvokePattern]$preview.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+    Start-Sleep -Milliseconds 500
+    if ([ShelfDesktopCapture]::IsWindow($handle)) { throw 'Runtime Preview switch left an Explorer child alive.' }
+    $evidence = [ordered]@{
+        Windows = [Environment]::OSVersion.Version.ToString(); Dpi = $dpi
+        ParentClass = [ShelfDesktopCapture]::ClassName($parent)
+        RootClass = [ShelfDesktopCapture]::ClassName([ShelfDesktopCapture]::GetParent($parent))
+        MonitorIndex = $MonitorIndex; Left = $rect.Left; Top = $rect.Top
+        WindowWidth = $rect.Right-$rect.Left; WindowHeight = $rect.Bottom-$rect.Top
+        CaseCount = $cases.Count; IdleWidth = $idle.Width; IdleHeight = $idle.Height
+        DesktopIconCount = $iconCount
+        HoverWidth = $hover.Width; HoverHeight = $hover.Height
+        Interaction = 'PASS: actual Explorer child, Show desktop toggle in both directions, stationary hover, full sweep, exit collapse, normal-window occlusion, transparent padding, inert physical click and runtime Preview switch'
+        Capture = 'CopyFromScreen over a temporary neutral Explorer child; backdrop removed for input check'
+    }
+    $json = ($evidence | ConvertTo-Json).Replace("`r`n", "`n") + "`n"
+    [IO.File]::WriteAllText((Join-Path $OutputDirectory 'after-evidence.json'),$json,[Text.UTF8Encoding]::new($false))
+    $evidence | ConvertTo-Json
+} finally {
+    if ($null -ne $probe) { $probe.Close(); $probe.Dispose() }
+    if ($null -ne $backdrop) { $backdrop.Close(); $backdrop.Dispose() }
+    if ($desktopMinimized) { $shell.UndoMinimizeALL() }
+    if ($null -ne $process -and !$process.HasExited) { $process.CloseMainWindow() | Out-Null; $process.WaitForExit(3000) | Out-Null; if (!$process.HasExited) { $process.Kill(); $process.WaitForExit(3000) | Out-Null } }
+    [ShelfDesktopCapture]::SetCursorPos($originalCursor.X,$originalCursor.Y) | Out-Null
+    if ($null -ne $shell) { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) | Out-Null }
+    Remove-Item $stage -Recurse -Force
+}

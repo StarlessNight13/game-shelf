@@ -6,9 +6,9 @@ A Windows desktop game shelf inspired by the physical DVD-case display in the [o
 
 ## Current state
 
-**Phase 1 is in progress.** The WPF preview has packed DVD-style spines, animated cover expansion and keyboard focus, using geometry measured from the reference video. Demo colors and titles are placeholders; exact visual acceptance, 125%/150% display checks and review remain pending. See the [Phase 1 plan and Windows captures](docs/phases/PHASE-01.md).
+**Phase 2 is in progress.** Optional Explorer desktop hosting uses the same packed DVD spines and animated cover expansion as the WPF preview. A separate control window switches between Desktop and Preview and selects the monitor. Desktop input is bounded to the shelf, with desktop icon areas reserved. Unsupported shell surfaces fall back to Preview. See the [Phase 2 plan, compatibility checks and Windows captures](docs/phases/PHASE-02.md).
 
-This is a normal, movable preview window. It does **not** scan installed games, launch programs, download covers, or attach itself to Explorer. Those features have planned phases.
+The default is still a normal, movable preview. The opt-in desktop host has been checked on Windows 11 at 100% scaling; Windows 10, actual mixed DPI, Explorer restart and other lifecycle acceptance remain pending. Demo colors and titles are placeholders, and [Phase 1 visual acceptance](docs/phases/PHASE-01.md) is still open. The app does **not** scan installed games, launch programs or download covers.
 
 ## Requirements
 
@@ -29,9 +29,18 @@ Run checks:
 ```powershell
 dotnet run --project tests/GameShelf.Core.SmokeTests -c Release
 dotnet run --project tests/GameShelf.App.SmokeTests -c Release
+dotnet run --project tests/GameShelf.Hosting.SmokeTests -c Release
 ```
 
-The preview opens near the bottom center of the primary monitor's work area. Drag its title bar to move it, use Tab to focus cases, and press Escape or the close button to exit. Clicking a demo case or pressing Enter/Space displays a preview message.
+The preview opens near the bottom center of the primary monitor's work area. Drag its title label to move it, use Tab to focus cases, and press Escape or the close button to exit. Clicking a demo case or pressing Enter/Space displays a preview message.
+
+Choose **Use desktop** to attach the shelf to Explorer, or start there explicitly:
+
+```powershell
+dotnet run --project src/GameShelf.App -- --desktop --monitor 0
+```
+
+Monitor indices start at zero; the primary monitor is first. The monitor picker can move the desktop shelf at runtime. The normal control window remains available through the taskbar for **Use preview** or exit; it is not a tray application. If attachment or bounded recovery fails, it displays the reason and returns to Preview. Desktop icons take priority where they overlap the shelf, which can trim a case's visible artwork. No Explorer windows are created or hidden by the product.
 
 Optional offline sample artwork (use only images you have permission to use):
 
@@ -49,13 +58,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Capture-Preview.ps1 
 
 Captures go to ignored `artifacts/phase-01/`. The script temporarily brings its preview forward over a neutral Windows backdrop, then closes both and restores the pointer. Run it at each actual Windows display scaling setting; it records the observed DPI.
 
+Check desktop hosting on an interactive Windows session:
+
+```powershell
+dotnet run --project tests/GameShelf.Hosting.SmokeTests -c Release -- --desktop
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Capture-Desktop.ps1
+```
+
+Without `--desktop`, the hosting check verifies native regions, icon exclusions and forced-failure fallback without requiring Explorer (also run in CI). The interactive check additionally attaches to Explorer, recreates only its own destroyed shelf window, exercises display/resume notification paths and checks each available monitor. It does not restart Explorer or change display/power settings. The capture helper temporarily minimizes/restores normal windows, shows a neutral child behind the actual shelf, checks physical hover/click and the runtime switch, then closes its windows and restores the pointer. Captures go to ignored `artifacts/phase-02/`. See the phase plan for actual lifecycle and OS checks still required.
+
 ## Repository map
 
 - `src/GameShelf.App/` – WPF preview UI and future Windows desktop integration
 - `src/GameShelf.Core/` – shared game model and library-source contract
 - `tests/GameShelf.Core.SmokeTests/` – dependency-free core smoke test
 - `tests/GameShelf.App.SmokeTests/` – Windows WPF animation, layout, focus and artwork checks
+- `src/GameShelf.App/Hosting/` – isolated Explorer detection, native regions, monitor placement and lifecycle handling
+- `tests/GameShelf.Hosting.SmokeTests/` – Windows native region/fallback checks and opt-in actual Explorer checks
 - `scripts/Capture-Preview.ps1` – actual Windows desktop screenshots and interaction checks
+- `scripts/Capture-Desktop.ps1` – actual Explorer-hosted screenshots, input and runtime-switch checks
 - `docs/IMPLEMENTATION_PLAN.md` – ordered phases, risks, acceptance checks and visual reference
 - `AGENTS.md` – instructions for coding agents
 

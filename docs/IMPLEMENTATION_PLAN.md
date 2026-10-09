@@ -1,6 +1,6 @@
 # Game Shelf — implementation plan
 
-**Status:** Phase 1 visual implementation in progress; Windows preview baseline verified. No production features or visual acceptance completed. See [Phase 1 evidence and limitations](phases/PHASE-01.md).
+**Status:** Phase 2 desktop hosting in progress, explicitly requested after Phase 1 PR #1 was merged. Windows 11 hosting baseline verified; cross-version and lifecycle acceptance remain open. Phase 1 exact visual acceptance is also pending. See [Phase 1 limitations](phases/PHASE-01.md) and [Phase 2 evidence/compatibility](phases/PHASE-02.md).
 **Platform:** Windows 10/11, C# / .NET 10, WPF; Win32 interop isolated behind an interface.  
 **Visual reference:** https://www.reddit.com/r/desktops/s/z3bRaxvbXV  
 **Visual brief:** [REFERENCE.md](REFERENCE.md)
@@ -87,12 +87,12 @@ These planned paths are provisional. A phase owner can refine them in the phase 
 
 **Affected surfaces:** host window, Windows interop service, app lifecycle, multi-monitor behavior.
 
-- [ ] Define `IDesktopHost` with Desktop and Preview modes and a runtime switch.
-- [ ] Investigate Explorer's Progman/WorkerW surfaces; isolate any undocumented behavior and detect failures.
-- [ ] Place the shelf **behind normal application windows** and keep icons/taskbar usable. Never hijack desktop input.
-- [ ] Make click/hover work only inside the intended shelf hit area; transparent space must not intercept desktop input.
+- [x] Define `IDesktopHost` with Desktop and Preview modes and a runtime switch.
+- [x] Investigate Explorer's Progman/WorkerW surfaces; isolate undocumented detection and fail safely on unsupported hierarchies. No WorkerW creation requests.
+- [x] Place the shelf **behind normal application windows** on the verified Windows 11 desktop, reserving icon areas and the taskbar work area. Cross-version coverage remains open.
+- [x] Make click/hover work inside the intended shelf hit area; native regions and layered-window transparency leave empty space available to Explorer (Windows 11 at 100%).
 - [ ] Handle Explorer restart, shell refresh, Win+D, monitor disconnect, taskbar movement, mixed DPI, sleep/resume and app exit.
-- [ ] If embedding fails, fall back to normal-window mode without crashing; do not continuously spawn Explorer windows.
+- [x] If embedding fails, fall back to normal-window mode; bounded recovery stops after three attempts and creates no Explorer windows.
 
 **Exit checks:** on Windows 10 and Windows 11, shelf behaves like part of the desktop, does not cover desktop icons unexpectedly, restores after Explorer restart, and cleans up its window handle on exit. Multi-monitor and DPI test evidence attached.
 
@@ -168,7 +168,7 @@ These planned paths are provisional. A phase owner can refine them in the phase 
 
 `Phase 0 -> Phase 1 -> Phase 2 -> Phase 3 -> Phase 4 -> Phase 5 -> Phase 6 -> Phase 7`
 
-- Phase 1 is the next task. It intentionally comes **before** game scanners and Windows shell embedding.
+- Phase 2 is the current task, at the user's explicit request after merging PR #1. Phase 1's remaining visual acceptance is not waived or marked complete.
 - After the data contracts exist, library providers can be split among agents.
 - A reviewer must verify each phase's exit checks before dependent work starts.
 - If the exact reference cannot be measured, flag that blocker and request a higher-resolution capture rather than inventing proportions.
