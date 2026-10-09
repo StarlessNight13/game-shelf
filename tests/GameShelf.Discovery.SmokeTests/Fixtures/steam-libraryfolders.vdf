@@ -1,0 +1,6 @@
+// Synthetic fixture, not a user's library.
+"libraryfolders"
+{
+    "0" { "path" "{ROOT}" "apps" { "101" "2048" } }
+    "1" { "path" "{SECOND}" }
+}

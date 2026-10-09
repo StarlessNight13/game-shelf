@@ -5,7 +5,7 @@
         VerticalAlignment="Bottom" Background="Transparent"
         FocusVisualStyle="{x:Null}"
         AutomationProperties.Name="{Binding Title}"
-        AutomationProperties.HelpText="Preview case. Enter or Space shows demo information.">
+        AutomationProperties.HelpText="Enter or Space shows game information. Launching is not enabled.">
   <Button.RenderTransform>
     <TranslateTransform x:Name="Lift"/>
   </Button.RenderTransform>
@@ -31,7 +31,7 @@
                 <TextBlock Text="{Binding Title}" Margin="22" TextWrapping="Wrap"
                            TextAlignment="Center" VerticalAlignment="Center"
                            FontFamily="Segoe UI" FontSize="30" FontWeight="Bold" Foreground="#F2F0E9"/>
-                <TextBlock Text="DEMO ART" FontSize="10" Foreground="#BFFFFFFF"
+                <TextBlock Text="{Binding CoverLabel}" FontSize="10" Foreground="#BFFFFFFF"
                            HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,18"/>
               </Grid>
               <Image Source="{Binding Cover}" Stretch="UniformToFill"/>
@@ -57,7 +57,7 @@
                   <RotateTransform Angle="-90"/>
                 </TextBlock.LayoutTransform>
               </TextBlock>
-              <TextBlock x:Name="SpineDemo" Text="DEMO" FontSize="7" Foreground="#BFFFFFFF"
+              <TextBlock x:Name="SpineDemo" Text="{Binding SpineLabel}" FontSize="7" Foreground="#BFFFFFFF"
                          HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12">
                 <TextBlock.Style>
                   <Style TargetType="TextBlock">

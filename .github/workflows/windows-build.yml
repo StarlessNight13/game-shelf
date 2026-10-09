@@ -21,6 +21,8 @@ jobs:
         run: dotnet build GameShelf.slnx -c Release --no-restore
       - name: Core smoke checks
         run: dotnet run --project tests/GameShelf.Core.SmokeTests -c Release --no-restore
+      - name: Discovery fixture checks
+        run: dotnet run --project tests/GameShelf.Discovery.SmokeTests -c Release --no-restore
       - name: WPF visual behavior smoke checks
         run: dotnet run --project tests/GameShelf.App.SmokeTests -c Release --no-restore
       - name: Desktop hosting region and fallback checks

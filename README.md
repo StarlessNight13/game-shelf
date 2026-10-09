@@ -6,9 +6,9 @@ A Windows desktop game shelf inspired by the physical DVD-case display in the [o
 
 ## Current state
 
-**Phase 2 is in progress.** Optional Explorer desktop hosting uses the same packed DVD spines and animated cover expansion as the WPF preview. A separate control window switches between Desktop and Preview and selects the monitor. Desktop input is bounded to the shelf, with desktop icon areas reserved. Unsupported shell surfaces fall back to Preview. See the [Phase 2 plan, compatibility checks and Windows captures](docs/phases/PHASE-02.md).
+**Phase 3 is in progress.** Opt-in installed-library discovery reads Steam/Epic manifests, recognizes a limited subset of Xbox/Store GDK packages, and retains explicitly selected local executables. Refresh runs in the background, can be cancelled and reports each source separately. See the [Phase 3 plan, coverage and Windows evidence](docs/phases/PHASE-03.md).
 
-The default is still a normal, movable preview. The opt-in desktop host has been checked on Windows 11 at 100% scaling; Windows 10, actual mixed DPI, Explorer restart and other lifecycle acceptance remain pending. Demo colors and titles are placeholders, and [Phase 1 visual acceptance](docs/phases/PHASE-01.md) is still open. The app does **not** scan installed games, launch programs or download covers.
+The default is still a normal, movable demo preview. The opt-in [desktop host](docs/phases/PHASE-02.md) has been checked on Windows 11 at 100% scaling; Windows 10, actual mixed DPI, Explorer restart and other lifecycle acceptance remain pending. Artwork is still placeholder graphics, and [Phase 1 visual acceptance](docs/phases/PHASE-01.md) is open. Cases do **not** launch games, and no covers are downloaded.
 
 ## Requirements
 
@@ -28,11 +28,28 @@ Run checks:
 
 ```powershell
 dotnet run --project tests/GameShelf.Core.SmokeTests -c Release
+dotnet run --project tests/GameShelf.Discovery.SmokeTests -c Release
 dotnet run --project tests/GameShelf.App.SmokeTests -c Release
 dotnet run --project tests/GameShelf.Hosting.SmokeTests -c Release
 ```
 
 The preview opens near the bottom center of the primary monitor's work area. Drag its title label to move it, use Tab to focus cases, and press Escape or the close button to exit. Clicking a demo case or pressing Enter/Space displays a preview message.
+
+Choose **Installed games** in the library picker, or start with:
+
+```powershell
+dotnet run --project src/GameShelf.App -- --installed
+```
+
+**Refresh** rescans local sources; **Cancel** keeps the previous library. **Sources** shows counts, errors and coverage limits. Empty installed libraries stay empty. **Add .exe** verifies the header of a user-selected local executable and saves its entry to `%LOCALAPPDATA%\GameShelf\manual-games.json` using atomic replacement. Missing manual targets remain listed; corrupt storage is reported and preserved. Shortcuts, script files, DLLs and network paths are not accepted. No selected file is executed.
+
+Steam roots come from current-user/machine registry views; extra libraries come from `libraryfolders.vdf`. Epic data comes from the Windows common-application-data location, while individual game installations can be elsewhere. To override discovery locations (repeat either option for multiple roots):
+
+```powershell
+dotnet run --project src/GameShelf.App -- --installed --steam-root "D:\Steam" --epic-manifests "D:\EpicData\Manifests"
+```
+
+Steam manifests may include tools. Epic requires game-category metadata and excludes identifiable DLC/engine entries. Xbox/Store coverage is limited to current-user registered packages with readable `MicrosoftGame.config` and matching application IDs; legacy/protected/unregistered Game Pass games may be absent. No elevation or package permission changes are requested. See the phase plan for format and real-machine coverage. Discovery records are inert metadata, separate from future launching.
 
 Choose **Use desktop** to attach the shelf to Explorer, or start there explicitly:
 
@@ -58,6 +75,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Capture-Preview.ps1 
 
 Captures go to ignored `artifacts/phase-01/`. The script temporarily brings its preview forward over a neutral Windows backdrop, then closes both and restores the pointer. Run it at each actual Windows display scaling setting; it records the observed DPI.
 
+Capture the installed-library UI using synthetic Steam/Epic manifests and check actual Refresh/Sources controls:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Capture-Discovery.ps1
+dotnet run --project tests/GameShelf.App.SmokeTests -c Release -- --local-discovery
+```
+
+Discovery captures go to ignored `artifacts/phase-03/`. Temporary fixture files are deleted. The optional native probe reads current local libraries and tests cancellation of the fixed Store-package helper; its output contains counts rather than private paths/titles.
+
 Check desktop hosting on an interactive Windows session:
 
 ```powershell
@@ -71,11 +97,15 @@ Without `--desktop`, the hosting check verifies native regions, icon exclusions 
 
 - `src/GameShelf.App/` – WPF preview UI and future Windows desktop integration
 - `src/GameShelf.Core/` – shared game model and library-source contract
+- `src/GameShelf.Core/Discovery/` – neutral manifest readers, package reader contract and manual catalog
+- `src/GameShelf.App/Discovery/` – Windows location/package adapters and library refresh controller
 - `tests/GameShelf.Core.SmokeTests/` – dependency-free core smoke test
+- `tests/GameShelf.Discovery.SmokeTests/` – synthetic provider, aggregation, manual-storage and cancellation checks
 - `tests/GameShelf.App.SmokeTests/` – Windows WPF animation, layout, focus and artwork checks
 - `src/GameShelf.App/Hosting/` – isolated Explorer detection, native regions, monitor placement and lifecycle handling
 - `tests/GameShelf.Hosting.SmokeTests/` – Windows native region/fallback checks and opt-in actual Explorer checks
 - `scripts/Capture-Preview.ps1` – actual Windows desktop screenshots and interaction checks
+- `scripts/Capture-Discovery.ps1` – fixture library screenshots and actual refresh/source-reporting checks
 - `scripts/Capture-Desktop.ps1` – actual Explorer-hosted screenshots, input and runtime-switch checks
 - `docs/IMPLEMENTATION_PLAN.md` – ordered phases, risks, acceptance checks and visual reference
 - `AGENTS.md` – instructions for coding agents

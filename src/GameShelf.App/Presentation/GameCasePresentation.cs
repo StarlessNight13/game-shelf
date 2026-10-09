@@ -19,6 +19,8 @@ public sealed class GameCasePresentation
     public GameEntry Game { get; }
     public string Title => Game.Title;
     public string Platform => Game.Platform;
+    public string CoverLabel => Game.IsDemo ? "DEMO ART" : "PLACEHOLDER ART";
+    public string SpineLabel => Game.IsDemo ? "DEMO" : "NO ART";
     public Brush Tint { get; }
     public BitmapSource? Cover { get; }
     public BitmapSource? Spine { get; }

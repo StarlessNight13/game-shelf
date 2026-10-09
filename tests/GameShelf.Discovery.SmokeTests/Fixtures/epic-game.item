@@ -1,0 +1,12 @@
+{
+    "AppName": "fixture-app",
+    "DisplayName": "Fixture Adventure",
+    "AppCategories": ["public", "games", "applications"],
+    "MainGameAppName": "fixture-app",
+    "InstallLocation": "{INSTALL}",
+    "bIsExecutable": true,
+    "bIsIncompleteInstall": false,
+    "bNeedsValidation": false,
+    "LaunchExecutable": "..\\untrusted.exe",
+    "LaunchCommand": "untrusted provider text is ignored"
+}

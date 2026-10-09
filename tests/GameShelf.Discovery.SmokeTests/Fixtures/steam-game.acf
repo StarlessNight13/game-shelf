@@ -1,0 +1,8 @@
+"AppState"
+{
+    "appid" "101"
+    "name" "Fixture \"Adventure\""
+    "StateFlags" "4"
+    "installdir" "Fixture Adventure"
+    "UserConfig" { "name" "Nested fields must not replace top-level fields" }
+}

@@ -5,15 +5,17 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using GameShelf.App.Artwork;
 using GameShelf.App.Controls;
+using GameShelf.App.Discovery;
 using GameShelf.App.Views;
 using GameShelf.Core.Catalog;
+using GameShelf.Core.Discovery;
 
 namespace GameShelf.App.SmokeTests;
 
 internal static class Program
 {
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
         var result = 1;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -30,6 +32,23 @@ internal static class Program
         {
             try
             {
+                await CheckLibraryControllerAsync();
+                if (args.Contains("--local-discovery"))
+                {
+                    using var helperCancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+                    try
+                    {
+                        await new WindowsStorePackageReader().ReadAsync(helperCancellation.Token);
+                        throw new Exception("Native package helper ignored cancellation.");
+                    }
+                    catch (OperationCanceledException) when (helperCancellation.IsCancellationRequested) { }
+                    var manualPath = Path.Combine(Path.GetTempPath(), "GameShelf-local-probe-" + Guid.NewGuid().ToString("N"), "manual.json");
+                    var local = await WindowsLibrarySources.Create(new ManualGameLibrarySource(manualPath)).RefreshAsync();
+                    Require(local.Providers.Single(p => p.SourceId == "xbox").Issues.All(i => i.Code != "provider-failed"),
+                        "Actual current-user Store enumeration failed.");
+                    Console.WriteLine("PASS: native local discovery: " + string.Join(", ", local.Providers.Select(p =>
+                        $"{p.SourceId}={p.GameCount} ({p.Issues.Count(i => i.Severity != LibraryIssueSeverity.Information)} warnings)")));
+                }
                 CheckArtwork();
                 var games = await new DemoGameLibrarySource().ScanAsync();
                 shelf.SetGames(games);
@@ -101,6 +120,65 @@ internal static class Program
         };
         app.Run(window);
         return result;
+    }
+
+    private static async Task CheckLibraryControllerAsync()
+    {
+        var manualPath = Path.Combine(Path.GetTempPath(), "GameShelf-controller-" + Guid.NewGuid().ToString("N"), "manual.json");
+        var delayed = new ControllerSource();
+        using var controller = new LibraryController(new GameLibraryCatalog([delayed]), new ManualGameLibrarySource(manualPath));
+        await controller.RefreshAsync(false);
+        var initial = controller.Snapshot;
+        var running = controller.RefreshAsync(true);
+        Require(controller.IsRefreshing, "Refresh blocked the dispatcher or never exposed its busy state.");
+        await delayed.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Require(delayed.WorkerThread != Environment.CurrentManagedThreadId, "Provider scanning ran on the WPF dispatcher.");
+        controller.Cancel();
+        await running.WaitAsync(TimeSpan.FromSeconds(5));
+        Require(ReferenceEquals(controller.Snapshot, initial) && !controller.IsRefreshing && !controller.UsesInstalledLibrary,
+            "Cancellation discarded the previous library or changed library mode.");
+        delayed.Release.TrySetResult();
+        await controller.RefreshAsync(true);
+        Require(controller.UsesInstalledLibrary && controller.Snapshot.Games.Count == 0, "Empty installed library inserted demo cases.");
+        Require(new GameShelf.App.Presentation.GameCasePresentation(new("steam:1", "Fixture", "STEAM", "#384F63")).CoverLabel == "PLACEHOLDER ART",
+            "Real library fallback artwork was labeled as a demo game.");
+
+        var stale = new StaleControllerSource();
+        using var overlapping = new LibraryController(new GameLibraryCatalog([stale]), new ManualGameLibrarySource(manualPath));
+        var oldRefresh = overlapping.RefreshAsync(true);
+        await stale.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await overlapping.RefreshAsync(false);
+        stale.Release.TrySetResult();
+        await oldRefresh.WaitAsync(TimeSpan.FromSeconds(5));
+        Require(!overlapping.UsesInstalledLibrary && overlapping.Snapshot.Games.All(g => g.IsDemo), "Late cancelled provider results replaced a newer library selection.");
+    }
+
+    private sealed class ControllerSource : DiagnosticGameLibrarySource
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int WorkerThread { get; private set; }
+        public override string SourceId => "controller-fixture";
+        public override async Task<GameLibrarySourceResult> ScanWithDiagnosticsAsync(CancellationToken cancellationToken = default)
+        {
+            WorkerThread = Environment.CurrentManagedThreadId;
+            Started.TrySetResult();
+            await Release.Task.WaitAsync(cancellationToken);
+            return new([], []);
+        }
+    }
+
+    private sealed class StaleControllerSource : DiagnosticGameLibrarySource
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override string SourceId => "stale-fixture";
+        public override async Task<GameLibrarySourceResult> ScanWithDiagnosticsAsync(CancellationToken cancellationToken = default)
+        {
+            Started.TrySetResult();
+            await Release.Task; // Simulates a source that returns after ignoring cancellation.
+            return new([], []);
+        }
     }
 
     private static void CheckArtwork()
