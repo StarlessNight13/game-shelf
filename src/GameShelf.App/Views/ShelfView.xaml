@@ -1,0 +1,27 @@
+<UserControl x:Class="GameShelf.App.Views.ShelfView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:GameShelf.App.Controls"
+             xmlns:presentation="clr-namespace:GameShelf.App.Presentation"
+             Height="{x:Static presentation:ShelfMetrics.ViewHeight}"
+             PreviewMouseMove="Shelf_PreviewMouseMove" MouseLeave="Shelf_MouseLeave"
+             GotKeyboardFocus="Shelf_GotKeyboardFocus" LostKeyboardFocus="Shelf_LostKeyboardFocus">
+  <Grid Background="Transparent">
+    <ScrollViewer x:Name="Viewport" HorizontalScrollBarVisibility="Auto"
+                  VerticalScrollBarVisibility="Disabled" CanContentScroll="False"
+                  Focusable="False" Padding="8,8,8,0">
+      <ItemsControl x:Name="Cases" HorizontalAlignment="Center" VerticalAlignment="Bottom" Height="450">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom"/>
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <controls:GameCase Click="Case_Click"/>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

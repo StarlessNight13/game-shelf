@@ -1,6 +1,6 @@
 # Game Shelf — implementation plan
 
-**Status:** Preparation scaffold created. No production features completed.  
+**Status:** Phase 1 visual implementation in progress; Windows preview baseline verified. No production features or visual acceptance completed. See [Phase 1 evidence and limitations](phases/PHASE-01.md).
 **Platform:** Windows 10/11, C# / .NET 10, WPF; Win32 interop isolated behind an interface.  
 **Visual reference:** https://www.reddit.com/r/desktops/s/z3bRaxvbXV  
 **Visual brief:** [REFERENCE.md](REFERENCE.md)
@@ -62,8 +62,8 @@ These planned paths are provisional. A phase owner can refine them in the phase 
 - [x] Add .NET 10 solution, WPF app, independent core model, sample source and smoke test.
 - [x] Provide normal-window shelf preview using mock DVD-style spines and hover expansion.
 - [x] Add Windows GitHub Actions build and smoke-test workflow.
-- [ ] Confirm restore/build and visual launch on Windows 10/11. (CI and a manual run are still required.)
-- [ ] Capture an initial preview screenshot for comparison.
+- [x] Confirm restore/build, core smoke check and visual launch on Windows 11 through WSL interop. Windows 10 remains untested; PR CI is recorded with Phase 1.
+- [x] Capture an initial preview screenshot for comparison (see Phase 1 evidence).
 
 **Exit checks:** Windows `dotnet restore`, `dotnet build -c Release`, smoke test, and manual preview launch pass. No demo clicks start processes. A known-issues list is created.
 
@@ -72,10 +72,10 @@ These planned paths are provisional. A phase owner can refine them in the phase 
 **Affected surfaces:** WPF shelf view/templates, layout, animations, demo artwork, optional visual test harness.
 
 - [ ] Measure the reference image. Record idle and expanded widths, height, gap, positioning, corner treatments, case depth, shadows, perspective if present, artwork crop, hover duration and easing.
-- [ ] Extract the shelf view and reusable case component from the scaffold without losing the preview.
+- [x] Extract the shelf view and reusable case component from the scaffold without losing the preview.
 - [ ] Reproduce idle spines, expanded front covers, adjacent-case displacement, layering and shelf rail.
-- [ ] Support mouse entry/exit without snapping, flicker, overlap errors or losing the hovered state during animation.
-- [ ] Add sample cover loading with safe fallback placeholders; do not distribute copyrighted artwork.
+- [x] Support mouse entry/exit without snapping, flicker, overlap errors or losing the hovered state during animation (Windows 11 at 100%, including stationary pointer and sweep checks).
+- [x] Add local sample cover/spine loading with safe fallback placeholders; no third-party artwork is distributed.
 - [ ] Compare real screenshots against the reference at identical viewport conditions. Measure and fix visible differences.
 - [ ] Check 100%, 125% and 150% display scaling and keyboard focus states.
 
