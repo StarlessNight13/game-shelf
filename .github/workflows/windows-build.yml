@@ -23,6 +23,8 @@ jobs:
         run: dotnet run --project tests/GameShelf.Core.SmokeTests -c Release --no-restore
       - name: Discovery fixture checks
         run: dotnet run --project tests/GameShelf.Discovery.SmokeTests -c Release --no-restore
+      - name: Artwork HTTP, cache and credential checks
+        run: dotnet run --project tests/GameShelf.Artwork.SmokeTests -c Release --no-restore
       - name: WPF visual behavior smoke checks
         run: dotnet run --project tests/GameShelf.App.SmokeTests -c Release --no-restore
       - name: Desktop hosting region and fallback checks

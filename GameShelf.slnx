@@ -5,4 +5,5 @@
   <Project Path="tests/GameShelf.App.SmokeTests/GameShelf.App.SmokeTests.csproj" />
   <Project Path="tests/GameShelf.Hosting.SmokeTests/GameShelf.Hosting.SmokeTests.csproj" />
   <Project Path="tests/GameShelf.Discovery.SmokeTests/GameShelf.Discovery.SmokeTests.csproj" />
+  <Project Path="tests/GameShelf.Artwork.SmokeTests/GameShelf.Artwork.SmokeTests.csproj" />
 </Solution>

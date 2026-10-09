@@ -20,6 +20,16 @@
           <Grid ClipToBounds="True">
             <Grid x:Name="CoverFace" Opacity="0">
               <Grid Background="{Binding Tint}">
+                <Grid.Style>
+                  <Style TargetType="Grid">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding Cover}" Value="{x:Null}">
+                        <Setter Property="Visibility" Value="Visible"/>
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Grid.Style>
                 <Rectangle>
                   <Rectangle.Fill>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
@@ -34,11 +44,11 @@
                 <TextBlock Text="{Binding CoverLabel}" FontSize="10" Foreground="#BFFFFFFF"
                            HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,18"/>
               </Grid>
-              <Image Source="{Binding Cover}" Stretch="UniformToFill"/>
+              <Image Source="{Binding Cover}" Stretch="{Binding CoverStretch}"/>
             </Grid>
             <Grid x:Name="SpineFace" Width="48" HorizontalAlignment="Center">
               <Border Background="{Binding Tint}"/>
-              <Image Source="{Binding Spine}" Stretch="UniformToFill"/>
+              <Image Source="{Binding Spine}" Stretch="{Binding SpineStretch}"/>
               <TextBlock x:Name="SpineTitle" Text="{Binding Title}" Foreground="#F2F0E9"
                          FontFamily="Segoe UI" FontWeight="Bold" FontSize="19"
                          TextTrimming="CharacterEllipsis" MaxWidth="360"
