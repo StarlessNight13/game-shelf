@@ -26,6 +26,7 @@
                 AutomationProperties.Name="Exit Game Shelf"/>
         <Button x:Name="ModeButton" DockPanel.Dock="Right" Content="Use desktop" Click="Mode_Click"
                 Margin="8,3" Padding="8,0" IsEnabled="False"/>
+        <Button x:Name="SettingsButton" DockPanel.Dock="Right" Content="Settings" Click="Settings_Click" Margin="4,3" Padding="6,0"/>
         <ComboBox x:Name="MonitorPicker" DockPanel.Dock="Right" Width="155" Margin="0,3"
                   AutomationProperties.Name="Shelf monitor" SelectionChanged="Monitor_Changed"/>
         <Button x:Name="DetailsButton" DockPanel.Dock="Right" Content="Sources" Click="Sources_Click" Margin="4,3" Padding="6,0"/>

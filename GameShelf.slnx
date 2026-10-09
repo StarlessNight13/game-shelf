@@ -7,4 +7,5 @@
   <Project Path="tests/GameShelf.Discovery.SmokeTests/GameShelf.Discovery.SmokeTests.csproj" />
   <Project Path="tests/GameShelf.Artwork.SmokeTests/GameShelf.Artwork.SmokeTests.csproj" />
   <Project Path="tests/GameShelf.Launching.SmokeTests/GameShelf.Launching.SmokeTests.csproj" />
+  <Project Path="tests/GameShelf.Settings.SmokeTests/GameShelf.Settings.SmokeTests.csproj" />
 </Solution>

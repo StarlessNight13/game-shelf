@@ -1,0 +1,231 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using GameShelf.App.Background;
+using GameShelf.App.Hosting;
+using GameShelf.App.Settings;
+using GameShelf.Core.Catalog;
+using GameShelf.Core.Settings;
+using Microsoft.Win32;
+
+internal static class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var result = 1;
+        app.Startup += async (_, _) =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "GameShelf-settings-tests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                await StorageAsync(root);
+                ProjectionAndPlacement();
+                await CoordinatorAsync(root);
+                NativeStartup(root);
+                Instance(root);
+                await TrayAsync(args.Contains("--desktop"));
+                await DialogAsync(root);
+                Console.WriteLine("Settings persistence, recovery, projection, placement, startup, instance and tray checks passed.");
+                result = 0;
+            }
+            catch (Exception exception) { Console.Error.WriteLine(exception.GetType().Name + ": " + exception.Message); }
+            finally { Directory.Delete(root, true); app.Shutdown(result); }
+        };
+        app.Run();
+        return result;
+    }
+
+    private static void Check(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+    private static async Task FailsAsync<T>(Func<Task> action) where T : Exception
+    { try { await action(); } catch (T) { return; } throw new InvalidOperationException("Expected " + typeof(T).Name); }
+
+    private static async Task StorageAsync(string root)
+    {
+        var path = Path.Combine(root, "storage", "settings.json");
+        var store = new JsonSettingsStore(path);
+        var initial = await store.LoadAsync();
+        Check(initial.CanSave && !initial.Settings.LaunchAtLogon && !initial.Settings.DesktopMode, "Defaults must remain opt-in.");
+        var first = new UserSettings { InstalledLibrary = true, DesktopMode = true, MonitorDevice = "fixture-monitor", HorizontalPosition = 0.2,
+            BottomOffset = 40, GameOrder = ["steam:20", "steam:10"], HiddenGames = ["steam:10"] };
+        await store.SaveAsync(first);
+        await store.SaveAsync(first with { BottomOffset = 60 });
+        var restarted = await new JsonSettingsStore(path).LoadAsync();
+        Check(restarted.CanSave && restarted.Settings.BottomOffset == 60 && restarted.Settings.GameOrder.SequenceEqual(first.GameOrder)
+            && restarted.Settings.HiddenGames.SequenceEqual(first.HiddenGames) && restarted.Settings.MonitorDevice == "fixture-monitor", "Restart lost settings.");
+        Check((await new JsonSettingsStore(store.BackupPath).LoadAsync()).Settings.BottomOffset == 40, "Backup must contain the last good version.");
+        using (var cancellation = new CancellationTokenSource())
+        {
+            cancellation.Cancel();
+            await FailsAsync<OperationCanceledException>(() => store.SaveAsync(first, cancellation.Token));
+        }
+        Check((await new JsonSettingsStore(path).LoadAsync()).Settings.BottomOffset == 60, "Cancelled write replaced current data.");
+        Check(!Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp-*").Any(), "Temporary files leaked.");
+        await File.WriteAllTextAsync(path, "corrupt fixture");
+        var recovered = await store.LoadAsync();
+        Check(!recovered.CanSave && recovered.Settings.BottomOffset == 40, "Corrupt data must recover read-only from validated backup.");
+        await FailsAsync<InvalidDataException>(() => store.SaveAsync(first));
+        Check(await File.ReadAllTextAsync(path) == "corrupt fixture", "Invalid original was overwritten.");
+        await store.ResetAsync();
+        Check((await store.LoadAsync()).CanSave && Directory.GetFiles(Path.GetDirectoryName(path)!, "*.preserved-*").Length == 2, "Reset must preserve both originals.");
+
+        foreach (var content in new[] { "[]", "null", "{}", "{\"version\":\"1\"}", "{\"version\":2}", "{\"version\":1,\"gameOrder\":null}",
+            "{\"version\":1,\"horizontalPosition\":2}", "{\"version\":1,\"gameOrder\":[\"a\",\"a\"]}", new string('x', JsonSettingsStore.MaximumBytes + 1) })
+        {
+            var invalidPath = Path.Combine(root, "invalid-" + Guid.NewGuid().ToString("N") + ".json");
+            await File.WriteAllTextAsync(invalidPath, content);
+            var invalidStore = new JsonSettingsStore(invalidPath);
+            var invalid = await invalidStore.LoadAsync();
+            Check(!invalid.CanSave && !invalid.Settings.LaunchAtLogon, "Invalid/newer settings became writable or enabled startup.");
+            await FailsAsync<InvalidDataException>(() => invalidStore.SaveAsync(first));
+            Check(await File.ReadAllTextAsync(invalidPath) == content, "Unsupported schema was not preserved.");
+        }
+        var migrationPath = Path.Combine(root, "migration.json");
+        await File.WriteAllTextAsync(migrationPath, "{\"version\":0,\"bottomOffset\":30}");
+        var migrationStore = new JsonSettingsStore(migrationPath);
+        var migrated = await migrationStore.LoadAsync();
+        Check(migrated.Settings.Version == 1 && migrated.Settings.BottomOffset == 30, "Version 0 upgrade lost values.");
+        await migrationStore.SaveAsync(migrated.Settings);
+        Check((await File.ReadAllTextAsync(migrationStore.BackupPath)).Contains("\"version\":0"), "Migration must preserve the old file as backup.");
+        await File.WriteAllTextAsync(migrationPath, "{\"version\":99}");
+        await FailsAsync<InvalidDataException>(() => migrationStore.SaveAsync(first));
+        Check((await File.ReadAllTextAsync(migrationPath)).Contains("99"), "External future-version update was overwritten.");
+
+        var directoryPath = Path.Combine(root, "not-a-file"); Directory.CreateDirectory(directoryPath);
+        var failedStore = new JsonSettingsStore(directoryPath);
+        await failedStore.LoadAsync();
+        await FailsAsync<IOException>(() => failedStore.SaveAsync(first));
+        Check(Directory.Exists(directoryPath), "Failed replacement damaged existing data.");
+
+        var backupOnlyPath = Path.Combine(root, "invalid-backup.json");
+        var backupOnlyStore = new JsonSettingsStore(backupOnlyPath);
+        await backupOnlyStore.LoadAsync();
+        await backupOnlyStore.SaveAsync(first);
+        await File.WriteAllTextAsync(backupOnlyStore.BackupPath, "{\"version\":99}");
+        await FailsAsync<InvalidDataException>(() => backupOnlyStore.SaveAsync(first with { BottomOffset = 70 }));
+        var backupOnlyLoaded = await backupOnlyStore.LoadAsync();
+        Check(!backupOnlyLoaded.CanSave && backupOnlyLoaded.Settings.BottomOffset == 40, "Invalid backup must preserve usable primary preferences read-only.");
+        Check((await File.ReadAllTextAsync(backupOnlyStore.BackupPath)).Contains("99"), "Future backup was silently overwritten.");
+    }
+
+    private static void ProjectionAndPlacement()
+    {
+        GameEntry Entry(string id) => new(id, id, "fixture", "#000000");
+        var settings = new UserSettings { GameOrder = ["absent", "b", "a"], HiddenGames = ["a"] };
+        Check(settings.Project([Entry("a"), Entry("c"), Entry("b"), Entry("d")]).Select(game => game.Id).SequenceEqual(["b", "c", "d"]), "Projection reordered new IDs or exposed hidden games.");
+        Check(settings.Project([Entry("absent"), Entry("b")]).First().Id == "absent", "Returning IDs lost their order.");
+        var work = new Rect(-1920, -200, 1920, 1080);
+        var left = ShelfPlacement.Calculate(work, 1040, 478, 1, 0, 12);
+        var right = ShelfPlacement.Calculate(work, 1040, 478, 1.5, 1, 40);
+        Check(left.Left == -1920 && right.Right == 0 && right.Bottom == work.Bottom - 60, "Physical placement ignores origin/DPI.");
+        Check(work.Contains(ShelfPlacement.Calculate(work, 4000, 2000, 1.5, 1, 200)), "Oversized placement escapes work area.");
+    }
+
+    private static async Task CoordinatorAsync(string root)
+    {
+        var path = Path.Combine(root, "coordinator.json");
+        var startup = new FixtureStartup();
+        var session = new SettingsSession(new JsonSettingsStore(path), startup);
+        await session.LoadAsync();
+        startup.FailWrites = true;
+        await FailsAsync<InvalidOperationException>(() => session.SaveAsync(new() { LaunchAtLogon = true }));
+        Check(!File.Exists(path) && !session.Current.LaunchAtLogon, "Failed startup mutation committed settings.");
+        startup.FailWrites = false;
+        await session.SaveAsync(new() { LaunchAtLogon = true });
+        await File.WriteAllTextAsync(path, "{\"version\":99}");
+        await FailsAsync<InvalidDataException>(() => session.SaveAsync(new() { LaunchAtLogon = false }));
+        Check(startup.IsEnabled && session.Current.LaunchAtLogon, "Failed disk write did not restore startup/current preferences.");
+        await session.LoadAsync();
+        Check(startup.Writes == 3, "Reading recovered preferences must never mutate startup.");
+        await session.ResetAsync();
+        Check(startup.IsEnabled, "Settings reset silently removed logon startup.");
+        await session.SaveAsync(new() { BottomOffset = 25 }, updateStartup: false);
+        Check(startup.IsEnabled, "Runtime preference save changed startup.");
+    }
+
+    private static void NativeStartup(string root)
+    {
+        var folder = Path.Combine(root, "folder with spaces"); Directory.CreateDirectory(folder);
+        var executable = Path.Combine(folder, "GameShelf.App.exe"); File.WriteAllText(executable, "owned registry fixture, never executed");
+        var name = "GameShelf-test-" + Guid.NewGuid().ToString("N");
+        var startup = new WindowsLogonStartup(executable, name);
+        using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true);
+        try
+        {
+            Check(!startup.IsEnabled, "Unexpected test startup entry.");
+            startup.SetEnabled(true);
+            Check(startup.IsEnabled && (string?)key.GetValue(name) == "\"" + executable + "\" --logon", "Run command was not fixed/quoted.");
+            startup.SetEnabled(false); Check(key.GetValue(name) is null, "Owned entry removal failed.");
+            foreach (var unsupported in new[] { @"\\server\share\GameShelf.App.exe", executable + "\" --bad", Path.Combine(folder, "dotnet.exe") })
+            {
+                try { WindowsLogonStartup.BuildCommand(unsupported); throw new Exception("Unsupported startup path accepted."); }
+                catch (InvalidOperationException) { }
+            }
+            key.SetValue(name, "foreign fixture");
+            try { startup.SetEnabled(false); throw new Exception("Foreign Run entry removed."); } catch (InvalidOperationException) { }
+            Check((string?)key.GetValue(name) == "foreign fixture", "Foreign Run entry was altered.");
+        }
+        finally { key.DeleteValue(name, false); }
+    }
+
+    private static void Instance(string root)
+    {
+        using var first = new SingleInstance(root);
+        using var second = new SingleInstance(root);
+        using var isolated = new SingleInstance(root + "-different");
+        Check(first.IsPrimary && !second.IsPrimary && isolated.IsPrimary, "Single-instance guard does not isolate data directories.");
+    }
+
+    private static async Task TrayAsync(bool requireDesktop)
+    {
+        var counts = new int[6];
+        var tray = new TrayController(() => counts[0]++, () => counts[1]++, () => counts[2]++, () => counts[3]++, () => counts[4]++, () => counts[5]++);
+        try
+        {
+            if (requireDesktop) Check(tray.IsAvailable, "Actual Explorer tray registration failed.");
+            foreach (var item in tray.Menu.Items.OfType<MenuItem>()) item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(counts.All(count => count == 1), "Tray actions were misrouted.");
+            SendMessage(tray.Handle, 0x8001, 0, (nint)0x401); Check(counts[0] == 2, "Keyboard tray activation failed.");
+            var changes = 0; tray.AvailabilityChanged += (_, _) => changes++;
+            SendMessage(tray.Handle, RegisterWindowMessage("TaskbarCreated"), 0, 0);
+            await Task.Delay(50);
+            Check(changes == 1 && (!requireDesktop || tray.IsAvailable), "Tray shell-recreation path failed.");
+        }
+        finally { tray.Dispose(); }
+        Check(!tray.IsAvailable, "Disposed tray remains registered.");
+    }
+
+    private static async Task DialogAsync(string root)
+    {
+        var session = new SettingsSession(new JsonSettingsStore(Path.Combine(root, "dialog.json")), new FixtureStartup());
+        await session.LoadAsync();
+        var applied = false;
+        var dialog = new SettingsWindow(session, [new("demo-01", "Owned fixture", "Demo", "#000000", IsDemo: true)],
+            [new("fixture-monitor", new(0, 0, 1920, 1080), new(0, 0, 1920, 1040), true)], () => { applied = true; return Task.CompletedTask; });
+        dialog.Loaded += (_, _) =>
+        {
+            ((Slider)dialog.FindName("Bottom")).Value = 55;
+            ((Button)dialog.FindName("Save")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        };
+        // A bounded fail-safe prevents a broken async save from leaving CI in a modal window.
+        var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+        timeout.Tick += (_, _) => { timeout.Stop(); dialog.Close(); };
+        timeout.Start();
+        var saved = dialog.ShowDialog(); timeout.Stop();
+        Check(saved == true && applied && session.Current.BottomOffset == 55 && session.Current.GameOrder.SequenceEqual(["demo-01"]), "Actual settings dialog failed to persist/apply.");
+    }
+
+    private sealed class FixtureStartup : ILogonStartup
+    {
+        public bool IsEnabled { get; private set; }
+        public bool FailWrites { get; set; }
+        public int Writes { get; private set; }
+        public void SetEnabled(bool enabled) { if (FailWrites) throw new InvalidOperationException("Owned fixture failure."); IsEnabled = enabled; Writes++; }
+    }
+    [DllImport("user32.dll")] private static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string message);
+}

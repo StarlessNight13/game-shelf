@@ -1,0 +1,134 @@
+using System.Text.Json;
+
+namespace GameShelf.Core.Settings;
+
+public sealed record SettingsLoadResult(UserSettings Settings, bool CanSave, string? Warning = null);
+
+/// <summary>One current-user writer; invalid/future data stays read-only until explicit reset.</summary>
+public sealed class JsonSettingsStore(string path)
+{
+    public const int MaximumBytes = 1024 * 1024;
+    private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private bool _canSave;
+    public string FilePath { get; } = Path.GetFullPath(path);
+    public string BackupPath => FilePath + ".bak";
+
+    public async Task<SettingsLoadResult> LoadAsync(CancellationToken token = default)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if (!File.Exists(FilePath) && !File.Exists(BackupPath))
+            { _canSave = true; return new(new(), true); }
+            try
+            {
+                var settings = await ReadAsync(FilePath, token);
+                if (File.Exists(BackupPath))
+                {
+                    try { await ReadAsync(BackupPath, token); }
+                    catch (Exception backupError) when (IsStorageError(backupError))
+                    {
+                        _canSave = false;
+                        return new(settings, false, "The settings backup is invalid, unavailable or from a newer version. Current preferences are in use; reset settings to enable edits and preserve both files.");
+                    }
+                }
+                _canSave = true;
+                return new(settings, true);
+            }
+            catch (Exception exception) when (IsStorageError(exception))
+            {
+                _canSave = false;
+                try
+                {
+                    var backup = await ReadAsync(BackupPath, token);
+                    return new(backup, false, "Settings could not be read. A validated backup is in use; reset settings to enable edits. The original file is preserved.");
+                }
+                catch (Exception backupError) when (IsStorageError(backupError))
+                { return new(new(), false, "Settings are invalid, unavailable or from a newer version. Defaults are in use; reset settings to enable edits. Existing files are preserved."); }
+            }
+        }
+        finally { _gate.Release(); }
+    }
+
+    public async Task SaveAsync(UserSettings settings, CancellationToken token = default)
+    {
+        settings.Validate();
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(settings, Json);
+        if (bytes.Length > MaximumBytes) throw new InvalidDataException("Settings are too large.");
+        await _gate.WaitAsync(token);
+        try
+        {
+            if (!_canSave) throw new InvalidDataException("Reset settings before editing preserved data.");
+            // Check the disk again before replacing it, including externally changed/future data.
+            if (File.Exists(FilePath)) await ReadAsync(FilePath, token);
+            if (File.Exists(BackupPath)) await ReadAsync(BackupPath, token);
+            await WriteAsync(bytes, token);
+        }
+        finally { _gate.Release(); }
+    }
+
+    public async Task ResetAsync(CancellationToken token = default)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            // Explicit reset archives both files rather than discarding unreadable data.
+            var suffix = ".preserved-" + Guid.NewGuid().ToString("N");
+            foreach (var file in new[] { FilePath, BackupPath })
+                if (File.Exists(file)) File.Move(file, file + suffix);
+            _canSave = false;
+            await WriteAsync(JsonSerializer.SerializeToUtf8Bytes(new UserSettings(), Json), token);
+            _canSave = true;
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task WriteAsync(byte[] bytes, CancellationToken token)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+        var temporary = FilePath + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                4096, FileOptions.Asynchronous | FileOptions.WriteThrough))
+            {
+                await stream.WriteAsync(bytes, token);
+                await stream.FlushAsync(token);
+                stream.Flush(true);
+            }
+            token.ThrowIfCancellationRequested();
+            if (File.Exists(FilePath)) File.Replace(temporary, FilePath, BackupPath);
+            else File.Move(temporary, FilePath);
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
+    private static async Task<UserSettings> ReadAsync(string file, CancellationToken token)
+    {
+        await using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
+        if (stream.Length > MaximumBytes) throw new InvalidDataException("Settings are too large.");
+        // Bound the actual read as well as the observed file size.
+        var bytes = new byte[MaximumBytes + 1];
+        var length = 0;
+        while (length < bytes.Length)
+        {
+            var read = await stream.ReadAsync(bytes.AsMemory(length), token);
+            if (read == 0) break;
+            length += read;
+        }
+        if (length > MaximumBytes) throw new InvalidDataException("Settings are too large.");
+        using var document = JsonDocument.Parse(bytes.AsMemory(0, length));
+        if (document.RootElement.ValueKind != JsonValueKind.Object || !document.RootElement.TryGetProperty("version", out var version)
+            || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var schema) || schema is < 0 or > 1)
+            throw new InvalidDataException("Unsupported settings version.");
+        var settings = JsonSerializer.Deserialize<UserSettings>(bytes.AsSpan(0, length), Json)
+            ?? throw new InvalidDataException("Settings are empty.");
+        // Version 0 is the same preference shape; version 1 formalizes bounds and backup behavior.
+        settings = settings with { Version = 1 };
+        settings.Validate();
+        return settings;
+    }
+
+    public static bool IsStorageError(Exception exception) => exception is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException;
+}

@@ -29,5 +29,7 @@ jobs:
         run: dotnet run --project tests/GameShelf.Launching.SmokeTests -c Release --no-restore
       - name: WPF visual behavior smoke checks
         run: dotnet run --project tests/GameShelf.App.SmokeTests -c Release --no-restore
+      - name: Settings, startup and background lifecycle checks
+        run: dotnet run --project tests/GameShelf.Settings.SmokeTests -c Release --no-restore
       - name: Desktop hosting region and fallback checks
         run: dotnet run --project tests/GameShelf.Hosting.SmokeTests -c Release --no-restore

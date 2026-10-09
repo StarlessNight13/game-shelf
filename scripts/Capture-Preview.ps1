@@ -48,7 +48,9 @@ $originalCursor = New-Object PreviewDesktop+POINT
 $startOptions = New-Object System.Diagnostics.ProcessStartInfo
 $startOptions.FileName = (Resolve-Path $ApplicationPath).ProviderPath
 $startOptions.UseShellExecute = $false
-if ($ApplicationArguments) { $startOptions.Arguments = $ApplicationArguments }
+$captureData = Join-Path ([IO.Path]::GetTempPath()) ('GameShelf-preview-capture-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory $captureData | Out-Null
+$startOptions.Arguments = '--demo --data-directory "' + $captureData + '" ' + $ApplicationArguments
 $process = [System.Diagnostics.Process]::Start($startOptions)
 $backdrop = $null
 $shell = $null
@@ -330,4 +332,5 @@ try {
     if ($desktopMinimized) { $shell.UndoMinimizeAll() }
     [PreviewDesktop]::SetCursorPos($originalCursor.X,$originalCursor.Y) | Out-Null
     if ($null -ne $shell) { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) | Out-Null }
+    Remove-Item $captureData -Recurse -Force
 }
