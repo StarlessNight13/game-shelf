@@ -50,7 +50,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
     }
 
     public DesktopHostMode Mode { get; private set; }
-    public string Status { get; private set; } = "Preview mode · demo data only";
+    public string Status { get; private set; } = "Preview mode";
     public IReadOnlyList<DesktopMonitor> Monitors { get; private set; }
     public event EventHandler? StateChanged;
     internal nint NotificationHandle => _notifications.Handle;
@@ -69,7 +69,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
         Mode = DesktopHostMode.Preview;
         if (!_requestedDesktop)
         {
-            SetStatus("Preview mode · demo data only");
+            SetStatus("Preview mode");
             return;
         }
         SetStatus("Checking the Windows desktop…");
@@ -128,7 +128,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
             Position(child, surface, monitor); // Re-read DPI after moving to the target monitor.
             child.SetIconBounds(icons);
             Mode = DesktopHostMode.Desktop;
-            SetStatus($"Desktop mode on {monitor.DeviceName} · demo data only");
+            SetStatus($"Desktop mode on {monitor.DeviceName}");
             child = null; // Host now owns it.
         }
         finally { child?.Release(); }

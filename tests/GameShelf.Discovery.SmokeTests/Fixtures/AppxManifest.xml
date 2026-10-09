@@ -1,0 +1,7 @@
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+  <Identity Name="Fixture.Game" Publisher="CN=Fixture" Version="1.0.0.0" />
+  <Applications>
+    <Application Id="Game" Executable="Game.exe" EntryPoint="Windows.FullTrustApplication" />
+    <Application Id="Editor" Executable="Editor.exe" EntryPoint="Windows.FullTrustApplication" />
+  </Applications>
+</Package>

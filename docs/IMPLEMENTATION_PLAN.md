@@ -1,6 +1,6 @@
 # Game Shelf — implementation plan
 
-**Status:** Phase 2 desktop hosting in progress, explicitly requested after Phase 1 PR #1 was merged. Windows 11 hosting baseline verified; cross-version and lifecycle acceptance remain open. Phase 1 exact visual acceptance is also pending. See [Phase 1 limitations](phases/PHASE-01.md) and [Phase 2 evidence/compatibility](phases/PHASE-02.md).
+**Status:** Phase 3 discovery in progress, explicitly requested after Phase 2 PR #2 was merged. Steam/Epic readers, limited GDK package discovery, manual executables and background refresh implemented; Windows verification/review recorded in [Phase 3](phases/PHASE-03.md). [Phase 1 visual limitations](phases/PHASE-01.md) and [Phase 2 cross-version/lifecycle acceptance](phases/PHASE-02.md) remain open.
 **Platform:** Windows 10/11, C# / .NET 10, WPF; Win32 interop isolated behind an interface.  
 **Visual reference:** https://www.reddit.com/r/desktops/s/z3bRaxvbXV  
 **Visual brief:** [REFERENCE.md](REFERENCE.md)
@@ -102,15 +102,17 @@ These planned paths are provisional. A phase owner can refine them in the phase 
 
 **Affected surfaces:** game library adapters, aggregation logic, refresh UI, tests.
 
-- [ ] Steam: read library locations and app manifests. Normalize title, installation state and stable ID.
-- [ ] Epic: read supported installation manifests. Do not assume the launcher is installed at a fixed path.
-- [ ] Xbox/Microsoft Store: research supported installed-game enumeration and launch IDs; gracefully report games that cannot be enumerated. Do not infer that all Game Pass games are accessible.
-- [ ] Manual: allow users to choose a local executable or verified shortcut.
-- [ ] Aggregate with stable IDs; deduplicate where reliable, without conflating distinct editions/platforms.
-- [ ] Background refresh and cancellation must not block UI. Report per-provider errors without losing other providers.
-- [ ] Provide mocked fixtures for each manifest format and for empty/malformed libraries.
+- [x] Steam: read modern/legacy library locations and app manifests; normalize title, installation state and provider-qualified ID. Actual Windows 11 Steam discovery verified.
+- [x] Epic: read game-category `.item` manifests using common application data or explicit roots; installation paths can be relocated. Synthetic coverage passes; real Epic installation acceptance remains pending.
+- [x] Xbox/Microsoft Store: research current-user package enumeration/AUMIDs; recognize readable GDK metadata and report limited coverage. No claim of exhaustive Xbox/Game Pass enumeration.
+- [x] Manual: choose a local executable, verify its PE header and persist the explicit selection. Shortcuts are not supported in this phase.
+- [x] Aggregate by exact provider-qualified IDs with deterministic ordering; retain distinct platforms/editions.
+- [x] Background refresh/cancellation and per-provider diagnostics preserve other sources and the previous snapshot on cancel.
+- [x] Synthetic fixtures cover Steam/Epic/GDK formats, empty/malformed libraries, bounds and manual persistence.
 
 **Exit checks:** works with no games installed, with one source unavailable, and with multiple sources; stable ordering across restart; manual entries remain accessible.
+
+**Acceptance pending:** real Epic and supported installed GDK games, Windows 10, manual file-picker workflow on a real game executable, and reviewer checklist acceptance. See [Phase 3 evidence and limitations](phases/PHASE-03.md). Implementation checkboxes do not mark the phase complete.
 
 **Parallel work:** Steam/Epic/Xbox providers can run in parallel after the core ID/metadata and error contracts are agreed.
 
@@ -168,7 +170,7 @@ These planned paths are provisional. A phase owner can refine them in the phase 
 
 `Phase 0 -> Phase 1 -> Phase 2 -> Phase 3 -> Phase 4 -> Phase 5 -> Phase 6 -> Phase 7`
 
-- Phase 2 is the current task, at the user's explicit request after merging PR #1. Phase 1's remaining visual acceptance is not waived or marked complete.
+- Phase 3 is the current task, at the user's explicit request after merging PR #2. Phase 1/2's remaining acceptance is not waived or marked complete.
 - After the data contracts exist, library providers can be split among agents.
 - A reviewer must verify each phase's exit checks before dependent work starts.
 - If the exact reference cannot be measured, flag that blocker and request a higher-resolution capture rather than inventing proportions.

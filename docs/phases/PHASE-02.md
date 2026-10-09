@@ -96,4 +96,4 @@ Recorded geometry/interaction: [before](evidence/phase-02/before-evidence.json),
 | Sleep/resume | Resume message path checked | Actual sleep/resume, lock/unlock and reconnect after sleep |
 | Exit / fallback | Native disposal, cancellation, bounded failure and explicit retry pass | Repeat on Windows 10 and after actual Explorer restart |
 
-Simulated notification/own-window destruction checks are **not** evidence of an actual Explorer restart, monitor disconnect or sleep/resume. No Windows settings, monitor topology or power state was changed in this run. Phase 2 remains **in progress**; Phase 3 has not started.
+Simulated notification/own-window destruction checks are **not** evidence of an actual Explorer restart, monitor disconnect or sleep/resume. No Windows settings, monitor topology or power state was changed in this run. Phase 2 remains **in progress**. After PR #2 was merged, the user explicitly requested [Phase 3 discovery](PHASE-03.md); the acceptance gaps above remain open.

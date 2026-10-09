@@ -4,7 +4,9 @@ param(
     [string]$ApplicationPath,
     [string]$OutputDirectory,
     [string]$Prefix = 'after',
+    [string]$ApplicationArguments,
     [int]$MonitorIndex = 0,
+    [switch]$CheckLibrary,
     [switch]$CheckInteraction
 )
 $ErrorActionPreference = 'Stop'
@@ -25,13 +27,24 @@ public static class PreviewDesktop {
  [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hWnd);
  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string className,string title);
+ [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window,out uint process);
+ [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
+ [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window,uint flags);
+ [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window,uint attribute,out RECT value,int size);
+ [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr window,uint message,IntPtr wParam,IntPtr lParam);
 }
 '@
 [PreviewDesktop]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 $originalCursor = New-Object PreviewDesktop+POINT
 [PreviewDesktop]::GetCursorPos([ref]$originalCursor) | Out-Null
-$process = Start-Process -FilePath (Resolve-Path $ApplicationPath).Path -PassThru
+# Direct process creation avoids Explorer's UNC executable security prompt when run from WSL.
+$startOptions = New-Object System.Diagnostics.ProcessStartInfo
+$startOptions.FileName = (Resolve-Path $ApplicationPath).ProviderPath
+$startOptions.UseShellExecute = $false
+if ($ApplicationArguments) { $startOptions.Arguments = $ApplicationArguments }
+$process = [System.Diagnostics.Process]::Start($startOptions)
 $backdrop = $null
 try {
     for ($i=0; $i -lt 60; $i++) {
@@ -68,12 +81,22 @@ try {
     [PreviewDesktop]::SetForegroundWindow($handle) | Out-Null
     Start-Sleep -Milliseconds 800
 
-    function Save-Capture([string]$State) {
+    function Save-Capture([string]$State, $Bounds = $rect, [IntPtr]$CaptureHandle = $handle) {
+        # Raise only our target above transient notifications and let desktop fade-in finish.
         [System.Windows.Forms.Application]::DoEvents()
-        $bitmap = New-Object System.Drawing.Bitmap ($rect.Right-$rect.Left),($rect.Bottom-$rect.Top)
+        $captureOwner = [uint32]0
+        [PreviewDesktop]::GetWindowThreadProcessId($CaptureHandle,[ref]$captureOwner) | Out-Null
+        if ($captureOwner -ne $process.Id) { throw "Capture target does not belong to the preview: target $CaptureHandle, main $handle, owner $captureOwner." }
+        if (![PreviewDesktop]::SetWindowPos($CaptureHandle,[IntPtr](-1),0,0,0,0,0x43)) { throw 'Could not raise the capture target.' }
+        if ($CaptureHandle -eq $handle) {
+            [PreviewDesktop]::SetWindowPos($backdrop.Handle,$CaptureHandle,0,0,0,0,0x13) | Out-Null
+        }
+        [PreviewDesktop]::SetForegroundWindow($CaptureHandle) | Out-Null
+        Start-Sleep -Milliseconds 500
+        $bitmap = New-Object System.Drawing.Bitmap ($Bounds.Right-$Bounds.Left),($Bounds.Bottom-$Bounds.Top)
         $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
         try {
-            $graphics.CopyFromScreen($rect.Left,$rect.Top,0,0,$bitmap.Size)
+            $graphics.CopyFromScreen($Bounds.Left,$Bounds.Top,0,0,$bitmap.Size)
             $bitmap.Save((Join-Path $OutputDirectory "$Prefix-$State.png"),[System.Drawing.Imaging.ImageFormat]::Png)
         } finally { $graphics.Dispose(); $bitmap.Dispose() }
     }
@@ -108,7 +131,10 @@ try {
     if ($CheckInteraction) {
         Start-Sleep -Milliseconds 1200
         if ([Math]::Abs($cases[0].Current.BoundingRectangle.Width-$hover.Width) -gt 1) {
-            throw 'Stationary pointer lost the expanded case.'
+            Save-Capture 'stationary-failure'
+            $observedCursor = New-Object PreviewDesktop+POINT
+            [PreviewDesktop]::GetCursorPos([ref]$observedCursor) | Out-Null
+            throw "Stationary pointer lost the expanded case: width $($cases[0].Current.BoundingRectangle.Width), expected $($hover.Width); cursor $($observedCursor.X),$($observedCursor.Y)."
         }
         foreach ($case in $cases) {
             $bounds = $case.Current.BoundingRectangle
@@ -116,8 +142,11 @@ try {
             Start-Sleep -Milliseconds 400
             if ([Math]::Abs($case.Current.BoundingRectangle.Width-294*$dpi/96) -gt 2) {
                 Save-Capture 'failure'
+                $failedCursor = New-Object PreviewDesktop+POINT
+                [PreviewDesktop]::GetCursorPos([ref]$failedCursor) | Out-Null
+                $hitWindow = [PreviewDesktop]::GetAncestor([PreviewDesktop]::WindowFromPoint($failedCursor),2)
                 $sizes = @($cases | ForEach-Object { "$($_.Current.Name):$($_.Current.BoundingRectangle.Width)" }) -join ', '
-                throw "Mouse sweep failed to expand $($case.Current.Name), width $($case.Current.BoundingRectangle.Width). All: $sizes"
+                throw "Mouse sweep failed to expand $($case.Current.Name), width $($case.Current.BoundingRectangle.Width). Hit $hitWindow; preview $handle; backdrop $($backdrop.Handle); cursor $($failedCursor.X),$($failedCursor.Y). All: $sizes"
             }
         }
         Save-Capture 'last-hover'
@@ -133,6 +162,50 @@ try {
             throw 'Keyboard focus failed to expand the first case.'
         }
         $evidence.Interaction = 'PASS: stationary hover, full mouse sweep, last cover, exit collapse and keyboard focus'
+    }
+    if ($CheckLibrary) {
+        function Find-NamedControl([string]$Name) {
+            $nameCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),$Name
+            return $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$nameCondition)
+        }
+        $expectedNames = @($cases | ForEach-Object { $_.Current.Name })
+        $refreshButton = Find-NamedControl 'Refresh'
+        ([System.Windows.Automation.InvokePattern]$refreshButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+        Start-Sleep -Milliseconds 250
+        for ($i=0; $i -lt 160 -and !$refreshButton.Current.IsEnabled; $i++) { Start-Sleep -Milliseconds 250 }
+        if (!$refreshButton.Current.IsEnabled) { throw 'Library refresh did not finish.' }
+        $refreshedCases = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition) | Where-Object { $_.Current.BoundingRectangle.Height -gt 100 } | Sort-Object { $_.Current.BoundingRectangle.Left })
+        $refreshedNames = @($refreshedCases | ForEach-Object { $_.Current.Name })
+        if (($expectedNames -join '|') -ne ($refreshedNames -join '|')) { throw 'Refresh changed stable fixture ordering.' }
+        $sources = Find-NamedControl 'Sources'
+        ([System.Windows.Automation.InvokePattern]$sources.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+        $dialogHandle = [IntPtr]::Zero
+        for ($i=0; $i -lt 40; $i++) {
+            Start-Sleep -Milliseconds 100
+            $dialogHandle = [PreviewDesktop]::FindWindow('#32770','Library sources')
+            if ($dialogHandle -ne [IntPtr]::Zero) { break }
+        }
+        $ownerProcess = [uint32]0
+        [PreviewDesktop]::GetWindowThreadProcessId($dialogHandle,[ref]$ownerProcess) | Out-Null
+        if ($dialogHandle -eq [IntPtr]::Zero -or $ownerProcess -ne $process.Id) { throw 'Provider details dialog was not found.' }
+        $dialog = [System.Windows.Automation.AutomationElement]::FromHandle($dialogHandle)
+        $description = @($dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' '
+        if ($description -notlike '*STEAM: 4 entries*' -or $description -notlike '*EPIC: 4 entries*' -or $description -notlike '*Epic manifest was skipped*' -or $description -notlike '*Xbox/Store discovery covers*') {
+            throw 'Provider details omitted fixture counts, partial failure or Xbox coverage.'
+        }
+        $dialogBounds = New-Object PreviewDesktop+RECT
+        # GetWindowRect includes invisible resize borders; capture only the visible owned dialog.
+        if ([PreviewDesktop]::DwmGetWindowAttribute($dialogHandle,9,[ref]$dialogBounds,16) -ne 0) { throw 'Could not read visible dialog bounds.' }
+        $neutralLeft = [Math]::Min($rect.Left,$dialogBounds.Left)
+        $neutralTop = [Math]::Min($rect.Top,$dialogBounds.Top)
+        $neutralWidth = [Math]::Max($rect.Right,$dialogBounds.Right)-$neutralLeft
+        $neutralHeight = [Math]::Max($rect.Bottom,$dialogBounds.Bottom)-$neutralTop
+        [PreviewDesktop]::SetWindowPos($backdrop.Handle,$dialogHandle,$neutralLeft,$neutralTop,$neutralWidth,$neutralHeight,0x10) | Out-Null
+        Save-Capture 'sources' $dialogBounds $dialogHandle
+        # Close only the verified owned dialog; do not send a keystroke to another foreground app.
+        [PreviewDesktop]::SendMessage($dialogHandle,0x0111,[IntPtr]1,[IntPtr]::Zero) | Out-Null
+        Start-Sleep -Milliseconds 300
+        $evidence.Library = 'PASS: actual Refresh preserves ordering; Sources reports partial Epic failure and limited Xbox coverage'
     }
     $json = ($evidence | ConvertTo-Json).Replace("`r`n", "`n") + "`n"
     [System.IO.File]::WriteAllText((Join-Path $OutputDirectory "$Prefix-evidence.json"), $json, [System.Text.UTF8Encoding]::new($false))

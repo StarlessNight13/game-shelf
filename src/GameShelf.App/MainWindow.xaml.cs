@@ -2,24 +2,31 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.IO;
+using Microsoft.Win32;
+using GameShelf.App.Discovery;
 using GameShelf.App.Hosting;
 using GameShelf.App.Views;
 using GameShelf.Core.Catalog;
+using GameShelf.Core.Discovery;
 
 namespace GameShelf.App;
 
 public partial class MainWindow : Window
 {
-    private readonly IGameLibrarySource _librarySource = new DemoGameLibrarySource();
     private IReadOnlyList<GameEntry> _games = [];
+    private LibraryController? _library;
+    private GameLibrarySnapshot? _displayedSnapshot;
+    private WeakReference<ShelfView>? _desktopShelf;
     private IDesktopHost? _host;
     private bool _updatingMonitors;
+    private bool _updatingLibrary;
 
     public MainWindow()
     {
         InitializeComponent();
         Loaded += MainWindow_Loaded;
-        Closed += (_, _) => _host?.Dispose();
+        Closed += (_, _) => { _library?.Dispose(); _host?.Dispose(); };
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -32,19 +39,23 @@ public partial class MainWindow : Window
         try
         {
             var artworkDirectory = (Application.Current as App)?.SampleArtworkDirectory;
-            _games = await _librarySource.ScanAsync();
-            Shelf.SetGames(_games, artworkDirectory);
+            var options = Application.Current as App;
+            var manual = new ManualGameLibrarySource(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameShelf", "manual-games.json"));
+            _library = new LibraryController(WindowsLibrarySources.Create(manual, options?.SteamRoots, options?.EpicManifestDirectories), manual);
+            _library.Changed += Library_StateChanged;
+            await _library.RefreshAsync(options?.StartWithInstalledGames == true);
             if (!IsVisible) return;
             _host = new WindowsDesktopHost(() =>
             {
                 var view = new ShelfView();
                 view.SetGames(_games, artworkDirectory);
                 view.CaseInvoked += Shelf_CaseInvoked;
+                _desktopShelf = new(view);
                 return view;
             });
             _host.StateChanged += Host_StateChanged;
             Host_StateChanged(this, EventArgs.Empty);
-            var options = Application.Current as App;
             if (options is { MonitorIndex: > 0 })
             {
                 if (options.MonitorIndex >= _host.Monitors.Count)
@@ -60,7 +71,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            MessageBox.Show(this, exception.Message, "Could not load preview data",
+            MessageBox.Show(this, exception.Message, "Could not initialize Game Shelf",
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
@@ -75,8 +86,8 @@ public partial class MainWindow : Window
         Height = desktop ? 124 : 544;
         Title = desktop ? "Game Shelf - Desktop controls" : "Game Shelf - Preview";
         ModeButton.Content = desktop ? "Use preview" : "Use desktop";
-        HostStatus.Text = _host.Status;
-        HostStatus.ToolTip = _host.Status;
+        UpdateStatus();
+        UpdateEmptyState();
         _updatingMonitors = true;
         var selected = (MonitorPicker.SelectedItem as DesktopMonitor)?.DeviceName;
         MonitorPicker.ItemsSource = _host.Monitors;
@@ -119,6 +130,78 @@ public partial class MainWindow : Window
         if (!_updatingMonitors && _host?.Mode == DesktopHostMode.Desktop) await ChangeModeAsync(DesktopHostMode.Desktop);
     }
 
+    private void Library_StateChanged(object? sender, EventArgs e)
+    {
+        if (_library is null) return;
+        if (!ReferenceEquals(_displayedSnapshot, _library.Snapshot))
+        {
+            _displayedSnapshot = _library.Snapshot;
+            _games = _library.Snapshot.Games;
+            var artwork = (Application.Current as App)?.SampleArtworkDirectory;
+            Shelf.SetGames(_games, artwork);
+            if (_desktopShelf?.TryGetTarget(out var desktopShelf) == true && desktopShelf.IsLoaded)
+                desktopShelf.SetGames(_games, artwork);
+        }
+        _updatingLibrary = true;
+        LibraryPicker.SelectedIndex = _library.UsesInstalledLibrary ? 1 : 0;
+        _updatingLibrary = false;
+        LibraryPicker.IsEnabled = !_library.IsRefreshing;
+        RefreshButton.IsEnabled = !_library.IsRefreshing;
+        AddButton.IsEnabled = !_library.IsRefreshing;
+        CancelButton.Visibility = _library.IsRefreshing ? Visibility.Visible : Visibility.Collapsed;
+        WindowLabel.Text = _library.UsesInstalledLibrary ? "GAME SHELF · PLACEHOLDER ART" : "GAME SHELF · DEMO ART";
+        UpdateStatus();
+        UpdateEmptyState();
+    }
+
+    private void UpdateStatus()
+    {
+        HostStatus.Text = $"{_host?.Status ?? "Preview mode"} · {_library?.Status ?? "no launching"}";
+        HostStatus.ToolTip = HostStatus.Text;
+    }
+
+    private void UpdateEmptyState()
+        => EmptyLibrary.Visibility = _library is { IsRefreshing: false, UsesInstalledLibrary: true }
+            && _games.Count == 0 && _host?.Mode != DesktopHostMode.Desktop ? Visibility.Visible : Visibility.Collapsed;
+
+    private async void Library_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_updatingLibrary && _library is not null)
+            await _library.RefreshAsync(LibraryPicker.SelectedIndex == 1);
+    }
+
+    private async void Refresh_Click(object sender, RoutedEventArgs e)
+    {
+        if (_library is not null) await _library.RefreshAsync(_library.UsesInstalledLibrary);
+    }
+
+    private void Cancel_Click(object sender, RoutedEventArgs e) => _library?.Cancel();
+
+    private void Sources_Click(object sender, RoutedEventArgs e)
+    {
+        if (_library is null) return;
+        var descriptions = _library.Snapshot.Providers.Select(provider =>
+            $"{provider.SourceId.ToUpperInvariant()}: {provider.GameCount} entries\n" +
+            string.Join("\n", provider.Issues.GroupBy(i => i.Code).Select(group =>
+                $"• {group.First().Message}" + (group.Count() > 1 ? $" ({group.Count()})" : ""))));
+        MessageBox.Show(this, string.Join("\n\n", descriptions), "Library sources", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private async void Add_Click(object sender, RoutedEventArgs e)
+    {
+        if (_library is null) return;
+        var picker = new OpenFileDialog { Title = "Choose a local game executable", Filter = "Windows executable (*.exe)|*.exe", CheckFileExists = true, Multiselect = false };
+        if (picker.ShowDialog(this) != true) return;
+        AddButton.IsEnabled = false;
+        try { await _library.AddExecutableAsync(picker.FileName); }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException)
+        {
+            if (IsVisible) MessageBox.Show(this, "The executable or manual catalog could not be verified. Choose a local .exe and check that the manual catalog is readable. Existing data was preserved.",
+                "Could not add game", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally { if (IsVisible) AddButton.IsEnabled = true; }
+    }
+
     private void DragArea_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.LeftButton == MouseButtonState.Pressed
@@ -138,7 +221,8 @@ public partial class MainWindow : Window
     private void Shelf_CaseInvoked(object? sender, GameEntry game)
     {
         MessageBox.Show(this,
-            $"{game.Title} is a visual demo only. Game launching is planned for Phase 5.",
-            "Preview mode", MessageBoxButton.OK, MessageBoxImage.Information);
+            game.IsDemo ? $"{game.Title} is a visual demo only. Game launching is planned for Phase 5."
+                : $"{game.Title}\n{game.Platform} · {game.Installation?.State}\nArtwork is a placeholder. Game launching is planned for Phase 5.",
+            "Game Shelf", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 }

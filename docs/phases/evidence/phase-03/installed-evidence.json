@@ -1,0 +1,14 @@
+{
+    "Windows":  "10.0.26200.0",
+    "Dpi":  96,
+    "Monitor":  "\\\\.\\DISPLAY1",
+    "WindowWidth":  1040,
+    "WindowHeight":  544,
+    "CaseCount":  8,
+    "IdleWidth":  50,
+    "IdleHeight":  430,
+    "HoverWidth":  294,
+    "HoverHeight":  442,
+    "Interaction":  "PASS: stationary hover, full mouse sweep, last cover, exit collapse and keyboard focus",
+    "Library":  "PASS: actual Refresh preserves ordering; Sources reports partial Epic failure and limited Xbox coverage"
+}
