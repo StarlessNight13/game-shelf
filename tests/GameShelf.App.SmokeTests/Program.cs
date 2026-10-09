@@ -17,7 +17,10 @@ internal static class Program
     {
         var result = 1;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var shelf = new ShelfView();
+        // These checks drive animation/focus explicitly. A runner's stationary pointer
+        // must not open cases as layout moves underneath it; physical input is checked
+        // separately by the actual desktop capture helpers.
+        var shelf = new ShelfView { IsHitTestVisible = false };
         var window = new Window
         {
             Title = "Game Shelf visual checks", Width = 1040, Height = 544,
@@ -43,7 +46,7 @@ internal static class Program
                 Require(beforeReverse is > 0 and < 1, "Opening never rendered an intermediate state.");
                 first.SetExpanded(false);
                 Require(Math.Abs(first.Expansion - beforeReverse) < 0.02, $"Reversal snapped from {beforeReverse:F4} to {first.Expansion:F4}.");
-                await Task.Delay(350);
+                await UntilAsync(() => Math.Abs(first.ActualWidth - restWidth) < 0.01 && Math.Abs(first.ActualHeight - restHeight) < 0.01);
                 Require(Math.Abs(first.ActualWidth - restWidth) < 0.01 && Math.Abs(first.ActualHeight - restHeight) < 0.01,
                     "Reversal failed to restore packed-spine geometry.");
 
@@ -53,12 +56,13 @@ internal static class Program
                     first.SetExpanded(i % 2 == 0);
                     await Task.Delay(15);
                 }
-                await Task.Delay(350);
+                await UntilAsync(() => first.Expansion == 0);
                 Require(first.Expansion == 0, "Rapid reversal left a stale animation active.");
 
                 window.Activate();
                 Require(first.Focus(), "The case is not keyboard focusable.");
-                await Task.Delay(350);
+                await UntilAsync(() => first.Expansion == 1);
+                window.UpdateLayout();
                 Require(first.Expansion == 1, "Keyboard focus did not reveal the cover.");
                 var followingX = cases[1].TransformToAncestor(shelf).Transform(new Point()).X;
                 var expandedRight = first.TransformToAncestor(shelf).Transform(new Point(first.ActualWidth, 0)).X;
@@ -156,5 +160,15 @@ internal static class Program
     private static void Require(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private static async Task UntilAsync(Func<bool> condition)
+    {
+        for (var elapsed = 0; elapsed < 3000; elapsed += 50)
+        {
+            if (condition()) return;
+            await Task.Delay(50);
+        }
+        throw new InvalidOperationException("WPF did not settle within three seconds.");
     }
 }

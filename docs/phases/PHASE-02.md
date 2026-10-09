@@ -15,7 +15,7 @@ The user explicitly requested Phase 2 after merging Phase 1. This authorizes pro
 5. Add focused Windows hosting checks for real parenting, input regions, window ordering, mode switching, monitor placement, recovery and forced failure. Run Windows restore/build/core/WPF checks and collect before/after actual desktop evidence. Document untested OS/display/lifecycle cases rather than marking the phase complete.
 6. Prepare one Phase 2 PR for review; do not start Phase 3.
 
-**Affected files:** app startup/main window, new `Hosting/` services and desktop window, shelf hit-area reporting, Windows hosting smoke checks/capture script, solution/CI, README and phase status docs. Core catalog contracts and case geometry stay unchanged.
+**Affected files:** app startup/main window, new `Hosting/` services and desktop window, shelf hit-area reporting, Windows hosting smoke checks/capture script, existing WPF smoke fixture, solution/CI, README and phase status docs. Core catalog contracts and case geometry stay unchanged.
 
 **Ownership:** One implementation owner; sequential inspection, implementation and verification. No delegated agent work.
 
@@ -56,6 +56,8 @@ The user explicitly requested Phase 2 after merging Phase 1. This authorizes pro
 ## Windows evidence and reference comparison
 
 Host: Windows 11 Pro **10.0.26200**, x64, .NET SDK **10.0.401**, invoked natively through WSL. Two 1920 × 1080 monitors report **96 DPI / 100%**, at x=0 and x=1920. Both captures observe a 1032-pixel-high work area. Explorer's visible hierarchy is `Progman → SHELLDLL_DefView → SysListView32`.
+
+Automated animation/native-region fixtures drive geometry with mouse hit testing disabled so a runner's pointer cannot change the active case. Animation endpoints use bounded waits for their original geometry assertions. Physical mouse input remains enabled in the product and is checked by the actual capture helpers below.
 
 Screenshots are actual `CopyFromScreen` captures of the normal preview/Explorer child. A temporary neutral backdrop hides unrelated wallpaper and desktop content; it is removed for transparent-space/click checks. The capture helper temporarily minimizes/restores other windows, closes its own probe/backdrop/app and restores the pointer. All shown art is the repository's demo placeholder graphics; no reference artwork is redistributed.
 

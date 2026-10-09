@@ -44,7 +44,7 @@ internal static class Program
 
     private static async Task<ShelfView> CreateShelfAsync()
     {
-        var shelf = new ShelfView();
+        var shelf = new ShelfView { IsHitTestVisible = false }; // Native-region checks drive expansion explicitly.
         shelf.SetGames(await new DemoGameLibrarySource().ScanAsync());
         return shelf;
     }
