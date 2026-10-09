@@ -7,6 +7,8 @@ param(
     [string]$ApplicationArguments,
     [int]$MonitorIndex = 0,
     [switch]$CheckLibrary,
+    [switch]$CheckArtwork,
+    [switch]$IsolateDesktop,
     [switch]$CheckInteraction
 )
 $ErrorActionPreference = 'Stop'
@@ -46,6 +48,8 @@ $startOptions.UseShellExecute = $false
 if ($ApplicationArguments) { $startOptions.Arguments = $ApplicationArguments }
 $process = [System.Diagnostics.Process]::Start($startOptions)
 $backdrop = $null
+$shell = $null
+$desktopMinimized = $false
 try {
     for ($i=0; $i -lt 60; $i++) {
         Start-Sleep -Milliseconds 250
@@ -55,6 +59,13 @@ try {
     }
     $handle = $process.MainWindowHandle
     if ($handle -eq [IntPtr]::Zero) { throw 'Preview window was not created.' }
+    if ($IsolateDesktop) {
+        # Paired undo in finally restores normal windows, including an obstructing video window.
+        $shell = New-Object -ComObject Shell.Application
+        $shell.MinimizeAll()
+        $desktopMinimized = $true
+        Start-Sleep -Milliseconds 500
+    }
     $screen = [System.Windows.Forms.Screen]::AllScreens[$MonitorIndex]
     $rect = New-Object PreviewDesktop+RECT
     [PreviewDesktop]::GetWindowRect($handle,[ref]$rect) | Out-Null
@@ -93,6 +104,18 @@ try {
         }
         [PreviewDesktop]::SetForegroundWindow($CaptureHandle) | Out-Null
         Start-Sleep -Milliseconds 500
+        # Reject obscured captures before reading pixels from unrelated applications.
+        foreach ($xFraction in @(0.05,0.25,0.5,0.75,0.95)) {
+            foreach ($yFraction in @(0.05,0.25,0.5,0.75,0.95)) {
+                $probePoint = New-Object PreviewDesktop+POINT
+                $probePoint.X = [int]($Bounds.Left+($Bounds.Right-$Bounds.Left)*$xFraction)
+                $probePoint.Y = [int]($Bounds.Top+($Bounds.Bottom-$Bounds.Top)*$yFraction)
+                $hitRoot = [PreviewDesktop]::GetAncestor([PreviewDesktop]::WindowFromPoint($probePoint),2)
+                if ($hitRoot -ne $CaptureHandle -and $hitRoot -ne $backdrop.Handle) {
+                    throw 'An unrelated window obscures the capture. Use -IsolateDesktop on an uninterrupted interactive desktop.'
+                }
+            }
+        }
         $bitmap = New-Object System.Drawing.Bitmap ($Bounds.Right-$Bounds.Left),($Bounds.Bottom-$Bounds.Top)
         $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
         try {
@@ -207,11 +230,38 @@ try {
         Start-Sleep -Milliseconds 300
         $evidence.Library = 'PASS: actual Refresh preserves ordering; Sources reports partial Epic failure and limited Xbox coverage'
     }
+    if ($CheckArtwork) {
+        $artworkCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Artwork'
+        $artwork = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$artworkCondition)
+        if ($null -eq $artwork -or !$artwork.Current.IsEnabled) { throw 'Artwork control is unavailable.' }
+        ([System.Windows.Automation.InvokePattern]$artwork.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+        $dialog = $null
+        $windowCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Game artwork'
+        for ($i=0; $i -lt 40; $i++) {
+            Start-Sleep -Milliseconds 100
+            $dialog = $root.FindFirst([System.Windows.Automation.TreeScope]::Children,$windowCondition)
+            if ($null -ne $dialog) { break }
+        }
+        if ($null -eq $dialog) { throw 'Artwork picker was not found.' }
+        $dialogHandle = [IntPtr]$dialog.Current.NativeWindowHandle
+        $dialogBounds = New-Object PreviewDesktop+RECT
+        if ([PreviewDesktop]::DwmGetWindowAttribute($dialogHandle,9,[ref]$dialogBounds,16) -ne 0) { throw 'Could not read artwork picker bounds.' }
+        $neutralLeft = [Math]::Min($rect.Left,$dialogBounds.Left)
+        $neutralTop = [Math]::Min($rect.Top,$dialogBounds.Top)
+        [PreviewDesktop]::SetWindowPos($backdrop.Handle,$dialogHandle,$neutralLeft,$neutralTop,[Math]::Max($rect.Right,$dialogBounds.Right)-$neutralLeft,[Math]::Max($rect.Bottom,$dialogBounds.Bottom)-$neutralTop,0x10) | Out-Null
+        Start-Sleep -Milliseconds 500
+        $gameCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Artwork game'
+        if ($null -eq $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$gameCondition)) { throw 'Artwork game selector missing.' }
+        Save-Capture 'artwork-picker' $dialogBounds $dialogHandle
+        ([System.Windows.Automation.WindowPattern]$dialog.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)).Close()
+        $evidence.Artwork = 'PASS: actual Artwork control opens the picker and cached preview; no search/download requested'
+    }
     $json = ($evidence | ConvertTo-Json).Replace("`r`n", "`n") + "`n"
     [System.IO.File]::WriteAllText((Join-Path $OutputDirectory "$Prefix-evidence.json"), $json, [System.Text.UTF8Encoding]::new($false))
     $evidence | ConvertTo-Json
 } finally {
     if (!$process.HasExited) { $process.CloseMainWindow() | Out-Null }
     if ($null -ne $backdrop) { $backdrop.Close(); $backdrop.Dispose() }
+    if ($desktopMinimized) { $shell.UndoMinimizeAll() }
     [PreviewDesktop]::SetCursorPos($originalCursor.X,$originalCursor.Y) | Out-Null
 }

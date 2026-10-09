@@ -6,9 +6,9 @@ A Windows desktop game shelf inspired by the physical DVD-case display in the [o
 
 ## Current state
 
-**Phase 3 is in progress.** Opt-in installed-library discovery reads Steam/Epic manifests, recognizes a limited subset of Xbox/Store GDK packages, and retains explicitly selected local executables. Refresh runs in the background, can be cancelled and reports each source separately. See the [Phase 3 plan, coverage and Windows evidence](docs/phases/PHASE-03.md).
+**Phase 4 is in progress.** The artwork picker supports explicit SteamGridDB searches and portrait-cover selection, separate local cover/spine images, protected API-key storage and persistent offline artwork. See the [Phase 4 plan and acceptance limits](docs/phases/PHASE-04.md). Opt-in [installed-library discovery](docs/phases/PHASE-03.md) retains its limited Steam/Epic/GDK/manual coverage.
 
-The default is still a normal, movable demo preview. The opt-in [desktop host](docs/phases/PHASE-02.md) has been checked on Windows 11 at 100% scaling; Windows 10, actual mixed DPI, Explorer restart and other lifecycle acceptance remain pending. Artwork is still placeholder graphics, and [Phase 1 visual acceptance](docs/phases/PHASE-01.md) is open. Cases do **not** launch games, and no covers are downloaded.
+The default is still a normal, movable demo preview. The opt-in [desktop host](docs/phases/PHASE-02.md) has been checked on Windows 11 at 100% scaling; Windows 10, actual mixed DPI, Explorer restart and other lifecycle acceptance remain pending. Cases use marked placeholders until images are explicitly chosen; [Phase 1 visual acceptance](docs/phases/PHASE-01.md) remains open. Cases do **not** launch games. Startup and library refresh make no artwork network requests.
 
 ## Requirements
 
@@ -29,6 +29,7 @@ Run checks:
 ```powershell
 dotnet run --project tests/GameShelf.Core.SmokeTests -c Release
 dotnet run --project tests/GameShelf.Discovery.SmokeTests -c Release
+dotnet run --project tests/GameShelf.Artwork.SmokeTests -c Release
 dotnet run --project tests/GameShelf.App.SmokeTests -c Release
 dotnet run --project tests/GameShelf.Hosting.SmokeTests -c Release
 ```
@@ -75,6 +76,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Capture-Preview.ps1 
 
 Captures go to ignored `artifacts/phase-01/`. The script temporarily brings its preview forward over a neutral Windows backdrop, then closes both and restores the pointer. Run it at each actual Windows display scaling setting; it records the observed DPI.
 
+Choose **Artwork** in the control window, then select a game and front cover or spine. **Choose local image** copies a PNG/JPEG you have permission to use into the cache. For SteamGridDB front covers, expand **SteamGridDB API key**, enter your own key from [account preferences](https://www.steamgriddb.com/profile/preferences), and save it. The key lives in the current Windows user's Credential Manager under `GameShelf/SteamGridDB`; it is never written to artwork JSON or sent to the image CDN. **Remove key** deletes it without deleting cached art. Do not share the key in bug reports.
+
+**Search SteamGridDB**, confirm a matching game and load portrait choices. Selecting a result downloads its preview; **Use selected cover** commits it. Results are the first 50 static portrait PNG/JPEG covers, excluding the service's NSFW/humor/epilepsy tags. The picker records the grid ID, author and source URL for attribution. It does not automatically match games or download a whole library. SteamGridDB provides front-cover grids; true spine images must be supplied locally. Neither artwork nor matching metadata changes discovery IDs or game-launch data.
+
+Images fill their face with an aspect-preserving centered crop by default. **Fit entire image** preserves the whole image with letterboxing; **Apply fit to saved image** persists that choice. **Refresh saved cover** redownloads the saved remote cover; local images can be replaced through the file picker. **Reset this face** removes only that face's override and returns to its placeholder or explicit sample image. Failed/cancelled downloads or saves retain the previous choice; unreadable cache entries fall back and report an error. Corrupt selection JSON is preserved and blocks edits until repaired or moved aside.
+
+Artwork is stored under `%LOCALAPPDATA%\GameShelf\artwork`, separately from secrets. Selected cover/spine images load offline after restart. Downloads are limited to 8 MiB each, metadata to 1 MiB, decoded images to 4096 pixels per side / 12 million pixels, and each request to 20 seconds. Redirects and unsupported image hosts/formats are rejected. Rate limits stop requests until the indicated delay (bounded to one hour); requests are not retried automatically. Replacement/reset removes unused image blobs within that game's cache. No global disk quota or whole-library purge is implemented. `--artwork-cache <folder>` overrides the image cache only, useful for isolated testing; credentials remain in Windows Credential Manager.
+
+Read the [SteamGridDB API documentation](https://www.steamgriddb.com/api/v2), [terms](https://www.steamgriddb.com/terms) and [privacy policy](https://www.steamgriddb.com/privacy) before using the service. The terms restrict personal/non-commercial use, redistribution and automated access; use the documented API within your account's permissions, without scraping or bulk harvesting. Community uploads are not a blanket license to redistribute the underlying game artwork. This repository ships no third-party game covers. Search sends the title you enter to SteamGridDB; preview/refresh contacts its image CDN.
+
+Capture owned synthetic artwork and the actual picker on Windows without contacting the API or modifying your normal artwork cache:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Capture-Artwork.ps1 -IsolateDesktop
+```
+
+Captures go to ignored `artifacts/phase-04/`. `-IsolateDesktop` temporarily minimizes normal windows and restores them afterward; keep the interactive desktop uninterrupted during mouse checks. The capture helper rejects obstructed screenshots. Synthetic image colors demonstrate decoding/crop/cache behavior, not visual acceptance or real cover art.
+
 Capture the installed-library UI using synthetic Steam/Epic manifests and check actual Refresh/Sources controls:
 
 ```powershell
@@ -99,13 +118,17 @@ Without `--desktop`, the hosting check verifies native regions, icon exclusions 
 - `src/GameShelf.Core/` – shared game model and library-source contract
 - `src/GameShelf.Core/Discovery/` – neutral manifest readers, package reader contract and manual catalog
 - `src/GameShelf.App/Discovery/` – Windows location/package adapters and library refresh controller
+- `src/GameShelf.Core/Artwork/` – neutral artwork matching/selection contract
+- `src/GameShelf.App/Artwork/` – explicit HTTP requests, validated cache, Windows credentials and picker
 - `tests/GameShelf.Core.SmokeTests/` – dependency-free core smoke test
 - `tests/GameShelf.Discovery.SmokeTests/` – synthetic provider, aggregation, manual-storage and cancellation checks
+- `tests/GameShelf.Artwork.SmokeTests/` – HTTP/bounds/error/cancellation, cache/offline, native credentials and picker checks
 - `tests/GameShelf.App.SmokeTests/` – Windows WPF animation, layout, focus and artwork checks
 - `src/GameShelf.App/Hosting/` – isolated Explorer detection, native regions, monitor placement and lifecycle handling
 - `tests/GameShelf.Hosting.SmokeTests/` – Windows native region/fallback checks and opt-in actual Explorer checks
 - `scripts/Capture-Preview.ps1` – actual Windows desktop screenshots and interaction checks
 - `scripts/Capture-Discovery.ps1` – fixture library screenshots and actual refresh/source-reporting checks
+- `scripts/Capture-Artwork.ps1` – owned artwork fixtures and actual Windows picker/shelf screenshots
 - `scripts/Capture-Desktop.ps1` – actual Explorer-hosted screenshots, input and runtime-switch checks
 - `docs/IMPLEMENTATION_PLAN.md` – ordered phases, risks, acceptance checks and visual reference
 - `AGENTS.md` – instructions for coding agents

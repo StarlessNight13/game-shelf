@@ -5,6 +5,7 @@ using System.Windows.Media;
 using GameShelf.App.Controls;
 using GameShelf.App.Presentation;
 using GameShelf.Core.Catalog;
+using GameShelf.App.Artwork;
 
 namespace GameShelf.App.Views;
 
@@ -50,11 +51,13 @@ public partial class ShelfView : UserControl
         return null;
     }
 
-    public void SetGames(IReadOnlyList<GameEntry> games, string? artworkDirectory = null)
+    public void SetGames(IReadOnlyList<GameEntry> games, string? artworkDirectory = null,
+        IReadOnlyDictionary<string, CachedGameArtwork>? cachedArtwork = null)
     {
         Activate(null);
         _focusedCase = null;
-        Cases.ItemsSource = games.Select(game => new GameCasePresentation(game, artworkDirectory)).ToArray();
+        Cases.ItemsSource = games.Select(game => new GameCasePresentation(game, artworkDirectory,
+            cachedArtwork?.GetValueOrDefault(game.Id))).ToArray();
     }
 
     private void Shelf_PreviewMouseMove(object sender, MouseEventArgs e)

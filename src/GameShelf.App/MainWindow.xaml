@@ -29,6 +29,7 @@
         <ComboBox x:Name="MonitorPicker" DockPanel.Dock="Right" Width="155" Margin="0,3"
                   AutomationProperties.Name="Shelf monitor" SelectionChanged="Monitor_Changed"/>
         <Button x:Name="DetailsButton" DockPanel.Dock="Right" Content="Sources" Click="Sources_Click" Margin="4,3" Padding="6,0"/>
+        <Button x:Name="ArtworkButton" DockPanel.Dock="Right" Content="Artwork" Click="Artwork_Click" Margin="4,3" Padding="6,0" IsEnabled="False"/>
         <Button x:Name="AddButton" DockPanel.Dock="Right" Content="Add .exe" Click="Add_Click" Margin="4,3" Padding="6,0"/>
         <Button x:Name="CancelButton" DockPanel.Dock="Right" Content="Cancel" Click="Cancel_Click" Margin="4,3" Padding="6,0" Visibility="Collapsed"/>
         <Button x:Name="RefreshButton" DockPanel.Dock="Right" Content="Refresh" Click="Refresh_Click" Margin="4,3" Padding="6,0"/>

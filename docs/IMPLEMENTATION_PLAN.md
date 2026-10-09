@@ -1,6 +1,6 @@
 # Game Shelf — implementation plan
 
-**Status:** Phase 3 discovery in progress, explicitly requested after Phase 2 PR #2 was merged. Steam/Epic readers, limited GDK package discovery, manual executables and background refresh implemented; Windows verification/review recorded in [Phase 3](phases/PHASE-03.md). [Phase 1 visual limitations](phases/PHASE-01.md) and [Phase 2 cross-version/lifecycle acceptance](phases/PHASE-02.md) remain open.
+**Status:** Phase 4 artwork selection/cache in progress, explicitly requested after Phase 3 PR #3 was merged. The picker, bounded SteamGridDB client, Windows credentials and offline overrides are implemented; verification and acceptance are recorded in [Phase 4](phases/PHASE-04.md). [Phase 3 real-library coverage](phases/PHASE-03.md), [Phase 1 visual limitations](phases/PHASE-01.md) and [Phase 2 cross-version/lifecycle acceptance](phases/PHASE-02.md) remain open.
 **Platform:** Windows 10/11, C# / .NET 10, WPF; Win32 interop isolated behind an interface.  
 **Visual reference:** https://www.reddit.com/r/desktops/s/z3bRaxvbXV  
 **Visual brief:** [REFERENCE.md](REFERENCE.md)
@@ -120,14 +120,16 @@ These planned paths are provisional. A phase owner can refine them in the phase 
 
 **Affected surfaces:** cover images, artwork-picker dialog, settings, HTTP client and cache.
 
-- [ ] Implement SteamGridDB lookup and per-game cover selection using user-provided credentials if required.
-- [ ] Use portrait artwork appropriate to the case dimensions. Preserve requested crops and avoid stretching.
-- [ ] Cache images under the current user's application data; allow replacement, refresh and reset per game.
-- [ ] Use cancellation, bounded downloads, rate-limit/error handling and an offline fallback.
-- [ ] Store API keys through an appropriate Windows user-scoped secret store (not source code or plain JSON).
-- [ ] Document API terms and permissions. Do not commit third-party game covers to the repository.
+- [x] Implement SteamGridDB lookup and explicit per-game cover selection using user-provided credentials. Live account/API acceptance remains pending.
+- [x] Use static portrait PNG/JPEG covers with centered crop or persisted whole-image fit, without stretching; separate local spine overrides.
+- [x] Cache images under current-user application data; replace, refresh remote cover and reset individual faces.
+- [x] Use cancellation, size/dimension/time bounds, explicit rate-limit/errors and offline fallback.
+- [x] Store API keys in Windows Credential Manager, separately from artwork JSON.
+- [x] Document API terms and permissions; distribute only owned synthetic test images.
 
 **Exit checks:** no network needed after cache warm-up; broken artwork cannot crash layout; override persists; key is never visible in logs.
+
+**Acceptance pending:** live SteamGridDB account/API compatibility, Windows 10/scaling matrix and reviewer acceptance. Phase 4 remains in progress; see its plan for actual Windows evidence.
 
 ## Phase 5 — Launch actions and safety
 
@@ -170,7 +172,7 @@ These planned paths are provisional. A phase owner can refine them in the phase 
 
 `Phase 0 -> Phase 1 -> Phase 2 -> Phase 3 -> Phase 4 -> Phase 5 -> Phase 6 -> Phase 7`
 
-- Phase 3 is the current task, at the user's explicit request after merging PR #2. Phase 1/2's remaining acceptance is not waived or marked complete.
+- Phase 4 is the current task, at the user's explicit request after merging PR #3. Phase 1/2/3's remaining acceptance is not waived or marked complete.
 - After the data contracts exist, library providers can be split among agents.
 - A reviewer must verify each phase's exit checks before dependent work starts.
 - If the exact reference cannot be measured, flag that blocker and request a higher-resolution capture rather than inventing proportions.
