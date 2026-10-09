@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using GameShelf.App.Presentation;
@@ -26,6 +27,13 @@ public partial class GameCase : Button
     {
         get => (double)GetValue(ExpansionProperty);
         set => SetValue(ExpansionProperty, value);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        // Button already maps Enter/Space to Click. Ignore held-key auto-repeat.
+        if (e.IsRepeat && e.Key is Key.Enter or Key.Space) { e.Handled = true; return; }
+        base.OnKeyDown(e);
     }
 
     public override void OnApplyTemplate()

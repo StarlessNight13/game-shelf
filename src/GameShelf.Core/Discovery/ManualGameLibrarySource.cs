@@ -16,12 +16,7 @@ public sealed class ManualGameLibrarySource(string catalogPath) : DiagnosticGame
 
     public async Task AddExecutableAsync(string selectedPath, CancellationToken cancellationToken = default)
     {
-        var path = ManifestIO.AbsolutePath(selectedPath);
-        if (new DriveInfo(Path.GetPathRoot(path)!).DriveType == DriveType.Network)
-            throw new InvalidDataException("Choose an executable on a local drive.");
-        if (!string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Choose a local Windows executable (.exe).");
-        await VerifyExecutableAsync(path, cancellationToken).ConfigureAwait(false);
+        var path = await ValidateExecutableAsync(selectedPath, cancellationToken).ConfigureAwait(false);
         var title = ManifestIO.Title(Path.GetFileNameWithoutExtension(path));
         var entry = new ManualGameEntry(Identity(path), title, path);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -88,11 +83,24 @@ public sealed class ManualGameLibrarySource(string catalogPath) : DiagnosticGame
         return entries;
     }
 
-    private static string Identity(string path)
+    public static string Identity(string path)
         => "manual:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
 
-    private static async Task VerifyExecutableAsync(string path, CancellationToken token)
+    /// <summary>Revalidates an explicit selection without executing it. Returns the canonical path.</summary>
+    public static async Task<string> ValidateExecutableAsync(string selectedPath, CancellationToken token = default)
     {
+        var path = ManifestIO.AbsolutePath(selectedPath);
+        if (new DriveInfo(Path.GetPathRoot(path)!).DriveType == DriveType.Network)
+            throw new InvalidDataException("Choose an executable on a local drive.");
+        if (!string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Choose a local Windows executable (.exe).");
+        if (path[Path.GetPathRoot(path)!.Length..].Contains(':'))
+            throw new InvalidDataException("Alternate data streams are not executable selections.");
+        // A local-looking link or junction can redirect execution to a network target.
+        // Require the actual path; the file picker can select it directly instead.
+        for (var current = path; current is not null; current = Path.GetDirectoryName(current))
+            if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Choose the actual executable path, without links or junctions.");
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
         var header = new byte[64];
         await stream.ReadExactlyAsync(header, token).ConfigureAwait(false);
@@ -105,5 +113,6 @@ public sealed class ManualGameLibrarySource(string catalogPath) : DiagnosticGame
         if (!pe.AsSpan(0, 4).SequenceEqual("PE\0\0"u8)
             || (BinaryPrimitives.ReadUInt16LittleEndian(pe.AsSpan(22)) & 0x2002) != 0x0002)
             throw new InvalidDataException("Choose an executable application, not a DLL or shortcut.");
+        return path;
     }
 }

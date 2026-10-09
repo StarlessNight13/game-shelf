@@ -1,7 +1,7 @@
 namespace GameShelf.Core.Catalog;
 
 /// <summary>
-/// UI-neutral representation of a game. LaunchTarget is inert metadata until Phase 5.
+/// UI-neutral representation of a game. Legacy LaunchTarget is never an execution instruction.
 /// </summary>
 public sealed record GameEntry(
     string Id,
@@ -20,4 +20,8 @@ public sealed record GameInstallation(
     string PlatformId,
     string InstallDirectory,
     InstallationState State,
-    string? UserSelectedExecutable = null);
+    string? UserSelectedExecutable = null,
+    EpicCatalogIdentity? EpicIdentity = null);
+
+/// <summary>Local Epic manifest identity facts; never a command or URL.</summary>
+public sealed record EpicCatalogIdentity(string NamespaceId, string CatalogItemId);

@@ -43,7 +43,9 @@ public sealed class EpicLibrarySource(IEnumerable<string> manifestDirectories) :
                             : Flag("bIsIncompleteInstall") || Flag("bNeedsValidation") ? InstallationState.Incomplete : InstallationState.Installed;
                         // LaunchExecutable, LaunchCommand and URLs are deliberately ignored.
                         games.Add(new($"epic:{Uri.EscapeDataString(appName)}", ManifestIO.Title(Text("DisplayName")), "EPIC", "#7B343B",
-                            Installation: new(SourceId, appName, installedAt, state)));
+                            Installation: new(SourceId, appName, installedAt, state,
+                                EpicIdentity: Text("CatalogNamespace") is string ns && Text("CatalogItemId") is string catalog
+                                    ? new(ns, catalog) : null)));
                     }
                     catch (Exception e) when (ManifestIO.IsReadError(e))
                     { issues.Add(new("invalid-manifest", "An Epic manifest was skipped because it was unreadable, invalid or lacked game classification.")); }

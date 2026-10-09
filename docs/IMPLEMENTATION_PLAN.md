@@ -1,6 +1,6 @@
 # Game Shelf — implementation plan
 
-**Status:** Phase 4 artwork selection/cache in progress, explicitly requested after Phase 3 PR #3 was merged. The picker, bounded SteamGridDB client, Windows credentials and offline overrides are implemented; verification and acceptance are recorded in [Phase 4](phases/PHASE-04.md). [Phase 3 real-library coverage](phases/PHASE-03.md), [Phase 1 visual limitations](phases/PHASE-01.md) and [Phase 2 cross-version/lifecycle acceptance](phases/PHASE-02.md) remain open.
+**Status:** Phase 5 launch actions/safety in progress, explicitly requested after Phase 4 PR #4 was merged. Validated platform requests, manual executable dispatch, repeat protection and errors are implemented; verification and remaining acceptance are recorded in [Phase 5](phases/PHASE-05.md). [Phase 4 live artwork acceptance](phases/PHASE-04.md), [Phase 3 real-library coverage](phases/PHASE-03.md), [Phase 1 visual limitations](phases/PHASE-01.md) and [Phase 2 cross-version/lifecycle acceptance](phases/PHASE-02.md) remain open.
 **Platform:** Windows 10/11, C# / .NET 10, WPF; Win32 interop isolated behind an interface.  
 **Visual reference:** https://www.reddit.com/r/desktops/s/z3bRaxvbXV  
 **Visual brief:** [REFERENCE.md](REFERENCE.md)
@@ -135,13 +135,15 @@ These planned paths are provisional. A phase owner can refine them in the phase 
 
 **Affected surfaces:** click behavior, IGameLauncher, launch methods, error UI.
 
-- [ ] Implement platform-aware launches using documented, validated Steam/Epic/Xbox protocol or executable IDs.
-- [ ] For manual entries, execute only a user-selected local target; handle working directory and arguments separately.
-- [ ] Do not shell-execute text from untrusted artwork/metadata services.
-- [ ] Prevent accidental double launches on rapid clicks. Return actionable errors for missing/removed games.
-- [ ] Add keyboard focus, Enter/Space launch, and optional context action to open library entry.
+- [x] Implement platform-aware requests using documented, validated Steam/Epic protocol identities and registered Store/GDK AUMIDs. Real game launches remain pending.
+- [x] For manual entries, revalidate the saved user-selected local executable and set its working directory separately. No arguments are passed; an argument editor remains unimplemented.
+- [x] Ignore generic launch strings, manifest commands and artwork/remote metadata; re-read only the selected local provider before dispatch.
+- [x] Suppress in-flight/two-second repeat launches and return actionable missing/incomplete/unavailable errors.
+- [x] Preserve keyboard focus and route Enter/Space through the shared invocation handler; ignore held-key repeat. Optional open-library context actions are deferred.
 
 **Exit checks:** launch test per platform on real Windows installation; invalid IDs and missing files are handled; preview/demo entries never start programs.
+
+**Acceptance pending:** real Steam/Epic/GDK game launches, Windows 10/DPI matrix and reviewer acceptance. Demo records remain inert in both hosting modes; selecting Installed games deliberately enables launch requests. See the Phase 5 plan for test/evidence distinctions.
 
 ## Phase 6 — User settings and background behavior
 
@@ -172,7 +174,7 @@ These planned paths are provisional. A phase owner can refine them in the phase 
 
 `Phase 0 -> Phase 1 -> Phase 2 -> Phase 3 -> Phase 4 -> Phase 5 -> Phase 6 -> Phase 7`
 
-- Phase 4 is the current task, at the user's explicit request after merging PR #3. Phase 1/2/3's remaining acceptance is not waived or marked complete.
+- Phase 5 is the current task, at the user's explicit request after merging PR #4. Earlier phases' remaining acceptance is not waived or marked complete.
 - After the data contracts exist, library providers can be split among agents.
 - A reviewer must verify each phase's exit checks before dependent work starts.
 - If the exact reference cannot be measured, flag that blocker and request a higher-resolution capture rather than inventing proportions.

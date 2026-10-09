@@ -8,6 +8,7 @@ param(
     [int]$MonitorIndex = 0,
     [switch]$CheckLibrary,
     [switch]$CheckArtwork,
+    [ValidateSet('Demo', 'Missing')][string]$CheckInvocation,
     [switch]$IsolateDesktop,
     [switch]$CheckInteraction
 )
@@ -33,6 +34,8 @@ public static class PreviewDesktop {
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window,out uint process);
  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window,uint flags);
+ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window,uint attribute,out RECT value,int size);
  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr window,uint message,IntPtr wParam,IntPtr lParam);
 }
@@ -256,12 +259,75 @@ try {
         ([System.Windows.Automation.WindowPattern]$dialog.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)).Close()
         $evidence.Artwork = 'PASS: actual Artwork control opens the picker and cached preview; no search/download requested'
     }
+    if ($CheckInvocation) {
+        # Only inert demos or deliberately missing synthetic installations may use this check.
+        # An installed user game must never be selected by the capture helper.
+        $expected = if ($CheckInvocation -eq 'Demo') { 'visual demo only' } else { 'This game is missing' }
+        $title = if ($CheckInvocation -eq 'Demo') { 'Game Shelf' } else { 'Could not launch game' }
+        $invocationCase = if ($CheckInvocation -eq 'Demo') {
+            $cases | Where-Object { $_.Current.AutomationId -like 'demo-*' } | Select-Object -First 1
+        } else {
+            $cases | Where-Object { $_.Current.AutomationId -eq 'steam:101' -and $_.Current.Name -eq 'AAA MISSING LAUNCH FIXTURE' } | Select-Object -First 1
+        }
+        if ($null -eq $invocationCase) { throw 'Only the expected inert demo or missing synthetic case may be invoked.' }
+        foreach ($inputMode in @('Click', 'Enter', 'Space')) {
+            # The launch guard retains an attempted ID for two seconds after completion.
+            Start-Sleep -Milliseconds 2200
+            [PreviewDesktop]::SetWindowPos($handle,[IntPtr](-1),0,0,0,0,0x43) | Out-Null
+            [PreviewDesktop]::SetForegroundWindow($handle) | Out-Null
+            $invocationCase.SetFocus()
+            Start-Sleep -Milliseconds 500
+            if ([PreviewDesktop]::GetForegroundWindow() -ne $handle) { throw 'The owned preview must have keyboard focus.' }
+            if ($inputMode -eq 'Click') {
+                $face = $invocationCase.Current.BoundingRectangle
+                $point = New-Object PreviewDesktop+POINT
+                $point.X = [int]($face.Left+$face.Width/2); $point.Y = [int]($face.Top+$face.Height/2)
+                [PreviewDesktop]::SetCursorPos($point.X,$point.Y) | Out-Null
+                Start-Sleep -Milliseconds 400
+                if ([PreviewDesktop]::GetAncestor([PreviewDesktop]::WindowFromPoint($point),2) -ne $handle) { throw 'Case click is obstructed.' }
+                [PreviewDesktop]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+                [PreviewDesktop]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+            } else {
+                $key = if ($inputMode -eq 'Enter') { '{ENTER}' } else { ' ' }
+                [System.Windows.Forms.SendKeys]::SendWait($key)
+            }
+            $dialogHandle = [IntPtr]::Zero
+            for ($i=0; $i -lt 100; $i++) {
+                Start-Sleep -Milliseconds 100
+                $dialogHandle = [PreviewDesktop]::FindWindow('#32770',$title)
+                if ($dialogHandle -ne [IntPtr]::Zero) { break }
+            }
+            $owner = [uint32]0
+            [PreviewDesktop]::GetWindowThreadProcessId($dialogHandle,[ref]$owner) | Out-Null
+            if ($dialogHandle -eq [IntPtr]::Zero -or $owner -ne $process.Id) { throw "$inputMode did not produce the owned invocation dialog." }
+            $dialog = [System.Windows.Automation.AutomationElement]::FromHandle($dialogHandle)
+            $texts = @($dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' '
+            if (!$texts.Contains($expected)) { throw "$inputMode did not show the expected inert or missing-target result." }
+            if ($inputMode -eq 'Click') {
+                $dialogBounds = New-Object PreviewDesktop+RECT
+                if ([PreviewDesktop]::DwmGetWindowAttribute($dialogHandle,9,[ref]$dialogBounds,16) -ne 0) { throw 'Could not read invocation dialog bounds.' }
+                [PreviewDesktop]::SetWindowPos($backdrop.Handle,$dialogHandle,$dialogBounds.Left,$dialogBounds.Top,($dialogBounds.Right-$dialogBounds.Left),($dialogBounds.Bottom-$dialogBounds.Top),0x10) | Out-Null
+                Save-Capture 'invocation' $dialogBounds $dialogHandle
+            }
+            [PreviewDesktop]::SendMessage($dialogHandle,0x0111,[IntPtr]1,[IntPtr]::Zero) | Out-Null
+            Start-Sleep -Milliseconds 300
+        }
+        $evidence.Invocation = "PASS: physical click, Enter and Space produce the $CheckInvocation result through the actual control window"
+    }
     $json = ($evidence | ConvertTo-Json).Replace("`r`n", "`n") + "`n"
     [System.IO.File]::WriteAllText((Join-Path $OutputDirectory "$Prefix-evidence.json"), $json, [System.Text.UTF8Encoding]::new($false))
     $evidence | ConvertTo-Json
 } finally {
-    if (!$process.HasExited) { $process.CloseMainWindow() | Out-Null }
+    if (!$process.HasExited) {
+        # Dialog activation can change Process.MainWindowHandle. Close the original owned HWND.
+        $cleanupOwner = [uint32]0
+        [PreviewDesktop]::GetWindowThreadProcessId($handle,[ref]$cleanupOwner) | Out-Null
+        if ($cleanupOwner -eq $process.Id) { [PreviewDesktop]::SendMessage($handle,0x0010,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null }
+        $process.WaitForExit(3000) | Out-Null
+        if (!$process.HasExited) { $process.Kill(); $process.WaitForExit(3000) | Out-Null }
+    }
     if ($null -ne $backdrop) { $backdrop.Close(); $backdrop.Dispose() }
     if ($desktopMinimized) { $shell.UndoMinimizeAll() }
     [PreviewDesktop]::SetCursorPos($originalCursor.X,$originalCursor.Y) | Out-Null
+    if ($null -ne $shell) { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) | Out-Null }
 }
