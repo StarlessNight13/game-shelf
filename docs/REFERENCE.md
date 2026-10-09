@@ -28,3 +28,7 @@
 - Desktop integration rather than a heavy foreground launcher.
 
 Source: the author's description in the linked Reddit post. These features are **targets**, not existing scaffold features.
+
+## Phase 1 inspection
+
+The linked post contains a 19.52-second video, with a highest exposed rendition of 1920 × 1036 at 30 fps. See the [measurement table, Windows preview captures and remaining differences](phases/PHASE-01.md). No source video, wallpaper or game artwork is redistributed. The recording does not establish the author's Windows scaling, and no distinct thick shelf rail is visible at its lower edge.
