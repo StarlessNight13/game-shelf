@@ -1,0 +1,19 @@
+# .NET build output
+**/bin/
+**/obj/
+.vs/
+.idea/
+*.user
+*.suo
+TestResults/
+artifacts/
+publish/
+# Local application data and credentials
+*.pfx
+*.snk
+.env
+.env.*
+!.env.example
+*.local.json
+.DS_Store
+Thumbs.db

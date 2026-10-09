@@ -1,0 +1,183 @@
+# Game Shelf — implementation plan
+
+**Status:** Preparation scaffold created. No production features completed.  
+**Platform:** Windows 10/11, C# / .NET 10, WPF; Win32 interop isolated behind an interface.  
+**Visual reference:** https://www.reddit.com/r/desktops/s/z3bRaxvbXV  
+**Visual brief:** [REFERENCE.md](REFERENCE.md)
+
+## Goal
+
+Build a lightweight Windows desktop game shelf that **recreates the appearance and behavior of the linked Reddit post**. Games look like physical DVD cases standing in a line. A resting case is a slim spine; hover expands it to a cover. Click launches the selected game. Source libraries can include Steam, Epic, Xbox, and user-defined executables. The widget sits on the Windows desktop behind normal windows.
+
+The reference's visual fidelity takes priority over additional features. Do not redesign it as a card grid, launcher dashboard, or dock.
+
+## Ground rules
+
+- Every implementation phase starts with a short, specific `docs/phases/PHASE-XX.md` before code changes. Include tasks, parallel-work boundaries, affected files, risks and acceptance checks.
+- No phase is complete until its checks pass and screenshots or evidence are attached to its PR.
+- Use sample data until scanning and launching are deliberately enabled. Label mocks as mocks.
+- Isolate OS integration, external APIs, and game launch from the UI layer.
+- Prefer no extra packages unless their purpose and maintenance risk are documented.
+- Desktop embedding uses undocumented Explorer behavior on some Windows versions. Keep a safe normal-window fallback. Never modify Explorer's binaries or inject into processes.
+
+## Baseline architecture
+
+```text
+GameShelf.slnx
+  src/GameShelf.Core/
+    Catalog/GameEntry.cs                 neutral record
+    Catalog/IGameLibrarySource.cs        scan adapter contract
+    Catalog/DemoGameLibrarySource.cs     safe placeholder data
+  src/GameShelf.App/
+    App.xaml                             WPF entry point
+    MainWindow.xaml                      moveable visual prototype
+    MainWindow.xaml.cs                   demo interactions only
+  tests/GameShelf.Core.SmokeTests/       dependency-free checks
+```
+
+Planned extension (add during the corresponding phase, not immediately):
+
+```text
+src/GameShelf.App/
+  Views/ShelfView.xaml
+  ViewModels/ShelfViewModel.cs
+  Services/IDesktopHost.cs
+  Services/WindowsDesktopHost.cs
+  Services/IGameLauncher.cs
+src/GameShelf.Core/
+  Catalog/SteamLibrarySource.cs
+  Catalog/EpicLibrarySource.cs
+  Catalog/XboxLibrarySource.cs
+  Artwork/ISteamGridDbClient.cs
+  Settings/ISettingsStore.cs
+```
+
+These planned paths are provisional. A phase owner can refine them in the phase plan.
+
+## Phase 0 — Bootstrap and agent readiness (scaffold provided)
+
+**Affected surfaces:** repository, WPF preview window, CI, tests, documentation.
+
+- [x] Create root README and agent instructions.
+- [x] Add .NET 10 solution, WPF app, independent core model, sample source and smoke test.
+- [x] Provide normal-window shelf preview using mock DVD-style spines and hover expansion.
+- [x] Add Windows GitHub Actions build and smoke-test workflow.
+- [ ] Confirm restore/build and visual launch on Windows 10/11. (CI and a manual run are still required.)
+- [ ] Capture an initial preview screenshot for comparison.
+
+**Exit checks:** Windows `dotnet restore`, `dotnet build -c Release`, smoke test, and manual preview launch pass. No demo clicks start processes. A known-issues list is created.
+
+## Phase 1 — Match the reference appearance EXACTLY
+
+**Affected surfaces:** WPF shelf view/templates, layout, animations, demo artwork, optional visual test harness.
+
+- [ ] Measure the reference image. Record idle and expanded widths, height, gap, positioning, corner treatments, case depth, shadows, perspective if present, artwork crop, hover duration and easing.
+- [ ] Extract the shelf view and reusable case component from the scaffold without losing the preview.
+- [ ] Reproduce idle spines, expanded front covers, adjacent-case displacement, layering and shelf rail.
+- [ ] Support mouse entry/exit without snapping, flicker, overlap errors or losing the hovered state during animation.
+- [ ] Add sample cover loading with safe fallback placeholders; do not distribute copyrighted artwork.
+- [ ] Compare real screenshots against the reference at identical viewport conditions. Measure and fix visible differences.
+- [ ] Check 100%, 125% and 150% display scaling and keyboard focus states.
+
+**Exit checks:** image comparisons for idle/hovered states attached to PR; layout matches reference within documented measurement tolerance; no clipped art or jerky movement; app can run with no network.
+
+**Parallel work:** visual measurement/spec and reusable visual component tests can proceed together, but appearance changes need a single owner.
+
+## Phase 2 — Reliable Windows desktop hosting
+
+**Affected surfaces:** host window, Windows interop service, app lifecycle, multi-monitor behavior.
+
+- [ ] Define `IDesktopHost` with Desktop and Preview modes and a runtime switch.
+- [ ] Investigate Explorer's Progman/WorkerW surfaces; isolate any undocumented behavior and detect failures.
+- [ ] Place the shelf **behind normal application windows** and keep icons/taskbar usable. Never hijack desktop input.
+- [ ] Make click/hover work only inside the intended shelf hit area; transparent space must not intercept desktop input.
+- [ ] Handle Explorer restart, shell refresh, Win+D, monitor disconnect, taskbar movement, mixed DPI, sleep/resume and app exit.
+- [ ] If embedding fails, fall back to normal-window mode without crashing; do not continuously spawn Explorer windows.
+
+**Exit checks:** on Windows 10 and Windows 11, shelf behaves like part of the desktop, does not cover desktop icons unexpectedly, restores after Explorer restart, and cleans up its window handle on exit. Multi-monitor and DPI test evidence attached.
+
+**Risk:** Explorer internals are not a stable Microsoft API. Maintain a documented compatibility matrix and fallback.
+
+## Phase 3 — Installed-game discovery
+
+**Affected surfaces:** game library adapters, aggregation logic, refresh UI, tests.
+
+- [ ] Steam: read library locations and app manifests. Normalize title, installation state and stable ID.
+- [ ] Epic: read supported installation manifests. Do not assume the launcher is installed at a fixed path.
+- [ ] Xbox/Microsoft Store: research supported installed-game enumeration and launch IDs; gracefully report games that cannot be enumerated. Do not infer that all Game Pass games are accessible.
+- [ ] Manual: allow users to choose a local executable or verified shortcut.
+- [ ] Aggregate with stable IDs; deduplicate where reliable, without conflating distinct editions/platforms.
+- [ ] Background refresh and cancellation must not block UI. Report per-provider errors without losing other providers.
+- [ ] Provide mocked fixtures for each manifest format and for empty/malformed libraries.
+
+**Exit checks:** works with no games installed, with one source unavailable, and with multiple sources; stable ordering across restart; manual entries remain accessible.
+
+**Parallel work:** Steam/Epic/Xbox providers can run in parallel after the core ID/metadata and error contracts are agreed.
+
+## Phase 4 — Artwork selection and cache
+
+**Affected surfaces:** cover images, artwork-picker dialog, settings, HTTP client and cache.
+
+- [ ] Implement SteamGridDB lookup and per-game cover selection using user-provided credentials if required.
+- [ ] Use portrait artwork appropriate to the case dimensions. Preserve requested crops and avoid stretching.
+- [ ] Cache images under the current user's application data; allow replacement, refresh and reset per game.
+- [ ] Use cancellation, bounded downloads, rate-limit/error handling and an offline fallback.
+- [ ] Store API keys through an appropriate Windows user-scoped secret store (not source code or plain JSON).
+- [ ] Document API terms and permissions. Do not commit third-party game covers to the repository.
+
+**Exit checks:** no network needed after cache warm-up; broken artwork cannot crash layout; override persists; key is never visible in logs.
+
+## Phase 5 — Launch actions and safety
+
+**Affected surfaces:** click behavior, IGameLauncher, launch methods, error UI.
+
+- [ ] Implement platform-aware launches using documented, validated Steam/Epic/Xbox protocol or executable IDs.
+- [ ] For manual entries, execute only a user-selected local target; handle working directory and arguments separately.
+- [ ] Do not shell-execute text from untrusted artwork/metadata services.
+- [ ] Prevent accidental double launches on rapid clicks. Return actionable errors for missing/removed games.
+- [ ] Add keyboard focus, Enter/Space launch, and optional context action to open library entry.
+
+**Exit checks:** launch test per platform on real Windows installation; invalid IDs and missing files are handled; preview/demo entries never start programs.
+
+## Phase 6 — User settings and background behavior
+
+**Affected surfaces:** settings UI, user preferences, system tray and lifecycle.
+
+- [ ] Persist order, hidden games, cover overrides, chosen monitor, shelf placement, startup option and local executables.
+- [ ] Use user-local application storage (`%LOCALAPPDATA%\GameShelf`) with atomic save and backup/migration plan.
+- [ ] Add a minimal tray menu for settings, refresh, preview mode and exit.
+- [ ] Opt-in launch at user logon. Do not require admin rights or install a service.
+- [ ] Minimize background work when idle. Avoid continuous polling and unnecessary animation.
+
+**Exit checks:** settings survive reboot, invalid file recovers safely, app exits fully from tray, no unexpected elevation or network activity.
+
+## Phase 7 — Testing, packaging and release
+
+**Affected surfaces:** builds, documentation, installer/distribution, release assets.
+
+- [ ] Add automated core tests and integration tests for providers and settings.
+- [ ] Add Windows manual regression checklist for display scaling, multiple monitors, Explorer restarts, gaming launchers, startup and offline operation.
+- [ ] Capture actual final screenshots matching the Reddit source.
+- [ ] Publish x64 Windows builds; decide portable zip vs installer after testing clean machines.
+- [ ] Verify clean install/uninstall; preserve user settings only on request and avoid unwanted startup entries.
+- [ ] Document limitations, third-party licenses, release notes, and rollback procedures.
+
+**Exit checks:** fresh Windows machine can install, launch, use and uninstall the shelf; visual comparison passes; no critical lifecycle regressions.
+
+## Sequence and owner handoff
+
+`Phase 0 -> Phase 1 -> Phase 2 -> Phase 3 -> Phase 4 -> Phase 5 -> Phase 6 -> Phase 7`
+
+- Phase 1 is the next task. It intentionally comes **before** game scanners and Windows shell embedding.
+- After the data contracts exist, library providers can be split among agents.
+- A reviewer must verify each phase's exit checks before dependent work starts.
+- If the exact reference cannot be measured, flag that blocker and request a higher-resolution capture rather than inventing proportions.
+
+## Non-goals for the initial release
+
+- Cloud accounts or cloud sync.
+- A separate always-on backend.
+- Running as administrator.
+- Overlaying full-screen games.
+- Replacing the Windows shell or modifying Explorer binaries.
+- Feature additions that alter the requested design without approval.
