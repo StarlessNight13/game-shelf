@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ([Environment]::OSVersion.Platform -ne 'Win32NT') { throw 'Verify the Windows package on Windows.' }
-Add-Type -AssemblyName System.IO.Compression.FileSystem
+Add-Type -AssemblyName System.IO.Compression.FileSystem, System.IO.Compression
 $ArchivePath = (Resolve-Path -LiteralPath $ArchivePath).ProviderPath
 if (!$ExpectedSha256) {
     $checksum = (Get-Content -LiteralPath "$ArchivePath.sha256" -Raw).Trim()

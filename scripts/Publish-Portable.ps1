@@ -76,7 +76,7 @@ try {
         sourceCommit = $commit; sourceDirty = $dirty; sdkVersion = $sdk; createdUtc = [DateTime]::UtcNow.ToString('o')
         frameworks = $frameworks; noticeSources = $noticeSources; files = $files
     } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $payload 'package-manifest.json') -Encoding UTF8
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Add-Type -AssemblyName System.IO.Compression.FileSystem, System.IO.Compression
     $stagedArchive = Join-Path $stage 'candidate.zip'
     $zip = [IO.Compression.ZipFile]::Open($stagedArchive, [IO.Compression.ZipArchiveMode]::Create)
     try {
