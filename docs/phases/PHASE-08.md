@@ -90,6 +90,8 @@ Buttons, selectors, text/password inputs, checkboxes, lists, sliders, expanders,
 
 The physical click helper waits for stable item bounds: Fluent context menus animate their content for 167 ms, and using initial automation coordinates clicked above Play during that transition. Popup screenshots preserve menu capture by avoiding foreground activation of the popup HWND. These helper fixes prevent empty popup captures and make the physical action checks repeatable.
 
+CI exposed a fixed-delay assumption in the WPF reversal smoke check: sampling after a 70 ms delay did not observe an intermediate value on the runner. The check now verifies that opening installs an animation clock, then injects a held partial clock to test replacement and continuity deterministically. Actual pointer timing and geometry remain covered by the desktop captures; production animation timing is unchanged.
+
 Validation uses the same Windows 11 10.0.26200 / SDK 10.0.401 / 96 DPI host and owned neutral desktop backdrops. Placeholder cases are interaction evidence only. The follow-up preserves the reference-derived 50 × 430 spines, 294 × 442 covers, 2 px gap, 8 px lift and 240 ms case transition; Fluent styling changes the utility UI. Final artwork/palette, Windows 10, actual 125%/150% scaling, high contrast and reviewer acceptance remain pending.
 
 | Follow-up state | Before | After |

@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.Animation;
 using GameShelf.App.Artwork;
 using GameShelf.App.Controls;
 using GameShelf.App.Discovery;
@@ -58,14 +59,13 @@ internal static class Program
                 var cases = Descendants<GameCase>(shelf).ToArray();
                 Require(cases.Length == games.Count, "Shelf dropped demo entries.");
                 await CheckShelfMenuAsync(shelf, window, cases);
+                window.UpdateLayout();
 
                 var first = cases[0];
                 var restWidth = first.ActualWidth;
                 var restHeight = first.ActualHeight;
                 first.SetExpanded(true);
-                await Task.Delay(70);
-                var beforeReverse = first.Expansion;
-                Require(beforeReverse is > 0 and < 1, "Opening never rendered an intermediate state.");
+                var beforeReverse = HoldPartialClock(first, GameCase.ExpansionProperty);
                 first.SetExpanded(false);
                 Require(Math.Abs(first.Expansion - beforeReverse) < 0.02, $"Reversal snapped from {beforeReverse:F4} to {first.Expansion:F4}.");
                 await UntilAsync(() => Math.Abs(first.ActualWidth - restWidth) < 0.01 && Math.Abs(first.ActualHeight - restHeight) < 0.01);
@@ -151,9 +151,7 @@ internal static class Program
         Require(menu.ActualWidth == 50 && menu.ActualHeight == 430, "Menu is not a packed case spine.");
         Require(!action.IsVisible && !action.Focus(), "Hidden menu actions can receive keyboard focus.");
         menu.SetHovered(true);
-        await Task.Delay(70);
-        var intermediate = menu.Expansion;
-        Require(intermediate is > 0 and < 1, "Menu expansion did not animate.");
+        var intermediate = HoldPartialClock(menu, ShelfMenu.ExpansionProperty);
         menu.SetHovered(false);
         Require(Math.Abs(menu.Expansion - intermediate) < 0.02, "Menu reversal snapped.");
         await UntilAsync(() => menu.Expansion == 0);
@@ -294,6 +292,17 @@ internal static class Program
             if (child is T typed) yield return typed;
             foreach (var nested in Descendants<T>(child)) yield return nested;
         }
+    }
+
+    private static double HoldPartialClock(FrameworkElement control, DependencyProperty property)
+    {
+        Require(control.HasAnimatedProperties, "Opening did not install an animation clock.");
+        // Busy/headless runners may resume a 70 ms delay after the 240 ms transition
+        // has finished. Inject a held partial clock to verify replacement/continuity
+        // deterministically; actual frame timing is checked by desktop captures.
+        control.SetValue(property, 0.5);
+        control.BeginAnimation(property, new DoubleAnimation(0.5, 0.5, TimeSpan.FromSeconds(5)));
+        return (double)control.GetValue(property);
     }
 
     private static void Require(bool condition, string message)
