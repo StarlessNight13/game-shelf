@@ -4,6 +4,7 @@
         Cursor="Hand" Padding="0" BorderThickness="0"
         VerticalAlignment="Bottom" Background="Transparent"
         FocusVisualStyle="{x:Null}"
+        Style="{x:Null}"
         AutomationProperties.Name="{Binding Title}"
         AutomationProperties.AutomationId="{Binding Game.Id}"
         AutomationProperties.HelpText="{Binding InvocationHelp}">

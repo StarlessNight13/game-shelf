@@ -17,6 +17,7 @@ public partial class ShelfMenu : UserControl
 
     private bool _hovered, _expanded;
     private int _popupCount;
+    private int _animationVersion;
     private readonly HashSet<ComboBox> _pickers = [];
 
     public ShelfMenu()
@@ -64,6 +65,7 @@ public partial class ShelfMenu : UserControl
     {
         if (_expanded == expanded) return;
         _expanded = expanded;
+        var version = ++_animationVersion;
         var target = expanded ? 1.0 : 0.0;
         var current = Expansion;
         SetValue(ExpansionProperty, current);
@@ -76,6 +78,7 @@ public partial class ShelfMenu : UserControl
         };
         animation.Completed += (_, _) =>
         {
+            if (version != _animationVersion) return;
             Expansion = target;
             BeginAnimation(ExpansionProperty, null);
             if (expanded && IsKeyboardFocusWithin) BringIntoView(new Rect(-4, -4, ActualWidth + 8, ActualHeight + 8));

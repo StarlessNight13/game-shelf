@@ -3,6 +3,7 @@ using System.Windows;
 using GameShelf.App.Background;
 using GameShelf.App.Settings;
 using GameShelf.Core.Settings;
+using GameShelf.App.Controls;
 
 namespace GameShelf.App;
 
@@ -52,7 +53,7 @@ public partial class App : Application
         }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            MessageBox.Show("Usage: GameShelf.App [--installed|--demo] [--steam-root <folder>] [--epic-manifests <folder>] [--desktop|--preview] [--monitor <index>] [--sample-artwork <folder>] [--artwork-cache <folder>] [--data-directory <folder>]", "Game Shelf");
+            FluentDialog.Show(null, "Usage: GameShelf.App [--installed|--demo] [--steam-root <folder>] [--epic-manifests <folder>] [--desktop|--preview] [--monitor <index>] [--sample-artwork <folder>] [--artwork-cache <folder>] [--data-directory <folder>]", "Game Shelf");
             Shutdown(1);
             return;
         }
@@ -76,7 +77,7 @@ public partial class App : Application
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            MessageBox.Show("Game Shelf could not initialize its user settings or instance guard. Check access to the application data folder.", "Game Shelf", MessageBoxButton.OK, MessageBoxImage.Error);
+            FluentDialog.Show(null, "Game Shelf could not initialize its user settings or instance guard. Check access to the application data folder.", "Game Shelf");
             Shutdown(1);
         }
     }

@@ -27,13 +27,13 @@ public partial class ArtworkWindow : Window
     private ArtworkFit Fit => FitImage.IsChecked == true ? ArtworkFit.Fit : ArtworkFit.CenterCrop;
     public event EventHandler? ArtworkChanged;
 
-    public ArtworkWindow(IReadOnlyList<GameEntry> games, ArtworkCache cache, ISteamGridDbClient client, WindowsArtworkKeyStore keys)
+    public ArtworkWindow(IReadOnlyList<GameEntry> games, ArtworkCache cache, ISteamGridDbClient client, WindowsArtworkKeyStore keys, string? gameId = null)
     {
         _cache = cache; _client = client; _keys = keys;
         InitializeComponent();
         GamePicker.ItemsSource = games.Select(game => new GameItem(game)).ToArray();
         _ready = true;
-        Loaded += (_, _) => { GamePicker.SelectedIndex = games.Count == 0 ? -1 : 0; UpdateButtons(); };
+        Loaded += (_, _) => { GamePicker.SelectedIndex = games.Count == 0 ? -1 : Math.Max(0, Array.FindIndex(games.ToArray(), game => game.Id == gameId)); UpdateButtons(); };
         Closed += (_, _) => { _closed = true; _operation?.Cancel(); ApiKey.Clear(); };
     }
 

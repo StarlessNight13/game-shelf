@@ -1,6 +1,6 @@
 # Game Shelf — implementation plan
 
-**Status:** Phase 8 is the user-requested visual follow-up: move the toolbar into a shelf spine and reveal controls on hover; see [Phase 8](phases/PHASE-08.md). Phase 7 preview packaging is merged with its remaining release gates open; see [Phase 7](phases/PHASE-07.md). No public release, clean-machine or final visual acceptance is claimed. [Phase 6 logon/tray acceptance](phases/PHASE-06.md), [Phase 5 real-game launches](phases/PHASE-05.md), [Phase 4 live artwork acceptance](phases/PHASE-04.md), [Phase 3 real-library coverage](phases/PHASE-03.md), [Phase 1 visual limitations](phases/PHASE-01.md) and [Phase 2 cross-version/lifecycle acceptance](phases/PHASE-02.md) remain open.
+**Status:** Phase 8 is the user-requested visual follow-up: move the toolbar into a shelf spine, fix fast-hover state, add per-game actions and apply Fluent UI controls; see [Phase 8](phases/PHASE-08.md). Phase 7 preview packaging is merged with its remaining release gates open; see [Phase 7](phases/PHASE-07.md). No public release, clean-machine or final visual acceptance is claimed. [Phase 6 logon/tray acceptance](phases/PHASE-06.md), [Phase 5 real-game launches](phases/PHASE-05.md), [Phase 4 live artwork acceptance](phases/PHASE-04.md), [Phase 3 real-library coverage](phases/PHASE-03.md), [Phase 1 visual limitations](phases/PHASE-01.md) and [Phase 2 cross-version/lifecycle acceptance](phases/PHASE-02.md) remain open.
 **Platform:** Windows 10/11, C# / .NET 10, WPF; Win32 interop isolated behind an interface.  
 **Visual reference:** https://www.reddit.com/r/desktops/s/z3bRaxvbXV  
 **Visual brief:** [REFERENCE.md](REFERENCE.md)
@@ -174,7 +174,7 @@ These planned paths are provisional. A phase owner can refine them in the phase 
 
 ## Sequence and owner handoff
 
-Phase 8 is a focused follow-up on the existing shelf: a packed menu spine reveals the existing controls on hover/focus, travels between preview and desktop hosts and preserves native input bounds. Its [plan and acceptance evidence](phases/PHASE-08.md) retain all earlier open gates.
+Phase 8 is a focused follow-up on the existing shelf: a packed menu spine reveals Fluent controls on hover/focus, travels between preview and desktop hosts and preserves native input bounds. Rapid pointer sweeps reconcile hover state; game clicks open explicit Play, metadata, artwork, ordering and reversible removal actions. Its [plan and acceptance evidence](phases/PHASE-08.md) retain all earlier open gates.
 
 `Phase 0 -> Phase 1 -> Phase 2 -> Phase 3 -> Phase 4 -> Phase 5 -> Phase 6 -> Phase 7`
 

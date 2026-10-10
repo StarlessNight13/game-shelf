@@ -5,6 +5,7 @@
              xmlns:presentation="clr-namespace:GameShelf.App.Presentation"
              Height="{x:Static presentation:ShelfMetrics.ViewHeight}"
              PreviewMouseMove="Shelf_PreviewMouseMove" MouseLeave="Shelf_MouseLeave"
+             PreviewMouseDown="Shelf_PreviewMouseDown" PreviewKeyDown="Shelf_PreviewKeyDown"
              GotKeyboardFocus="Shelf_GotKeyboardFocus" LostKeyboardFocus="Shelf_LostKeyboardFocus">
   <Grid Background="Transparent">
     <ScrollViewer x:Name="Viewport" HorizontalScrollBarVisibility="Auto"
@@ -21,7 +22,7 @@
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate>
-              <controls:GameCase Click="Case_Click"/>
+              <controls:GameCase Click="Case_Click" ContextMenuOpening="Case_ContextMenuOpening"/>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>

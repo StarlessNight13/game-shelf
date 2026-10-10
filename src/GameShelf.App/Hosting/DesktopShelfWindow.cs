@@ -17,6 +17,7 @@ internal sealed class DesktopShelfWindow : Window
     internal DesktopShelfWindow(ShelfView shelf)
     {
         Shelf = shelf;
+        Style = null; // This transparent physical shelf has its own window surface.
         Title = "Game Shelf - Desktop";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;

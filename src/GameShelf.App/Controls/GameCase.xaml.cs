@@ -15,6 +15,8 @@ public partial class GameCase : Button
 
     private FrameworkElement? _coverFace;
     private FrameworkElement? _spineFace;
+    private bool _expanded;
+    private int _animationVersion;
 
     public GameCase()
     {
@@ -46,6 +48,9 @@ public partial class GameCase : Button
 
     public void SetExpanded(bool expanded)
     {
+        if (_expanded == expanded) return;
+        _expanded = expanded;
+        var version = ++_animationVersion;
         var target = expanded ? 1.0 : 0.0;
         var current = Expansion;
         // Replace the previous clock and start at its current value, including mid-flight reversal.
@@ -64,6 +69,7 @@ public partial class GameCase : Button
         };
         animation.Completed += (_, _) =>
         {
+            if (version != _animationVersion) return;
             SetValue(ExpansionProperty, target);
             BeginAnimation(ExpansionProperty, null);
             if (expanded && IsKeyboardFocused)

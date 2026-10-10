@@ -14,6 +14,7 @@ public sealed record UserSettings
     public bool LaunchAtLogon { get; init; }
     public string[] GameOrder { get; init; } = [];
     public string[] HiddenGames { get; init; } = [];
+    public Dictionary<string, GameMetadata> Metadata { get; init; } = new(StringComparer.Ordinal);
 
     public void Validate()
     {
@@ -25,7 +26,18 @@ public sealed record UserSettings
             if (ids is null || ids.Length > 10000 || ids.Any(id => string.IsNullOrWhiteSpace(id)
                 || id.Length > 256 || id.Any(char.IsControl)) || ids.Distinct(StringComparer.Ordinal).Count() != ids.Length)
                 throw new InvalidDataException("Invalid game preferences.");
+        if (Metadata is null || Metadata.Count > 10000)
+            throw new InvalidDataException("Invalid metadata preferences.");
+        foreach (var (id, metadata) in Metadata)
+        {
+            if (string.IsNullOrWhiteSpace(id) || id.Length > 256 || id.Any(char.IsControl) || metadata is null)
+                throw new InvalidDataException("Invalid metadata preferences.");
+            metadata.Validate();
+        }
     }
+
+    public GameEntry ApplyMetadata(GameEntry game) => Metadata.TryGetValue(game.Id, out var metadata)
+        ? game with { Title = metadata.Title } : game;
 
     public IReadOnlyList<GameEntry> Project(IReadOnlyList<GameEntry> games)
     {
@@ -33,6 +45,6 @@ public sealed record UserSettings
         var hidden = HiddenGames.ToHashSet(StringComparer.Ordinal);
         // Stable ordering preserves the catalog order for newly discovered entries.
         return games.Where(game => !hidden.Contains(game.Id))
-            .OrderBy(game => positions.GetValueOrDefault(game.Id, int.MaxValue)).ToArray();
+            .OrderBy(game => positions.GetValueOrDefault(game.Id, int.MaxValue)).Select(ApplyMetadata).ToArray();
     }
 }

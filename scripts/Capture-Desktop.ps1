@@ -45,7 +45,7 @@ public static class ShelfDesktopCapture {
  public static IntPtr FindDialog(uint process) {
   IntPtr found=IntPtr.Zero;
   EnumWindows((w,p)=> { uint id; GetWindowThreadProcessId(w,out id); var t=new StringBuilder(256); GetWindowText(w,t,256);
-   if (id==process && t.ToString()=="Game Shelf" && ClassName(w)=="#32770") { found=w; return false; } return true;
+   if (id==process && t.ToString()=="Game Shelf") { found=w; return false; } return true;
   },IntPtr.Zero); return found;
  }
  public static IntPtr FindShelf(uint process) {
@@ -162,6 +162,17 @@ try {
     [ShelfDesktopCapture]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
     Start-Sleep -Milliseconds 500
     if (@($cases | Where-Object { [Math]::Abs($_.Current.BoundingRectangle.Width-50*$dpi/96) -gt 2 }).Count -ne 0) { throw 'Desktop exit did not collapse the cases.' }
+    for ($pass=0; $pass -lt 12; $pass++) {
+        $positions = @($cases | ForEach-Object { [int]($_.Current.BoundingRectangle.Left+12*$dpi/96) })
+        if ($pass % 2) { [array]::Reverse($positions) }
+        foreach ($sweepX in $positions) {
+            [ShelfDesktopCapture]::SetCursorPos($sweepX,[int]($rect.Bottom-150*$dpi/96)) | Out-Null
+            Start-Sleep -Milliseconds 20
+        }
+        [ShelfDesktopCapture]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
+        Start-Sleep -Milliseconds 350
+        if (@($cases | Where-Object { [Math]::Abs($_.Current.BoundingRectangle.Width-50*$dpi/96) -gt 2 }).Count) { throw "Rapid desktop sweep $pass left a case expanded." }
+    }
     $menuCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Shelf menu'
     $menu = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$menuCondition)
     if ($null -eq $menu) { throw 'Desktop shelf has no menu spine.' }
@@ -199,14 +210,25 @@ try {
     [ShelfDesktopCapture]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
     [ShelfDesktopCapture]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
     Start-Sleep -Milliseconds 400
+    if ([ShelfDesktopCapture]::FindDialog($process.Id) -ne [IntPtr]::Zero) { throw 'Desktop case click launched before choosing Play.' }
+    $playName = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Play'
+    $ownedProcess = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ProcessIdProperty),([int]$process.Id)
+    $playCondition = New-Object System.Windows.Automation.AndCondition $playName,$ownedProcess
+    $play = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$playCondition)
+    if ($null -eq $play) { throw 'Desktop case click did not open game actions.' }
+    $playBounds = $play.Current.BoundingRectangle
+    [ShelfDesktopCapture]::SetCursorPos([int]($playBounds.Left+$playBounds.Width/2),[int]($playBounds.Top+$playBounds.Height/2)) | Out-Null
+    [ShelfDesktopCapture]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    [ShelfDesktopCapture]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 400
     $dialogHandle = [ShelfDesktopCapture]::FindDialog($process.Id)
-    if ($dialogHandle -eq [IntPtr]::Zero) { throw 'Desktop click did not reach the inert demo action.' }
+    if ($dialogHandle -eq [IntPtr]::Zero) { throw 'Desktop Play did not reach the inert demo action.' }
     $dialog = [System.Windows.Automation.AutomationElement]::FromHandle($dialogHandle)
     $texts = @($dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' '
     if (!$texts.Contains('visual demo only')) { throw 'Demo click did not show the expected inert preview message.' }
     # Framework PowerShell may expose native buttons as panes without InvokePattern.
     # Use the verified dialog's button bounds for the same physical click path.
-    $okClass = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ClassNameProperty),'Button'
+    $okClass = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'OK'
     $ok = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$okClass)
     if ($null -eq $ok) { throw 'The demo message has no native button.' }
     $okBounds = $ok.Current.BoundingRectangle
@@ -240,7 +262,7 @@ try {
         CaseCount = $cases.Count; IdleWidth = $idle.Width; IdleHeight = $idle.Height
         DesktopIconCount = $iconCount
         HoverWidth = $hover.Width; HoverHeight = $hover.Height
-        Interaction = 'PASS: actual Explorer child, Show desktop toggle in both directions, stationary hover, full sweep, exit collapse, native menu hover, normal-window occlusion, transparent padding, inert physical click and physical shelf-menu Preview switch'
+        Interaction = 'PASS: actual Explorer child, Show desktop toggle in both directions, stationary hover, full sweep, twelve alternating 20ms sweeps with exit collapse, native menu hover, normal-window occlusion, transparent padding, physical game action menu and explicit inert Play, physical shelf-menu Preview switch'
         Capture = 'CopyFromScreen over a temporary neutral Explorer child; backdrop removed for input check'
     }
     $json = ($evidence | ConvertTo-Json).Replace("`r`n", "`n") + "`n"

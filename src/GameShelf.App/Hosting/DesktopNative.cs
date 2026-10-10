@@ -53,6 +53,8 @@ internal static class DesktopNative
     [DllImport("user32.dll", SetLastError = true)] internal static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll", SetLastError = true)] internal static extern bool GetWindowRect(nint window, out NativeRect rect);
     [DllImport("user32.dll")] internal static extern bool ScreenToClient(nint window, ref NativePoint point);
+    [DllImport("user32.dll")] internal static extern bool GetCursorPos(out NativePoint point);
+    [DllImport("user32.dll")] internal static extern nint WindowFromPoint(NativePoint point);
     [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorCallback callback, nint parameter);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern uint RegisterWindowMessage(string message);

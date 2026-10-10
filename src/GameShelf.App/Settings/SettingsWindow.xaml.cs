@@ -3,6 +3,7 @@ using System.Windows;
 using GameShelf.App.Hosting;
 using GameShelf.Core.Catalog;
 using GameShelf.Core.Settings;
+using GameShelf.App.Controls;
 
 namespace GameShelf.App.Settings;
 
@@ -96,8 +97,8 @@ public partial class SettingsWindow : Window
 
     private async void Reset_Click(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show(this, "Reset order, visibility and shelf preferences? Existing settings files will be preserved. Artwork, manual entries and Windows startup registration are kept.",
-            "Reset Game Shelf settings", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+        if (!FluentDialog.Show(this, "Reset order, visibility, metadata and shelf preferences? Existing settings files will be preserved. Artwork, manual entries and Windows startup registration are kept.",
+            "Reset Game Shelf settings", "Reset", cancellable: true)) return;
         _saving = true; Save.IsEnabled = Reset.IsEnabled = false;
         try { await _session.ResetAsync(); Populate(); await _applied(); }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -110,6 +111,7 @@ public partial class SettingsWindow : Window
         public string Id { get; } = id;
         public string Label { get; } = label;
         public bool Visible { get; set; } = visible;
+        public override string ToString() => Label;
     }
     private sealed record MonitorChoice(string DeviceName, string Label)
     { public override string ToString() => Label; }

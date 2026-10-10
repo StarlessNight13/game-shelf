@@ -24,6 +24,7 @@ internal static class Program
     {
         var result = 1;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml") });
         var controller = new Window { Title = "Game Shelf hosting checks", Width = 300, Height = 120, Left = 20, Top = 20 };
         controller.Loaded += async (_, _) =>
         {

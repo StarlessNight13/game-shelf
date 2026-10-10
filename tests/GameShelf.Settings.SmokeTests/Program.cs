@@ -16,6 +16,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml") });
         var result = 1;
         app.Startup += async (_, _) =>
         {
@@ -30,6 +31,7 @@ internal static class Program
                 Instance(root);
                 await TrayAsync(args.Contains("--desktop"));
                 await DialogAsync(root);
+                await MetadataDialogAsync(root);
                 Console.WriteLine("Settings persistence, recovery, projection, placement, startup, instance and tray checks passed.");
                 result = 0;
             }
@@ -51,12 +53,14 @@ internal static class Program
         var initial = await store.LoadAsync();
         Check(initial.CanSave && !initial.Settings.LaunchAtLogon && !initial.Settings.DesktopMode, "Defaults must remain opt-in.");
         var first = new UserSettings { InstalledLibrary = true, DesktopMode = true, MonitorDevice = "fixture-monitor", HorizontalPosition = 0.2,
-            BottomOffset = 40, GameOrder = ["steam:20", "steam:10"], HiddenGames = ["steam:10"] };
+            BottomOffset = 40, GameOrder = ["steam:20", "steam:10"], HiddenGames = ["steam:10"],
+            Metadata = new() { ["steam:20"] = new("Local title", "Offline notes\nSecond line") } };
         await store.SaveAsync(first);
         await store.SaveAsync(first with { BottomOffset = 60 });
         var restarted = await new JsonSettingsStore(path).LoadAsync();
         Check(restarted.CanSave && restarted.Settings.BottomOffset == 60 && restarted.Settings.GameOrder.SequenceEqual(first.GameOrder)
             && restarted.Settings.HiddenGames.SequenceEqual(first.HiddenGames) && restarted.Settings.MonitorDevice == "fixture-monitor", "Restart lost settings.");
+        Check(restarted.Settings.Metadata["steam:20"] == first.Metadata["steam:20"], "Restart lost display metadata.");
         Check((await new JsonSettingsStore(store.BackupPath).LoadAsync()).Settings.BottomOffset == 40, "Backup must contain the last good version.");
         using (var cancellation = new CancellationTokenSource())
         {
@@ -74,7 +78,9 @@ internal static class Program
         Check((await store.LoadAsync()).CanSave && Directory.GetFiles(Path.GetDirectoryName(path)!, "*.preserved-*").Length == 2, "Reset must preserve both originals.");
 
         foreach (var content in new[] { "[]", "null", "{}", "{\"version\":\"1\"}", "{\"version\":2}", "{\"version\":1,\"gameOrder\":null}",
-            "{\"version\":1,\"horizontalPosition\":2}", "{\"version\":1,\"gameOrder\":[\"a\",\"a\"]}", new string('x', JsonSettingsStore.MaximumBytes + 1) })
+            "{\"version\":1,\"horizontalPosition\":2}", "{\"version\":1,\"gameOrder\":[\"a\",\"a\"]}",
+            "{\"version\":1,\"metadata\":null}", "{\"version\":1,\"metadata\":{\"steam:20\":null}}",
+            "{\"version\":1,\"metadata\":{\"steam:20\":{\"title\":\"\"}}}", new string('x', JsonSettingsStore.MaximumBytes + 1) })
         {
             var invalidPath = Path.Combine(root, "invalid-" + Guid.NewGuid().ToString("N") + ".json");
             await File.WriteAllTextAsync(invalidPath, content);
@@ -118,6 +124,14 @@ internal static class Program
         var settings = new UserSettings { GameOrder = ["absent", "b", "a"], HiddenGames = ["a"] };
         Check(settings.Project([Entry("a"), Entry("c"), Entry("b"), Entry("d")]).Select(game => game.Id).SequenceEqual(["b", "c", "d"]), "Projection reordered new IDs or exposed hidden games.");
         Check(settings.Project([Entry("absent"), Entry("b")]).First().Id == "absent", "Returning IDs lost their order.");
+        var original = Entry("b") with { LaunchTarget = "ignored legacy fixture", Installation = new("steam", "20", "fixture", InstallationState.Installed) };
+        var edited = (settings with { Metadata = new() { ["b"] = new("Display name", "Notes") } }).Project([original]).Single();
+        Check(edited.Title == "Display name" && edited == (original with { Title = "Display name" }), "Display metadata changed the installation or launch identity.");
+        foreach (var invalid in new[] { new GameMetadata(""), new GameMetadata(new string('x', 201)), new GameMetadata("Title\nInjected"), new GameMetadata("Title", new string('x', 2001)) })
+        {
+            try { invalid.Validate(); throw new Exception("Invalid metadata accepted."); }
+            catch (InvalidDataException) { }
+        }
         var work = new Rect(-1920, -200, 1920, 1080);
         var left = ShelfPlacement.Calculate(work, 1040, 478, 1, 0, 12);
         var right = ShelfPlacement.Calculate(work, 1040, 478, 1.5, 1, 40);
@@ -197,6 +211,42 @@ internal static class Program
         }
         finally { tray.Dispose(); }
         Check(!tray.IsAvailable, "Disposed tray remains registered.");
+    }
+
+    private static async Task MetadataDialogAsync(string root)
+    {
+        var path = Path.Combine(root, "metadata-dialog.json");
+        var session = new SettingsSession(new JsonSettingsStore(path), new FixtureStartup());
+        await session.LoadAsync();
+        var original = new GameEntry("steam:20", "Original title", "STEAM", "#000000");
+        var applied = false;
+        var dialog = new MetadataWindow(session, original, () => applied = true);
+        dialog.Loaded += async (_, _) =>
+        {
+            ((TextBox)dialog.FindName("GameTitle")).Clear();
+            ((Button)dialog.FindName("Save")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(50);
+            Check(!applied && session.Current.Metadata.Count == 0 && !dialog.IsSaving, "Invalid title committed metadata.");
+            ((TextBox)dialog.FindName("GameTitle")).Text = "Local title";
+            ((TextBox)dialog.FindName("Notes")).Text = "Notes stay local";
+            ((Button)dialog.FindName("Save")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        };
+        var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+        timeout.Tick += (_, _) => { timeout.Stop(); dialog.Close(); };
+        timeout.Start();
+        var saved = dialog.ShowDialog(); timeout.Stop();
+        Check(saved == true && applied, "Metadata dialog did not save/apply.");
+        var restarted = await new JsonSettingsStore(path).LoadAsync();
+        Check(restarted.Settings.Metadata[original.Id] == new GameMetadata("Local title", "Notes stay local"), "Metadata dialog lost persisted edits.");
+        var reset = new MetadataWindow(session, original, () => { });
+        reset.Loaded += (_, _) =>
+        {
+            ((Button)reset.FindName("Reset")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            ((Button)reset.FindName("Save")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        };
+        timeout.Tick += (_, _) => reset.Close();
+        timeout.Start(); reset.ShowDialog(); timeout.Stop();
+        Check(session.Current.Metadata.Count == 0, "Restoring the original metadata retained an override.");
     }
 
     private static async Task DialogAsync(string root)

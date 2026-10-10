@@ -20,10 +20,11 @@ internal static class Program
     {
         var result = 1;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml") });
         // These checks drive animation/focus explicitly. A runner's stationary pointer
         // must not open cases as layout moves underneath it; physical input is checked
         // separately by the actual desktop capture helpers.
-        var shelf = new ShelfView { IsHitTestVisible = false };
+        var shelf = new ShelfView { IsHitTestVisible = false, CanEditGames = true };
         var window = new Window
         {
             Title = "Game Shelf visual checks", Width = 1040, Height = 544,
@@ -106,8 +107,21 @@ internal static class Program
                 var invoked = false;
                 shelf.CaseInvoked += (_, game) => invoked = game.IsDemo && game.LaunchTarget is null;
                 cases[^1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Require(invoked, "Preview invocation bypassed the inert demo entry.");
-                Console.WriteLine("PASS: shelf menu input/focus/popups, WPF animation reversal, adjacency, overflow and offline artwork.");
+                var actions = cases[^1].ContextMenu!;
+                Require(actions.IsOpen && !invoked, "Opening game actions must not launch a game.");
+                await Task.Delay(350);
+                Require(cases[^1].Expansion == 1, "Moving focus into game actions collapsed the popup's cover.");
+                var items = actions.Items.OfType<MenuItem>().ToArray();
+                Require(items.Select(item => item.Header).Contains("Edit metadata…") && items.Select(item => item.Header).Contains("Remove from shelf"), "Expected game actions are missing.");
+                Require(!items.Single(item => Equals(item.Header, "Move right")).IsEnabled, "Last case may not move beyond the shelf.");
+                GameActionRequest? requested = null;
+                shelf.GameActionRequested += (_, request) => requested = request;
+                items.Single(item => Equals(item.Header, "Edit metadata…")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Require(requested?.Game.Id == games[^1].Id && requested.Action == GameAction.EditMetadata && !invoked, "Metadata action lost identity or invoked Play.");
+                items.Single(item => Equals(item.Header, "Play")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Require(invoked, "Explicit Play bypassed the inert demo entry.");
+                actions.IsOpen = false;
+                Console.WriteLine("PASS: game action routing, shelf menu input/focus/popups, WPF animation reversal, adjacency, overflow and offline artwork.");
                 result = 0;
             }
             catch (Exception exception)

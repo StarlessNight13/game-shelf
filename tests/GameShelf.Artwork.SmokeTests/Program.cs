@@ -27,6 +27,7 @@ internal static class Program
             return 0;
         }
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml") });
         var exitCode = 0;
         app.Startup += async (_, _) =>
         {

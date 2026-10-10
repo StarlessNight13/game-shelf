@@ -2,6 +2,10 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using GameShelf.App.Hosting;
 using GameShelf.App.Controls;
 using GameShelf.App.Presentation;
 using GameShelf.Core.Catalog;
@@ -16,10 +20,23 @@ public partial class ShelfView : UserControl
     private GameCase? _activeCase;
     private GameCase? _focusedCase;
     private Point? _lastPointer;
+    private GameCase? _mouseFocusedCase, _actionCase;
+    private ContextMenu? _actions;
+    private readonly DispatcherTimer _pointerCheck;
 
-    public ShelfView() => InitializeComponent();
+    public ShelfView()
+    {
+        InitializeComponent();
+        // Native mouse messages can be coalesced while animated geometry/input regions change.
+        // Reconcile only while a pointer interaction is active; idle shelves do not poll.
+        _pointerCheck = new(DispatcherPriority.Input, Dispatcher) { Interval = TimeSpan.FromMilliseconds(50) };
+        _pointerCheck.Tick += (_, _) => ReconcilePointer();
+        Unloaded += (_, _) => { _pointerCheck.Stop(); if (_actions is not null) _actions.IsOpen = false; };
+    }
 
     public event EventHandler<GameEntry>? CaseInvoked;
+    public event EventHandler<GameActionRequest>? GameActionRequested;
+    public bool CanEditGames { get; set; }
     public ShelfMenu? Menu { get => (ShelfMenu?)GetValue(MenuProperty); set => SetValue(MenuProperty, value); }
 
     /// <summary>Visible face/scrollbar bounds in this view's DIPs, without transparent padding.</summary>
@@ -63,8 +80,10 @@ public partial class ShelfView : UserControl
     public void SetGames(IReadOnlyList<GameEntry> games, string? artworkDirectory = null,
         IReadOnlyDictionary<string, CachedGameArtwork>? cachedArtwork = null)
     {
+        if (_actions is not null) _actions.IsOpen = false;
         Activate(null);
         _focusedCase = null;
+        _mouseFocusedCase = null;
         Cases.ItemsSource = games.Select(game => new GameCasePresentation(game, artworkDirectory,
             cachedArtwork?.GetValueOrDefault(game.Id))).ToArray();
     }
@@ -72,10 +91,18 @@ public partial class ShelfView : UserControl
     private void Shelf_PreviewMouseMove(object sender, MouseEventArgs e)
     {
         var pointer = e.GetPosition(this);
+        _pointerCheck.Start();
+        UpdatePointer(pointer);
+    }
+
+    private void UpdatePointer(Point pointer)
+    {
         // Layout can generate MouseMove/enter events under a stationary pointer.
         // Only physical motion may transfer ownership to a neighboring case.
         if (_lastPointer is Point previous && (pointer - previous).Length < 0.5) return;
         _lastPointer = pointer;
+        _focusedCase = null; // Physical pointer motion takes over from keyboard navigation.
+        if (_actionCase is not null) return;
         if (Menu is { } menu && menu.TransformToAncestor(this).TransformBounds(new Rect(menu.RenderSize)).Contains(pointer))
         {
             Activate(null);
@@ -86,7 +113,51 @@ public partial class ShelfView : UserControl
         var gameCase = FindCase(InputHitTest(pointer) as DependencyObject);
         if (gameCase is not null) Activate(gameCase);
         // A 2-DIP seam keeps the current case open; empty space clears it.
-        else if (FindCaseNearSeam(pointer) is null) Activate(_focusedCase);
+        else if (FindCaseNearSeam(pointer) is null)
+        {
+            Activate(_focusedCase);
+            _pointerCheck.Stop();
+        }
+    }
+
+    private void ReconcilePointer()
+    {
+        if (_actionCase is not null) return;
+        var source = PresentationSource.FromVisual(this) as HwndSource;
+        if (!IsVisible || !IsHitTestVisible || source is null || !DesktopNative.GetCursorPos(out var screen)
+            || DesktopNative.WindowFromPoint(screen) != source.Handle)
+        {
+            _lastPointer = null;
+            Menu?.SetHovered(false);
+            Activate(_focusedCase);
+            _pointerCheck.Stop();
+            return;
+        }
+        var point = PointFromScreen(new Point(screen.X, screen.Y));
+        if (!new Rect(RenderSize).Contains(point))
+        {
+            _lastPointer = null;
+            Menu?.SetHovered(false);
+            Activate(_focusedCase);
+            _pointerCheck.Stop();
+        }
+        else UpdatePointer(point);
+    }
+
+    private void Shelf_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        _focusedCase = null;
+        _mouseFocusedCase = FindCase(e.OriginalSource as DependencyObject);
+        _pointerCheck.Start();
+    }
+
+    private void Shelf_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        // Escape dismisses a mouse-opened popup; it does not begin keyboard shelf navigation.
+        if (e.Key == Key.Escape || _actionCase is not null) return;
+        _mouseFocusedCase = null;
+        _focusedCase = FindCase(Keyboard.FocusedElement as DependencyObject);
+        if (_focusedCase is not null) Activate(_focusedCase);
     }
 
     private GameCase? FindCaseNearSeam(Point pointer)
@@ -107,18 +178,20 @@ public partial class ShelfView : UserControl
     {
         _lastPointer = null;
         Menu?.SetHovered(false);
-        Activate(_focusedCase);
+        if (_actionCase is null) Activate(_focusedCase);
     }
 
     private void Shelf_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
-        _focusedCase = FindCase(e.NewFocus as DependencyObject);
+        var focused = FindCase(e.NewFocus as DependencyObject);
+        _focusedCase = ReferenceEquals(focused, _mouseFocusedCase) ? null : focused;
         if (_focusedCase is not null) Activate(_focusedCase);
         else if (Menu?.IsKeyboardFocusWithin == true) Activate(null);
     }
 
     private void Shelf_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
+        if (_actionCase is not null) return; // The action popup owns focus while its cover remains open.
         if (FindCase(e.NewFocus as DependencyObject) is not null) return;
         _focusedCase = null;
         if (!IsMouseOver) Activate(null);
@@ -136,7 +209,56 @@ public partial class ShelfView : UserControl
     {
         if (sender is GameCase { DataContext: GameCasePresentation item })
         {
-            CaseInvoked?.Invoke(this, item.Game);
+            OpenActions((GameCase)sender, item.Game);
+        }
+    }
+
+    private void Case_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (sender is GameCase { DataContext: GameCasePresentation item } gameCase)
+        { e.Handled = true; OpenActions(gameCase, item.Game); }
+    }
+
+    private void OpenActions(GameCase gameCase, GameEntry game)
+    {
+        if (_actions is not null) _actions.IsOpen = false;
+        _actionCase = gameCase;
+        var mouseOpened = ReferenceEquals(_mouseFocusedCase, gameCase);
+        Menu?.SetHovered(false);
+        Activate(gameCase);
+        var menu = new ContextMenu { PlacementTarget = gameCase, Placement = PlacementMode.Top, MinWidth = 240 };
+        menu.Items.Add(new MenuItem { Header = game.Title, IsEnabled = false });
+        menu.Items.Add(new Separator());
+        Add("Play", () => CaseInvoked?.Invoke(this, game));
+        Add("Edit metadata…", () => Request(GameAction.EditMetadata), CanEditGames);
+        Add("Artwork…", () => Request(GameAction.Artwork));
+        menu.Items.Add(new Separator());
+        var index = Cases.Items.Cast<GameCasePresentation>().ToList().FindIndex(item => item.Game.Id == game.Id);
+        Add("Move left", () => Request(GameAction.MoveLeft), CanEditGames && index > 0);
+        Add("Move right", () => Request(GameAction.MoveRight), CanEditGames && index < Cases.Items.Count - 1);
+        menu.Items.Add(new Separator());
+        Add("Remove from shelf", () => Request(GameAction.Remove), CanEditGames);
+        menu.Closed += (_, _) =>
+        {
+            if (!ReferenceEquals(_actions, menu)) return;
+            _actions = null; _actionCase = null;
+            // Do not turn the popup's restored mouse focus into persistent keyboard expansion.
+            if (mouseOpened) { _mouseFocusedCase = gameCase; _focusedCase = null; }
+            _lastPointer = null;
+            _pointerCheck.Start();
+            ReconcilePointer();
+        };
+        _actions = menu;
+        gameCase.ContextMenu = menu;
+        menu.IsOpen = true;
+        _pointerCheck.Stop(); // Popup lifetime, rather than polling, pins its owner.
+
+        void Request(GameAction action) => GameActionRequested?.Invoke(this, new(game, action));
+        void Add(string label, Action invoke, bool enabled = true)
+        {
+            var item = new MenuItem { Header = label, IsEnabled = enabled };
+            item.Click += (_, _) => invoke();
+            menu.Items.Add(item);
         }
     }
 

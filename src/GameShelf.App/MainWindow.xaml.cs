@@ -16,6 +16,7 @@ using GameShelf.Core.Settings;
 using GameShelf.App.Settings;
 using GameShelf.App.Background;
 using GameShelf.App.Presentation;
+using GameShelf.App.Controls;
 
 namespace GameShelf.App;
 
@@ -41,6 +42,8 @@ public partial class MainWindow : Window
     private readonly SettingsSession? _settings = (Application.Current as App)?.Settings;
     private TrayController? _tray;
     private SettingsWindow? _settingsWindow;
+    private MetadataWindow? _metadataWindow;
+    private bool _savingGame;
     private HwndSource? _windowSource;
     private bool _initializing = true, _closing;
     private string? _settingsStatus;
@@ -54,8 +57,8 @@ public partial class MainWindow : Window
         Menu.MenuContent = MenuContent;
         Shelf.Menu = Menu;
         Loaded += MainWindow_Loaded;
-        Closing += (_, e) => { if (_settingsWindow?.IsSaving == true) e.Cancel = true; };
-        Closed += (_, _) => { _closing = true; _launchLifetime.Cancel(); _settingsWindow?.Close(); _artworkWindow?.Close(); _artworkLoad?.Cancel(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); _tray?.Dispose(); _windowSource?.RemoveHook(WindowMessage); };
+        Closing += (_, e) => { if (_settingsWindow?.IsSaving == true || _metadataWindow?.IsSaving == true || _savingGame) e.Cancel = true; };
+        Closed += (_, _) => { _closing = true; _launchLifetime.Cancel(); _settingsWindow?.Close(); _metadataWindow?.Close(); _artworkWindow?.Close(); _artworkLoad?.Cancel(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); _tray?.Dispose(); _windowSource?.RemoveHook(WindowMessage); };
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -86,9 +89,10 @@ public partial class MainWindow : Window
             if (!IsVisible) return;
             _host = new WindowsDesktopHost(() =>
             {
-                var view = new ShelfView();
+                var view = new ShelfView { CanEditGames = _settings?.Loaded.CanSave == true };
                 view.SetGames(_games, artworkDirectory, _cachedArtwork);
                 view.CaseInvoked += Shelf_CaseInvoked;
+                view.GameActionRequested += Shelf_GameActionRequested;
                 view.KeyDown += Window_KeyDown;
                 MoveMenuTo(view);
                 _desktopShelf = new(view);
@@ -120,8 +124,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            MessageBox.Show(this, exception.Message, "Could not initialize Game Shelf",
-                MessageBoxButton.OK, MessageBoxImage.Error);
+            FluentDialog.Show(this, exception.Message, "Could not initialize Game Shelf");
         }
     }
 
@@ -200,6 +203,8 @@ public partial class MainWindow : Window
     private void Library_StateChanged(object? sender, EventArgs e)
     {
         if (_library is null) return;
+        Shelf.CanEditGames = _settings?.Loaded.CanSave == true && !_savingGame && !_library.IsRefreshing;
+        if (_desktopShelf?.TryGetTarget(out var editableShelf) == true) editableShelf.CanEditGames = Shelf.CanEditGames;
         if (_library.IsRefreshing) _launchStatus = null;
         if (!ReferenceEquals(_displayedSnapshot, _library.Snapshot))
         {
@@ -274,17 +279,18 @@ public partial class MainWindow : Window
         else { Show(); WindowState = WindowState.Normal; Activate(); }
         if (_settingsWindow is not null) _settingsWindow.Activate();
         if (_artworkWindow is not null) _artworkWindow.Activate();
+        if (_metadataWindow is not null) _metadataWindow.Activate();
     }
 
     private void HideDesktopControls()
     {
         if (_host?.Mode == DesktopHostMode.Desktop && _tray?.IsAvailable == true
-            && _settingsWindow is null && _artworkWindow is null && !_launching) { Menu.Dismiss(); Hide(); }
+            && _settingsWindow is null && _artworkWindow is null && _metadataWindow is null && !_launching) { Menu.Dismiss(); Hide(); }
     }
 
     private async Task RefreshLibraryAsync()
     {
-        if (!_closing && _settingsWindow is null && _artworkWindow is null && _library is { IsRefreshing: false })
+        if (!_closing && _settingsWindow is null && _artworkWindow is null && _metadataWindow is null && !_savingGame && _library is { IsRefreshing: false })
             await _library.RefreshAsync(_library.UsesInstalledLibrary);
     }
 
@@ -292,7 +298,7 @@ public partial class MainWindow : Window
     {
         if (_closing || _initializing) return;
         ShowControls();
-        if (_settingsWindow is not null || _artworkWindow is not null || _launching) return;
+        if (_settingsWindow is not null || _artworkWindow is not null || _metadataWindow is not null || _launching) return;
         await ChangeModeAsync(DesktopHostMode.Preview);
         await SaveRuntimePreferencesAsync(mode: true);
     }
@@ -301,8 +307,8 @@ public partial class MainWindow : Window
     private void OpenSettings()
     {
         ShowControls();
-        if (_settings is null || _initializing || _settingsWindow is not null || _artworkWindow is not null || _launching) return;
-        _settingsWindow = new SettingsWindow(_settings, _library?.Snapshot.Games ?? [], _host?.Monitors ?? [], ApplyPreferencesAsync) { Owner = this };
+        if (_settings is null || _initializing || _settingsWindow is not null || _artworkWindow is not null || _metadataWindow is not null || _launching) return;
+        _settingsWindow = new SettingsWindow(_settings, (_library?.Snapshot.Games ?? []).Select(Preferences.ApplyMetadata).ToArray(), _host?.Monitors ?? [], ApplyPreferencesAsync) { Owner = this };
         try { _settingsWindow.ShowDialog(); }
         finally { _settingsWindow = null; }
     }
@@ -347,7 +353,7 @@ public partial class MainWindow : Window
             $"{provider.SourceId.ToUpperInvariant()}: {provider.GameCount} entries\n" +
             string.Join("\n", provider.Issues.GroupBy(i => i.Code).Select(group =>
                 $"• {group.First().Message}" + (group.Count() > 1 ? $" ({group.Count()})" : ""))));
-        MessageBox.Show(this, string.Join("\n\n", descriptions), "Library sources", MessageBoxButton.OK, MessageBoxImage.Information);
+        FluentDialog.Show(this, string.Join("\n\n", descriptions), "Library sources");
     }
 
     private async void Add_Click(object sender, RoutedEventArgs e)
@@ -359,10 +365,10 @@ public partial class MainWindow : Window
         try { await _library.AddExecutableAsync(picker.FileName); await SaveRuntimePreferencesAsync(library: true); }
         catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException)
         {
-            if (IsVisible) MessageBox.Show(this, "The executable or manual catalog could not be verified. Choose a local .exe and check that the manual catalog is readable. Existing data was preserved.",
-                "Could not add game", MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (!_closing) FluentDialog.Show(this, "The executable or manual catalog could not be verified. Choose a local .exe and check that the manual catalog is readable. Existing data was preserved.",
+                "Could not add game");
         }
-        finally { if (IsVisible) AddButton.IsEnabled = true; }
+        finally { if (!_closing) AddButton.IsEnabled = true; }
     }
 
     private void DragArea_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -396,21 +402,70 @@ public partial class MainWindow : Window
             _launchStatus = result.Message;
             UpdateStatus();
             if (result.IsError || result.Outcome == LaunchOutcome.PreviewOnly)
-                MessageBox.Show(this, result.Message, result.IsError ? "Could not launch game" : "Game Shelf",
-                    MessageBoxButton.OK, result.IsError ? MessageBoxImage.Warning : MessageBoxImage.Information);
+                FluentDialog.Show(this, result.Message, result.IsError ? "Could not launch game" : "Game Shelf");
         }
         finally { _launching = false; }
     }
 
-    private void Artwork_Click(object sender, RoutedEventArgs e)
+    private void Artwork_Click(object sender, RoutedEventArgs e) => OpenArtwork();
+
+    private void OpenArtwork(string? gameId = null)
     {
-        var allGames = _library?.Snapshot.Games ?? _games;
-        if (allGames.Count == 0 || _artworkWindow is not null || _settingsWindow is not null) return;
+        var allGames = (_library?.Snapshot.Games ?? _games).Select(Preferences.ApplyMetadata).ToArray();
+        if (allGames.Length == 0 || _artworkWindow is not null || _settingsWindow is not null || _metadataWindow is not null) return;
         _artworkWindow = new ArtworkWindow(allGames, _artworkCache,
-            new SteamGridDbClient(_artworkHttp, _artworkKeys.Read), _artworkKeys) { Owner = this };
+            new SteamGridDbClient(_artworkHttp, _artworkKeys.Read), _artworkKeys, gameId) { Owner = this };
         _artworkWindow.ArtworkChanged += (_, _) => _ = ReloadArtworkAsync();
         try { _artworkWindow.ShowDialog(); }
         finally { _artworkWindow = null; }
+    }
+
+    private async void Shelf_GameActionRequested(object? sender, GameActionRequest request)
+    {
+        if (_closing || _savingGame || _launching || _library is not { IsRefreshing: false }
+            || _metadataWindow is not null || _settingsWindow is not null || _artworkWindow is not null) return;
+        var original = _library.Snapshot.Games.FirstOrDefault(game => game.Id == request.Game.Id);
+        if (original is null) return;
+        if (request.Action == GameAction.Artwork) { OpenArtwork(original.Id); return; }
+        if (_settings?.Loaded.CanSave != true) return;
+        if (request.Action == GameAction.EditMetadata)
+        {
+            _metadataWindow = new MetadataWindow(_settings, original, ReprojectGames) { Owner = this };
+            try { _metadataWindow.ShowDialog(); }
+            finally { _metadataWindow = null; }
+            return;
+        }
+        var updated = Preferences;
+        if (request.Action == GameAction.Remove)
+            updated = updated with { HiddenGames = updated.HiddenGames.Append(original.Id).Distinct(StringComparer.Ordinal).ToArray() };
+        else
+        {
+            var visible = _games.Select(game => game.Id).ToList();
+            var index = visible.IndexOf(original.Id);
+            var neighbor = index + (request.Action == GameAction.MoveLeft ? -1 : 1);
+            if (index < 0 || neighbor < 0 || neighbor >= visible.Count) return;
+            var order = updated.GameOrder.Concat(_library.Snapshot.Games.Select(game => game.Id)).Distinct(StringComparer.Ordinal).ToArray();
+            var left = Array.IndexOf(order, original.Id);
+            var right = Array.IndexOf(order, visible[neighbor]);
+            (order[left], order[right]) = (order[right], order[left]);
+            updated = updated with { GameOrder = order };
+        }
+        _savingGame = true;
+        try
+        {
+            await _settings.SaveAsync(updated, updateStartup: false);
+            _launchStatus = request.Action == GameAction.Remove ? "Removed from shelf. Restore it in Settings." : "Case order saved";
+            ReprojectGames();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        { FluentDialog.Show(this, "The change could not be saved. Previous choices were retained; check access to the settings folder.", "Could not update game"); }
+        finally { _savingGame = false; Library_StateChanged(this, EventArgs.Empty); }
+    }
+
+    private void ReprojectGames()
+    {
+        _displayedSnapshot = null;
+        Library_StateChanged(this, EventArgs.Empty);
     }
 
     private async Task ReloadArtworkAsync()

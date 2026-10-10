@@ -9,6 +9,8 @@ param(
     [switch]$CheckLibrary,
     [switch]$CheckArtwork,
     [switch]$CheckMenu,
+    [switch]$CheckRapidHover,
+    [switch]$CheckGameActions,
     [ValidateSet('Demo', 'Missing')][string]$CheckInvocation,
     [switch]$IsolateDesktop,
     [switch]$CheckInteraction
@@ -19,8 +21,18 @@ if (!$OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot '..\artifact
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
 Add-Type @'
 using System;
+using System.Text;
 using System.Runtime.InteropServices;
 public static class PreviewDesktop {
+ public delegate bool Callback(IntPtr window,IntPtr parameter);
+ [DllImport("user32.dll")] public static extern bool EnumWindows(Callback callback,IntPtr parameter);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr window,StringBuilder text,int count);
+ public static IntPtr FindOwnedWindow(uint process,string title) {
+  IntPtr found=IntPtr.Zero;
+  EnumWindows((w,p)=> { uint id; GetWindowThreadProcessId(w,out id); var text=new StringBuilder(256); GetWindowText(w,text,256);
+   if(id==process && text.ToString()==title) { found=w; return false; } return true;
+  },IntPtr.Zero); return found;
+ }
  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left,Top,Right,Bottom; }
  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X,Y; }
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
@@ -107,17 +119,17 @@ try {
     [PreviewDesktop]::SetForegroundWindow($handle) | Out-Null
     Start-Sleep -Milliseconds 800
 
-    function Save-Capture([string]$State, $Bounds = $rect, [IntPtr]$CaptureHandle = $handle) {
+    function Save-Capture([string]$State, $Bounds = $rect, [IntPtr]$CaptureHandle = $handle, [switch]$Popup) {
         # Raise only our target above transient notifications and let desktop fade-in finish.
         [System.Windows.Forms.Application]::DoEvents()
         $captureOwner = [uint32]0
         [PreviewDesktop]::GetWindowThreadProcessId($CaptureHandle,[ref]$captureOwner) | Out-Null
         if ($captureOwner -ne $process.Id) { throw "Capture target does not belong to the preview: target $CaptureHandle, main $handle, owner $captureOwner." }
-        if (![PreviewDesktop]::SetWindowPos($CaptureHandle,[IntPtr](-1),0,0,0,0,0x43)) { throw 'Could not raise the capture target.' }
+        if (!$Popup -and ![PreviewDesktop]::SetWindowPos($CaptureHandle,[IntPtr](-1),0,0,0,0,0x43)) { throw 'Could not raise the capture target.' }
         if ($CaptureHandle -eq $handle) {
             [PreviewDesktop]::SetWindowPos($backdrop.Handle,$CaptureHandle,0,0,0,0,0x13) | Out-Null
         }
-        [PreviewDesktop]::SetForegroundWindow($CaptureHandle) | Out-Null
+        if (!$Popup) { [PreviewDesktop]::SetForegroundWindow($CaptureHandle) | Out-Null }
         Start-Sleep -Milliseconds 500
         # Reject obscured captures before reading pixels from unrelated applications.
         foreach ($xFraction in @(0.05,0.25,0.5,0.75,0.95)) {
@@ -153,6 +165,48 @@ try {
         Start-Sleep -Milliseconds 600
         return $menu
     }
+    function Find-GameAction([string]$Name) {
+        $nameCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),$Name
+        $processCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ProcessIdProperty),([int]$process.Id)
+        $actionCondition = New-Object System.Windows.Automation.AndCondition $nameCondition,$processCondition
+        return [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$actionCondition)
+    }
+    function Click-Owned($Element, [switch]$Right) {
+        if ($null -eq $Element -or !$Element.Current.IsEnabled) { throw 'Owned control is unavailable.' }
+        $bounds = $Element.Current.BoundingRectangle
+        $point = New-Object PreviewDesktop+POINT
+        $point.X = [int]($bounds.Left+$bounds.Width/2); $point.Y = [int]($bounds.Top+$bounds.Height/2)
+        [PreviewDesktop]::SetCursorPos($point.X,$point.Y) | Out-Null
+        Start-Sleep -Milliseconds 200
+        # Fluent popup opening can move an item's automation bounds. Wait for its
+        # actual hit area before sending physical input to the owned control.
+        for ($settle=0; $settle -lt 8; $settle++) {
+            $currentBounds = $Element.Current.BoundingRectangle
+            if ([Math]::Abs($currentBounds.Left-$bounds.Left) -lt 1 -and [Math]::Abs($currentBounds.Top-$bounds.Top) -lt 1 -and
+                [Math]::Abs($currentBounds.Width-$bounds.Width) -lt 1 -and [Math]::Abs($currentBounds.Height-$bounds.Height) -lt 1) { break }
+            $bounds = $currentBounds
+            $point.X = [int]($bounds.Left+$bounds.Width/2); $point.Y = [int]($bounds.Top+$bounds.Height/2)
+            [PreviewDesktop]::SetCursorPos($point.X,$point.Y) | Out-Null
+            Start-Sleep -Milliseconds 150
+        }
+        $hitOwner = [uint32]0
+        [PreviewDesktop]::GetWindowThreadProcessId([PreviewDesktop]::WindowFromPoint($point),[ref]$hitOwner) | Out-Null
+        if ($hitOwner -ne $process.Id) { throw 'Owned click is obstructed.' }
+        $down = if ($Right) { 8 } else { 2 }
+        $up = if ($Right) { 16 } else { 4 }
+        [PreviewDesktop]::mouse_event($down,0,0,0,[UIntPtr]::Zero)
+        [PreviewDesktop]::mouse_event($up,0,0,0,[UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 250
+    }
+    function Open-GameActions($Case, [switch]$Right) {
+        Click-Owned $Case -Right:$Right
+        for ($i=0; $i -lt 40; $i++) {
+            $play = Find-GameAction 'Play'
+            if ($null -ne $play) { return $play }
+            Start-Sleep -Milliseconds 100
+        }
+        throw 'Game click did not open its action menu.'
+    }
     $condition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty),([System.Windows.Automation.ControlType]::Button)
     $cases = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition) | Where-Object { $_.Current.BoundingRectangle.Height -gt 100 } | Sort-Object { $_.Current.BoundingRectangle.Left })
     if ($cases.Count -eq 0) { throw 'No preview cases found.' }
@@ -178,7 +232,31 @@ try {
         HoverHeight = $hover.Height
         Interaction = 'Not requested'
     }
+    if ($CheckRapidHover) {
+        [PreviewDesktop]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
+        Start-Sleep -Milliseconds 400
+        $sweepY = [int]($rect.Bottom-150*$dpi/96)
+        for ($pass=0; $pass -lt 12; $pass++) {
+            $positions = @($cases | ForEach-Object { [int]($_.Current.BoundingRectangle.Left+12*$dpi/96) })
+            if ($pass % 2) { [array]::Reverse($positions) }
+            foreach ($sweepX in $positions) {
+                [PreviewDesktop]::SetCursorPos($sweepX,$sweepY) | Out-Null
+                Start-Sleep -Milliseconds 20
+            }
+            [PreviewDesktop]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
+            Start-Sleep -Milliseconds 350
+            $stuck = @($cases | Where-Object { [Math]::Abs($_.Current.BoundingRectangle.Width-50*$dpi/96) -gt 2 })
+            if ($stuck.Count) {
+                Save-Capture 'rapid-hover-failure'
+                throw "Fast sweep $pass left expanded cases: $(@($stuck | ForEach-Object { $_.Current.Name + ':' + $_.Current.BoundingRectangle.Width }) -join ', ')."
+            }
+        }
+        Save-Capture 'rapid-hover-idle'
+        $evidence.RapidHover = 'PASS: twelve alternating 20ms pointer sweeps; all cases collapsed after each exit'
+    }
     if ($CheckInteraction) {
+        [PreviewDesktop]::SetCursorPos([int]($idle.Left+$idle.Width/2),[int]($idle.Top+$idle.Height/2)) | Out-Null
+        Start-Sleep -Milliseconds 600
         Start-Sleep -Milliseconds 1200
         if ([Math]::Abs($cases[0].Current.BoundingRectangle.Width-$hover.Width) -gt 1) {
             Save-Capture 'stationary-failure'
@@ -233,7 +311,7 @@ try {
         $dialogHandle = [IntPtr]::Zero
         for ($i=0; $i -lt 40; $i++) {
             Start-Sleep -Milliseconds 100
-            $dialogHandle = [PreviewDesktop]::FindWindow('#32770','Library sources')
+            $dialogHandle = [PreviewDesktop]::FindOwnedWindow($process.Id,'Library sources')
             if ($dialogHandle -ne [IntPtr]::Zero) { break }
         }
         $ownerProcess = [uint32]0
@@ -254,7 +332,7 @@ try {
         [PreviewDesktop]::SetWindowPos($backdrop.Handle,$dialogHandle,$neutralLeft,$neutralTop,$neutralWidth,$neutralHeight,0x10) | Out-Null
         Save-Capture 'sources' $dialogBounds $dialogHandle
         # Close only the verified owned dialog; do not send a keystroke to another foreground app.
-        [PreviewDesktop]::SendMessage($dialogHandle,0x0111,[IntPtr]1,[IntPtr]::Zero) | Out-Null
+        [PreviewDesktop]::SendMessage($dialogHandle,0x0010,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null
         Start-Sleep -Milliseconds 300
         $evidence.Library = 'PASS: actual Refresh preserves ordering; Sources reports partial Epic failure and limited Xbox coverage'
     }
@@ -361,15 +439,32 @@ try {
                 [PreviewDesktop]::SendKey($key,$false)
                 try { Start-Sleep -Milliseconds 50 } finally { [PreviewDesktop]::SendKey($key,$true) }
             }
+            for ($i=0; $i -lt 40 -and $null -eq (Find-GameAction 'Play'); $i++) { Start-Sleep -Milliseconds 100 }
+            $play = Find-GameAction 'Play'
+            if ($null -eq $play) { throw "$inputMode did not open game actions." }
+            if ([PreviewDesktop]::FindOwnedWindow($process.Id,$title) -ne [IntPtr]::Zero) { throw 'Opening actions launched before choosing Play.' }
+            Click-Owned $play
             $dialogHandle = [IntPtr]::Zero
             for ($i=0; $i -lt 100; $i++) {
                 Start-Sleep -Milliseconds 100
-                $dialogHandle = [PreviewDesktop]::FindWindow('#32770',$title)
+                $dialogHandle = [PreviewDesktop]::FindOwnedWindow($process.Id,$title)
                 if ($dialogHandle -ne [IntPtr]::Zero) { break }
             }
             $owner = [uint32]0
             [PreviewDesktop]::GetWindowThreadProcessId($dialogHandle,[ref]$owner) | Out-Null
-            if ($dialogHandle -eq [IntPtr]::Zero -or $owner -ne $process.Id) { throw "$inputMode did not produce the owned invocation dialog." }
+            if ($dialogHandle -eq [IntPtr]::Zero -or $owner -ne $process.Id) {
+                $remaining = Find-GameAction 'Play'
+                if ($null -ne $remaining) {
+                    $probePoint = New-Object PreviewDesktop+POINT
+                    $probePoint.X = [int]($remaining.Current.BoundingRectangle.Left+20); $probePoint.Y = [int]($remaining.Current.BoundingRectangle.Top+10)
+                    $probeWindow = [PreviewDesktop]::GetAncestor([PreviewDesktop]::WindowFromPoint($probePoint),2)
+                    $probeBounds = New-Object PreviewDesktop+RECT
+                    [PreviewDesktop]::GetWindowRect($probeWindow,[ref]$probeBounds) | Out-Null
+                    [PreviewDesktop]::SetWindowPos($backdrop.Handle,$probeWindow,$probeBounds.Left,$probeBounds.Top,$probeBounds.Right-$probeBounds.Left,$probeBounds.Bottom-$probeBounds.Top,0x10) | Out-Null
+                    Save-Capture 'play-failure' $probeBounds $probeWindow -Popup
+                }
+                throw "$inputMode did not produce the owned invocation dialog."
+            }
             $dialog = [System.Windows.Automation.AutomationElement]::FromHandle($dialogHandle)
             $texts = @($dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' '
             if (!$texts.Contains($expected)) { throw "$inputMode did not show the expected inert or missing-target result." }
@@ -379,10 +474,110 @@ try {
                 [PreviewDesktop]::SetWindowPos($backdrop.Handle,$dialogHandle,$dialogBounds.Left,$dialogBounds.Top,($dialogBounds.Right-$dialogBounds.Left),($dialogBounds.Bottom-$dialogBounds.Top),0x10) | Out-Null
                 Save-Capture 'invocation' $dialogBounds $dialogHandle
             }
-            [PreviewDesktop]::SendMessage($dialogHandle,0x0111,[IntPtr]1,[IntPtr]::Zero) | Out-Null
+            [PreviewDesktop]::SendMessage($dialogHandle,0x0010,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null
             Start-Sleep -Milliseconds 300
         }
-        $evidence.Invocation = "PASS: physical click, Enter and Space produce the $CheckInvocation result through the actual control window"
+        $evidence.Invocation = "PASS: physical click, Enter and Space open actions without launching; explicit Play produces the $CheckInvocation result through the Fluent dialog"
+    }
+    if ($CheckGameActions) {
+        $idCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::AutomationIdProperty),'demo-01'
+        $firstCase = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$idCondition)
+        if ($null -eq $firstCase) { throw 'Game action checks require the isolated inert demo library.' }
+        $play = Open-GameActions $firstCase
+        foreach ($label in @('Play',('Edit metadata'+[char]0x2026),('Artwork'+[char]0x2026),'Move left','Move right','Remove from shelf')) {
+            if ($null -eq (Find-GameAction $label)) { throw "Game action is missing: $label" }
+        }
+        $point = New-Object PreviewDesktop+POINT
+        $point.X = [int]$play.Current.BoundingRectangle.Left+10; $point.Y = [int]$play.Current.BoundingRectangle.Top+10
+        $popupHandle = [PreviewDesktop]::GetAncestor([PreviewDesktop]::WindowFromPoint($point),2)
+        $popupBounds = New-Object PreviewDesktop+RECT
+        [PreviewDesktop]::GetWindowRect($popupHandle,[ref]$popupBounds) | Out-Null
+        [PreviewDesktop]::SetWindowPos($backdrop.Handle,$popupHandle,$popupBounds.Left,$popupBounds.Top,$popupBounds.Right-$popupBounds.Left,$popupBounds.Bottom-$popupBounds.Top,0x10) | Out-Null
+        Save-Capture 'game-actions' $popupBounds $popupHandle -Popup
+        # Dismiss a mouse-opened popup and verify it does not pin a focused cover open.
+        [PreviewDesktop]::SendKey(0x1b,$false); [PreviewDesktop]::SendKey(0x1b,$true)
+        Start-Sleep -Milliseconds 250
+        if ($null -ne (Find-GameAction 'Play')) { throw 'Escape did not dismiss game actions.' }
+        [PreviewDesktop]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
+        Start-Sleep -Milliseconds 600
+        if ([Math]::Abs($firstCase.Current.BoundingRectangle.Width-50*$dpi/96) -gt 2) { throw 'Dismissing mouse-opened actions left the case expanded.' }
+        [PreviewDesktop]::SetWindowPos($backdrop.Handle,$handle,$rect.Left,$rect.Top,$rect.Right-$rect.Left,$rect.Bottom-$rect.Top,0x10) | Out-Null
+        Open-GameActions $firstCase | Out-Null
+        Click-Owned (Find-GameAction ('Edit metadata'+[char]0x2026))
+        $metadataHandle = [PreviewDesktop]::FindOwnedWindow($process.Id,'Edit game metadata')
+        if ($metadataHandle -eq [IntPtr]::Zero) { throw 'Metadata action did not open its editor.' }
+        $metadataRoot = [System.Windows.Automation.AutomationElement]::FromHandle($metadataHandle)
+        function Metadata-Control([string]$Name) {
+            $match = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),$Name
+            return $metadataRoot.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$match)
+        }
+        ([System.Windows.Automation.ValuePattern](Metadata-Control 'Game title').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)).SetValue('My Hollow Knight')
+        ([System.Windows.Automation.ValuePattern](Metadata-Control 'Game notes').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)).SetValue('Local notes from the isolated demo check.')
+        $metadataBounds = New-Object PreviewDesktop+RECT
+        [PreviewDesktop]::DwmGetWindowAttribute($metadataHandle,9,[ref]$metadataBounds,16) | Out-Null
+        [PreviewDesktop]::SetWindowPos($backdrop.Handle,$metadataHandle,$metadataBounds.Left,$metadataBounds.Top,$metadataBounds.Right-$metadataBounds.Left,$metadataBounds.Bottom-$metadataBounds.Top,0x10) | Out-Null
+        Save-Capture 'metadata-editor' $metadataBounds $metadataHandle
+        Click-Owned (Metadata-Control 'Save')
+        Start-Sleep -Milliseconds 800
+        if ([PreviewDesktop]::FindOwnedWindow($process.Id,'Edit game metadata') -ne [IntPtr]::Zero) { throw 'Metadata save did not close the editor.' }
+        $saved = Get-Content (Join-Path $captureData 'settings.json') -Raw | ConvertFrom-Json
+        if ($saved.metadata.'demo-01'.title -ne 'My Hollow Knight' -or $saved.metadata.'demo-01'.notes -notlike 'Local notes*') { throw 'Metadata was not saved locally.' }
+        [PreviewDesktop]::SetWindowPos($backdrop.Handle,$handle,$rect.Left,$rect.Top,$rect.Right-$rect.Left,$rect.Bottom-$rect.Top,0x10) | Out-Null
+        $firstCase = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$idCondition)
+        if ($firstCase.Current.Name -ne 'My Hollow Knight') { throw 'Metadata title did not apply to the shelf.' }
+        Open-GameActions $firstCase | Out-Null
+        Click-Owned (Find-GameAction 'Move right')
+        Start-Sleep -Milliseconds 600
+        $saved = Get-Content (Join-Path $captureData 'settings.json') -Raw | ConvertFrom-Json
+        if ($saved.gameOrder[0] -ne 'demo-02' -or $saved.gameOrder[1] -ne 'demo-01') { throw 'Move right did not persist the neighbor swap.' }
+        $firstCase = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$idCondition)
+        Open-GameActions $firstCase | Out-Null
+        Click-Owned (Find-GameAction 'Remove from shelf')
+        Start-Sleep -Milliseconds 600
+        if ($null -ne $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$idCondition)) { throw 'Removed case remains visible.' }
+        $saved = Get-Content (Join-Path $captureData 'settings.json') -Raw | ConvertFrom-Json
+        if ('demo-01' -notin $saved.hiddenGames -or $saved.metadata.'demo-01'.title -ne 'My Hollow Knight') { throw 'Removal failed to persist or discarded metadata.' }
+        Open-ShelfMenu | Out-Null
+        Click-Owned (Find-Control 'Settings')
+        $settingsHandle = [PreviewDesktop]::FindOwnedWindow($process.Id,'Game Shelf settings')
+        $settingsRoot = [System.Windows.Automation.AutomationElement]::FromHandle($settingsHandle)
+        $visibleCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),('My Hollow Knight '+[char]0xb7+' STEAM')
+        $checkboxType = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty),([System.Windows.Automation.ControlType]::CheckBox)
+        $checkboxMatch = New-Object System.Windows.Automation.AndCondition $visibleCondition,$checkboxType
+        $checkbox = $settingsRoot.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$checkboxMatch)
+        ([System.Windows.Automation.TogglePattern]$checkbox.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)).Toggle()
+        $saveCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Save'
+        Click-Owned ($settingsRoot.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$saveCondition))
+        Start-Sleep -Milliseconds 600
+        if ($null -eq $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$idCondition)) { throw 'Settings did not restore the removed case.' }
+        # Restart the isolated app, preserving only this capture's temporary data.
+        [PreviewDesktop]::SendMessage($handle,0x0010,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null
+        if (!$process.WaitForExit(5000)) { throw 'Owned app did not stop for the metadata restart check.' }
+        $process = [Diagnostics.Process]::Start($startOptions)
+        $handle = [IntPtr]::Zero
+        for ($i=0; $i -lt 60; $i++) {
+            Start-Sleep -Milliseconds 200
+            $handle = [PreviewDesktop]::FindOwnedWindow($process.Id,'Game Shelf - Preview')
+            if ($handle -ne [IntPtr]::Zero) { break }
+        }
+        if ($handle -eq [IntPtr]::Zero) { throw 'Owned metadata restart did not create a preview.' }
+        [PreviewDesktop]::SetWindowPos($handle,[IntPtr](-1),0,0,0,0,0x43) | Out-Null
+        [PreviewDesktop]::GetWindowRect($handle,[ref]$rect) | Out-Null
+        [PreviewDesktop]::SetWindowPos($backdrop.Handle,$handle,$rect.Left,$rect.Top,$rect.Right-$rect.Left,$rect.Bottom-$rect.Top,0x10) | Out-Null
+        [PreviewDesktop]::SetForegroundWindow($handle) | Out-Null
+        [PreviewDesktop]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
+        Start-Sleep -Milliseconds 1000
+        $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+        $firstCase = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$idCondition)
+        if ($null -eq $firstCase -or $firstCase.Current.Name -ne 'My Hollow Knight') { throw 'Metadata title was lost on process restart.' }
+        Save-Capture 'metadata-restarted'
+        Open-GameActions $firstCase -Right | Out-Null
+        Click-Owned (Find-GameAction ('Edit metadata'+[char]0x2026))
+        $metadataRoot = [System.Windows.Automation.AutomationElement]::FromHandle([PreviewDesktop]::FindOwnedWindow($process.Id,'Edit game metadata'))
+        $notes = [System.Windows.Automation.ValuePattern](Metadata-Control 'Game notes').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        if ($notes.Current.Value -ne 'Local notes from the isolated demo check.') { throw 'Metadata notes were lost on process restart.' }
+        ([System.Windows.Automation.WindowPattern]$metadataRoot.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)).Close()
+        $evidence.GameActions = 'PASS: physical left/right click opens expected actions without Play; Escape/exit collapses mouse focus; edit title/notes saves/applies; Move right persists; Remove hides while preserving metadata; Settings restores the case; fresh process/editor restore title and notes'
     }
     $json = ($evidence | ConvertTo-Json).Replace("`r`n", "`n") + "`n"
     [System.IO.File]::WriteAllText((Join-Path $OutputDirectory "$Prefix-evidence.json"), $json, [System.Text.UTF8Encoding]::new($false))

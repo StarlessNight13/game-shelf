@@ -8,46 +8,26 @@
         WindowStartupLocation="Manual"
         WindowStyle="None" ResizeMode="NoResize"
         AllowsTransparency="True" Background="Transparent"
+        Style="{x:Null}"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
         KeyDown="Window_KeyDown">
   <Grid x:Name="Root">
-    <views:ShelfView x:Name="Shelf" VerticalAlignment="Top" CaseInvoked="Shelf_CaseInvoked"/>
+    <views:ShelfView x:Name="Shelf" VerticalAlignment="Top" CaseInvoked="Shelf_CaseInvoked" GameActionRequested="Shelf_GameActionRequested"/>
     <controls:ShelfMenu x:Name="Menu"/>
     <!-- Keep named controls in the owner namescope; attach them to the shelf after initialization. -->
-    <Grid x:Name="MenuContent" Margin="18,16" TextElement.Foreground="#E1E5EB" TextElement.FontFamily="Segoe UI">
+    <Grid x:Name="MenuContent" Margin="18,12" TextElement.Foreground="{DynamicResource TextFillColorPrimaryBrush}" TextElement.FontFamily="Segoe UI Variable">
       <Grid.Resources>
-        <Style TargetType="Button">
-          <Setter Property="Height" Value="30"/>
+        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+          <Setter Property="Height" Value="32"/>
           <Setter Property="Margin" Value="0,0,0,6"/>
           <Setter Property="Padding" Value="10,0"/>
-          <Setter Property="Background" Value="#252E39"/>
-          <Setter Property="Foreground" Value="#E1E5EB"/>
-          <Setter Property="BorderBrush" Value="#44505F"/>
           <Setter Property="HorizontalContentAlignment" Value="Left"/>
+          <Setter Property="HorizontalAlignment" Value="Stretch"/>
           <Setter Property="Cursor" Value="Hand"/>
-          <Setter Property="Template">
-            <Setter.Value>
-              <ControlTemplate TargetType="Button">
-                <Border x:Name="Surface" Background="{TemplateBinding Background}"
-                        BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="2"
-                        Padding="{TemplateBinding Padding}">
-                  <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                    VerticalAlignment="Center"/>
-                </Border>
-                <ControlTemplate.Triggers>
-                  <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="#354353"/></Trigger>
-                  <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="#F2F0E9"/></Trigger>
-                  <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Background" Value="#47596E"/></Trigger>
-                  <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.4"/></Trigger>
-                </ControlTemplate.Triggers>
-              </ControlTemplate>
-            </Setter.Value>
-          </Setter>
         </Style>
-        <Style TargetType="ComboBox">
-          <Setter Property="Height" Value="30"/>
+        <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+          <Setter Property="Height" Value="32"/>
           <Setter Property="Margin" Value="0,0,0,8"/>
-          <Setter Property="Foreground" Value="#17191D"/>
         </Style>
       </Grid.Resources>
       <Grid.RowDefinitions>
@@ -57,7 +37,7 @@
         <RowDefinition Height="*"/>
       </Grid.RowDefinitions>
       <TextBlock x:Name="WindowLabel" Text="GAME SHELF · DEMO" FontSize="12" FontWeight="SemiBold"
-                 Margin="0,0,0,14" Cursor="SizeAll" MouseLeftButtonDown="DragArea_MouseLeftButtonDown"/>
+                 Margin="0,0,0,10" Cursor="SizeAll" MouseLeftButtonDown="DragArea_MouseLeftButtonDown"/>
       <StackPanel Grid.Row="1">
         <TextBlock Text="LIBRARY" FontSize="9" Foreground="#9EA7B3" Margin="0,0,0,4"/>
         <ComboBox x:Name="LibraryPicker" AutomationProperties.Name="Game library"
