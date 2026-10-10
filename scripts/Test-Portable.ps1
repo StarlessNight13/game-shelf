@@ -46,6 +46,7 @@ function Assert-Payload([string]$Root) {
         $manifest.sdkVersion -notmatch '^10\.' -or $manifest.name -cne "GameShelf-$($manifest.version)-win-x64") { throw 'Invalid package identity.' }
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     foreach ($file in $manifest.files) {
+        if ($file.path -like '*.pdb') { throw 'Debug symbols must not ship in this candidate.' }
         if ($file.path -notmatch '^[A-Za-z0-9_.+/-]+$' -or @($file.path.Split('/') | Where-Object { $_ -eq '.' -or $_ -eq '..' -or $_ -eq '' -or $_.EndsWith('.') }).Count -gt 0 -or
             !$seen.Add($file.path) -or $file.sha256 -notmatch '^[a-f0-9]{64}$' -or $file.bytes -lt 0) { throw 'Invalid manifest file entry.' }
         $path = Join-Path $Root $file.path

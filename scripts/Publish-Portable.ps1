@@ -31,7 +31,8 @@ try {
     if ($dirty -and !$AllowDirty) { throw 'Commit source first, or use -AllowDirty for a labelled local candidate.' }
     $sdk = & $DotnetPath --version
     if ($LASTEXITCODE -ne 0 -or $sdk -notmatch '^10\.') { throw '.NET 10 SDK is required.' }
-    & $DotnetPath publish src/GameShelf.App/GameShelf.App.csproj -c Release -p:PublishProfile=Portable "-p:Version=$Version" "-p:SourceRevisionId=$commit" -o $payload
+    # Global symbol settings also reach Core; do not ship local source paths in project-reference PDBs.
+    & $DotnetPath publish src/GameShelf.App/GameShelf.App.csproj -c Release -p:PublishProfile=Portable -p:DebugType=none -p:DebugSymbols=false "-p:Version=$Version" "-p:SourceRevisionId=$commit" -o $payload
     if ($LASTEXITCODE -ne 0) { throw 'Self-contained publish failed.' }
     $config = Get-Content (Join-Path $payload 'GameShelf.App.runtimeconfig.json') -Raw | ConvertFrom-Json
     $frameworks = @($config.runtimeOptions.includedFrameworks)
