@@ -42,6 +42,8 @@ public static class SettingsCapture {
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 $data = Join-Path ([IO.Path]::GetTempPath()) ('GameShelf-settings-capture-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $data | Out-Null
+# This helper starts in Preview, then verifies saved Desktop mode on later restarts.
+[IO.File]::WriteAllText((Join-Path $data 'settings.json'), '{"version":1,"desktopMode":false}')
 $options = New-Object Diagnostics.ProcessStartInfo
 $options.FileName = (Resolve-Path $ApplicationPath).ProviderPath
 $options.UseShellExecute = $false

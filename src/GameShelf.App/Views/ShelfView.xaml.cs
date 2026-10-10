@@ -37,12 +37,33 @@ public partial class ShelfView : UserControl
     public event EventHandler<GameEntry>? CaseInvoked;
     public event EventHandler<GameActionRequest>? GameActionRequested;
     public bool CanEditGames { get; set; }
+    internal bool IsSuspended { get; private set; }
+    internal bool IsPointerTracking => _pointerCheck.IsEnabled;
     public ShelfMenu? Menu { get => (ShelfMenu?)GetValue(MenuProperty); set => SetValue(MenuProperty, value); }
+
+    internal void SetSuspended(bool suspended)
+    {
+        if (IsSuspended == suspended) return;
+        IsSuspended = suspended;
+        IsHitTestVisible = !suspended;
+        if (!suspended) { Menu?.SetSuspended(false); return; }
+        _pointerCheck.Stop();
+        if (_actions is not null) _actions.IsOpen = false;
+        if (IsMouseCaptureWithin) Mouse.Capture(null);
+        if (IsKeyboardFocusWithin) Keyboard.ClearFocus();
+        _activeCase = _focusedCase = _mouseFocusedCase = _actionCase = null;
+        _lastPointer = null;
+        Menu?.SetSuspended(true);
+        foreach (var item in Cases.Items)
+            FindDescendantCase(Cases.ItemContainerGenerator.ContainerFromItem(item))?.ResetExpansion();
+        _pointerCheck.Stop(); // Closing a popup may have requested reconciliation.
+    }
 
     /// <summary>Visible face/scrollbar bounds in this view's DIPs, without transparent padding.</summary>
     public IReadOnlyList<Rect> GetInteractiveBounds()
     {
         var bounds = new List<Rect>();
+        if (IsSuspended) return bounds;
         var presenter = FindDescendant<ScrollContentPresenter>(Viewport);
         if (presenter is null || !IsLoaded) return bounds;
         var viewport = presenter.TransformToAncestor(this).TransformBounds(new Rect(presenter.RenderSize));
@@ -90,6 +111,7 @@ public partial class ShelfView : UserControl
 
     private void Shelf_PreviewMouseMove(object sender, MouseEventArgs e)
     {
+        if (IsSuspended) return;
         var pointer = e.GetPosition(this);
         _pointerCheck.Start();
         UpdatePointer(pointer);
@@ -122,6 +144,7 @@ public partial class ShelfView : UserControl
 
     private void ReconcilePointer()
     {
+        if (IsSuspended) { _pointerCheck.Stop(); return; }
         if (_actionCase is not null) return;
         var source = PresentationSource.FromVisual(this) as HwndSource;
         if (!IsVisible || !IsHitTestVisible || source is null || !DesktopNative.GetCursorPos(out var screen)
@@ -146,6 +169,7 @@ public partial class ShelfView : UserControl
 
     private void Shelf_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
+        if (IsSuspended) return;
         _focusedCase = null;
         _mouseFocusedCase = FindCase(e.OriginalSource as DependencyObject);
         _pointerCheck.Start();
@@ -199,6 +223,7 @@ public partial class ShelfView : UserControl
 
     private void Activate(GameCase? gameCase)
     {
+        if (IsSuspended) return;
         if (ReferenceEquals(_activeCase, gameCase)) return;
         _activeCase?.SetExpanded(false);
         _activeCase = gameCase;
@@ -221,6 +246,7 @@ public partial class ShelfView : UserControl
 
     private void OpenActions(GameCase gameCase, GameEntry game)
     {
+        if (IsSuspended) return;
         if (_actions is not null) _actions.IsOpen = false;
         _actionCase = gameCase;
         var mouseOpened = ReferenceEquals(_mouseFocusedCase, gameCase);

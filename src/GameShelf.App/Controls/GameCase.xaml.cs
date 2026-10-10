@@ -78,6 +78,14 @@ public partial class GameCase : Button
         BeginAnimation(ExpansionProperty, animation, HandoffBehavior.SnapshotAndReplace);
     }
 
+    internal void ResetExpansion()
+    {
+        ++_animationVersion;
+        _expanded = false;
+        BeginAnimation(ExpansionProperty, null);
+        Expansion = 0;
+    }
+
     private static void OnExpansionChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
         => ((GameCase)sender).UpdateGeometry();
 

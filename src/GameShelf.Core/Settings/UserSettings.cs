@@ -7,7 +7,7 @@ public sealed record UserSettings
 {
     public int Version { get; init; } = 1;
     public bool InstalledLibrary { get; init; }
-    public bool DesktopMode { get; init; }
+    public bool DesktopMode { get; init; } = true;
     public bool EnableShelfDragging { get; init; }
     public string? MonitorDevice { get; init; }
     public double HorizontalPosition { get; init; } = 0.5;

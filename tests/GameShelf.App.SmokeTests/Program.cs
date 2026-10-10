@@ -121,7 +121,8 @@ internal static class Program
                 items.Single(item => Equals(item.Header, "Play")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 Require(invoked, "Explicit Play bypassed the inert demo entry.");
                 actions.IsOpen = false;
-                Console.WriteLine("PASS: game action routing, shelf menu input/focus/popups, WPF animation reversal, adjacency, overflow and offline artwork.");
+                await CheckSuspensionAsync(shelf, cases);
+                Console.WriteLine("PASS: game actions, shelf menu, fullscreen UI suspension, WPF animation reversal, adjacency, overflow and offline artwork.");
                 result = 0;
             }
             catch (Exception exception)
@@ -136,6 +137,45 @@ internal static class Program
         };
         app.Run(window);
         return result;
+    }
+
+    private static async Task CheckSuspensionAsync(ShelfView shelf, GameCase[] cases)
+    {
+        var menu = shelf.Menu!;
+        cases[0].RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            { RoutedEvent = Mouse.PreviewMouseDownEvent });
+        Require(shelf.IsPointerTracking, "Mouse interaction did not start pointer reconciliation.");
+        cases[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(cases[0].ContextMenu!.IsOpen && !shelf.IsPointerTracking, "Game popup should pin its cover without polling.");
+        cases[0].SetExpanded(true);
+        HoldPartialClock(cases[0], GameCase.ExpansionProperty);
+        menu.SetHovered(true);
+        HoldPartialClock(menu, ShelfMenu.ExpansionProperty);
+        shelf.SetSuspended(true);
+        Require(shelf.IsSuspended && !shelf.IsPointerTracking && !shelf.IsHitTestVisible
+            && shelf.GetInteractiveBounds().Count == 0, "Suspended shelf retains input or its pointer timer.");
+        Require(!cases[0].ContextMenu.IsOpen && menu.Expansion == 0 && !menu.HasAnimatedProperties
+            && cases.All(c => c.Expansion == 0 && !c.HasAnimatedProperties), "Suspension retained a popup or an animation clock.");
+        menu.SetHovered(true);
+        cases[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(350);
+        Require(menu.Expansion == 0 && cases.All(c => c.Expansion == 0) && !cases[0].ContextMenu.IsOpen
+            && !shelf.IsPointerTracking, "A suspended shelf reacted to stale input or animation completion.");
+        shelf.SetSuspended(false);
+        Require(!shelf.IsSuspended && !shelf.IsPointerTracking && shelf.IsHitTestVisible, "Resume started an idle pointer loop.");
+        // Keep physical pointer activity out of the remaining deterministic fixture.
+        shelf.IsHitTestVisible = false;
+        menu.SetHovered(true);
+        await UntilAsync(() => menu.Expansion == 1);
+        menu.SetHovered(false);
+        await UntilAsync(() => menu.Expansion == 0);
+        cases[0].RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            { RoutedEvent = Mouse.PreviewMouseDownEvent });
+        Require(shelf.IsPointerTracking, "Resumed shelf cannot track input.");
+        shelf.SetSuspended(true);
+        Require(!shelf.IsPointerTracking, "Suspension left an active pointer timer running.");
+        shelf.SetSuspended(false);
+        shelf.IsHitTestVisible = false;
     }
 
     private static async Task CheckShelfMenuAsync(ShelfView shelf, Window window, GameCase[] cases)

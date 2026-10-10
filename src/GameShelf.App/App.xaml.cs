@@ -21,7 +21,7 @@ public partial class App : Application
     public List<string> SteamRoots { get; } = [];
     public List<string> EpicManifestDirectories { get; } = [];
 
-    protected override void OnStartup(StartupEventArgs e)
+    protected override async void OnStartup(StartupEventArgs e)
     {
         bool desktopSpecified = false, installedSpecified = false, monitorSpecified = false, cacheSpecified = false;
         try
@@ -72,8 +72,10 @@ public partial class App : Application
             if (!installedSpecified) StartWithInstalledGames = Settings.Current.InstalledLibrary;
             MonitorWasSpecified = monitorSpecified;
             base.OnStartup(e);
-            MainWindow = new MainWindow();
-            MainWindow.Show();
+            var window = new MainWindow();
+            MainWindow = window;
+            if (StartOnDesktop) await window.InitializeAsync();
+            else window.Show();
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

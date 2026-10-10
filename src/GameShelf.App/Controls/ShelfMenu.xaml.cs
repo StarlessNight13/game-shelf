@@ -16,6 +16,7 @@ public partial class ShelfMenu : UserControl
         nameof(Expansion), typeof(double), typeof(ShelfMenu), new PropertyMetadata(0.0, OnExpansionChanged));
 
     private bool _hovered, _expanded;
+    private bool _suspended;
     private int _popupCount;
     private int _animationVersion;
     private readonly HashSet<ComboBox> _pickers = [];
@@ -42,6 +43,7 @@ public partial class ShelfMenu : UserControl
 
     public void SetHovered(bool hovered)
     {
+        if (_suspended) return;
         if (_hovered == hovered) return;
         _hovered = hovered;
         UpdateExpansion();
@@ -56,11 +58,22 @@ public partial class ShelfMenu : UserControl
         Animate(false);
     }
 
+    internal void SetSuspended(bool suspended)
+    {
+        _suspended = suspended;
+        if (!suspended) return;
+        Dismiss();
+        ++_animationVersion;
+        _expanded = false;
+        BeginAnimation(ExpansionProperty, null);
+        Expansion = 0;
+    }
+
     private void Menu_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => UpdateExpansion();
     private void Menu_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => UpdateExpansion();
     private void Popup_Opened(object? sender, EventArgs e) { _popupCount++; UpdateExpansion(); }
     private void Popup_Closed(object? sender, EventArgs e) { _popupCount = Math.Max(0, _popupCount - 1); UpdateExpansion(); }
-    private void UpdateExpansion() => Animate(_hovered || IsKeyboardFocusWithin || IsMouseCaptureWithin || _popupCount > 0);
+    private void UpdateExpansion() => Animate(!_suspended && (_hovered || IsKeyboardFocusWithin || IsMouseCaptureWithin || _popupCount > 0));
 
     private void Animate(bool expanded)
     {

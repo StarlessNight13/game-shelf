@@ -6,6 +6,8 @@ This phase adds a self-contained Windows x64 portable ZIP, archive and per-file 
 
 The existing shelf provides slim DVD-style spines and hover expansion, opt-in Explorer hosting with preview fallback, local Steam/Epic/limited Store-GDK discovery and manual executable entries, explicit artwork selection/offline caching, validated platform/manual launch requests, saved placement/order/visibility, tray controls, duplicate-instance protection and opt-in logon registration. Demo entries remain inert. Discovery, launchers and hosting retain the limits in the phase plans; successful launch dispatch does not prove a game loaded.
 
+Phase 8 source follow-ups move Fluent controls into the shelf, add explicit game actions and local metadata, fix rapid hover reversal, and keep dragging locked until enabled and bounded at monitor edges. Fresh launches and the development launcher now default to the Explorer desktop widget. Ordinary windows cover it; fullscreen coverage pauses its visual/input work until automatic resume. Explicit saved preview preferences and diagnostic `--preview` remain supported. The resident tray/listener remain active; real exclusive games and the cross-version/display matrix await acceptance.
+
 ## Known release blockers
 
 - Exact reference appearance with permitted real cover/spine artwork is not accepted. The supplied screenshots show marked placeholders; source color/crop/shadows/easing, row extent and actual 125%/150% comparisons remain open.

@@ -45,7 +45,7 @@ public partial class MainWindow : Window
     private MetadataWindow? _metadataWindow;
     private bool _savingGame;
     private HwndSource? _windowSource;
-    private bool _initializing = true, _closing;
+    private bool _initializing = true, _closing, _started;
     private string? _settingsStatus;
     private readonly ShelfDragController _drag;
     private UserSettings Preferences => _settings?.Current ?? new();
@@ -66,7 +66,12 @@ public partial class MainWindow : Window
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+        => await InitializeAsync();
+
+    internal async Task InitializeAsync()
     {
+        if (_started) return;
+        _started = true;
         Loaded -= MainWindow_Loaded;
         var workArea = SystemParameters.WorkArea;
         Width = Math.Min(Width, workArea.Width);
@@ -78,7 +83,7 @@ public partial class MainWindow : Window
             var artworkDirectory = (Application.Current as App)?.SampleArtworkDirectory;
             var options = Application.Current as App;
             _settingsStatus = _settings?.Loaded.Warning;
-            _windowSource = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+            _windowSource = HwndSource.FromHwnd(new WindowInteropHelper(this).EnsureHandle());
             _windowSource?.AddHook(WindowMessage);
             _tray = new TrayController(ShowControls, OpenSettings, () => _ = RefreshLibraryAsync(),
                 () => _ = ShowPreviewAsync(), HideDesktopControls, Close);
@@ -90,7 +95,7 @@ public partial class MainWindow : Window
             _library = new LibraryController(WindowsLibrarySources.Create(manual, options?.SteamRoots, options?.EpicManifestDirectories), manual);
             _library.Changed += Library_StateChanged;
             await _library.RefreshAsync(options?.StartWithInstalledGames == true);
-            if (!IsVisible) return;
+            if (_closing) return;
             _host = new WindowsDesktopHost(() =>
             {
                 var view = new ShelfView { CanEditGames = _settings?.Loaded.CanSave == true };
@@ -122,13 +127,21 @@ public partial class MainWindow : Window
             }
             if (options?.StartOnDesktop == true && !invalidMonitor) await ChangeModeAsync(DesktopHostMode.Desktop);
             else Host_StateChanged(this, EventArgs.Empty);
-            _initializing = false;
             ModeButton.IsEnabled = true;
             if (options?.LogonLaunch == true && _host.Mode == DesktopHostMode.Desktop && _settingsStatus is null) HideDesktopControls();
         }
         catch (Exception exception)
         {
             FluentDialog.Show(this, exception.Message, "Could not initialize Game Shelf");
+        }
+        finally
+        {
+            _initializing = false;
+            if (!_closing)
+            {
+                if (_host is null) ShowControls();
+                else Host_StateChanged(this, EventArgs.Empty);
+            }
         }
     }
 
@@ -137,7 +150,8 @@ public partial class MainWindow : Window
         if (_host is null) return;
         var desktop = _host.Mode == DesktopHostMode.Desktop;
         if (!desktop) MoveMenuTo(Shelf);
-        if (!desktop && !IsVisible && !_closing) ShowControls();
+        var waitingForDesktop = _host.IsAttaching || (_initializing && (Application.Current as App)?.StartOnDesktop == true);
+        if (!desktop && !waitingForDesktop && !IsVisible && !_closing) ShowControls();
         Shelf.Visibility = desktop ? Visibility.Collapsed : Visibility.Visible;
         Height = ShelfMetrics.ViewHeight + 8; // Preserve the case/menu shadow below the row.
         Title = desktop ? "Game Shelf - Desktop controls" : "Game Shelf - Preview";
@@ -150,6 +164,7 @@ public partial class MainWindow : Window
         MonitorPicker.SelectedItem = _host.Monitors.FirstOrDefault(m => m.DeviceName == selected) ?? _host.Monitors.FirstOrDefault();
         _updatingMonitors = false;
         if (desktop) { Hide(); return; }
+        if (waitingForDesktop) return;
         // Keep the independent controller reachable, including after monitor removal.
         var handle = new WindowInteropHelper(this).Handle;
         DesktopNative.GetWindowRect(handle, out var currentRect);
@@ -186,6 +201,7 @@ public partial class MainWindow : Window
         if (ReferenceEquals(destination.Menu, Menu)) return;
         _drag.EndDrag();
         Menu.Dismiss();
+        Menu.SetSuspended(false);
         Shelf.Menu = null;
         if (_desktopShelf?.TryGetTarget(out var previous) == true) previous.Menu = null;
         destination.Menu = Menu;
@@ -275,11 +291,12 @@ public partial class MainWindow : Window
 
     public void ShowControls()
     {
-        if (_closing) return;
-        if (_host?.Mode == DesktopHostMode.Desktop && _desktopShelf?.TryGetTarget(out var shelf) == true && shelf.IsLoaded)
+        if (_closing || _host?.IsAttaching == true || _host?.IsSuspended == true) return;
+        if (_host?.Mode == DesktopHostMode.Desktop)
         {
-            Menu.Focus();
-            Menu.BringIntoView();
+            // Reveal only the Explorer child; do not activate/raise a normal owner or popup.
+            Menu.SetHovered(true);
+            return;
         }
         else { Show(); WindowState = WindowState.Normal; Activate(); }
         if (_settingsWindow is not null) _settingsWindow.Activate();

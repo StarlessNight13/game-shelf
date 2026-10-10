@@ -56,9 +56,26 @@ internal sealed class DesktopShelfWindow : Window
         UpdateInputRegion(this, EventArgs.Empty);
     }
 
+    internal void SetSuspended(bool suspended)
+    {
+        Shelf.SetSuspended(suspended);
+        if (suspended)
+        {
+            Hide();
+            ApplyRegion([]);
+            _previousRegion = [];
+        }
+        else
+        {
+            Show(); // ShowActivated is false; retain the existing physical placement.
+            UpdateLayout();
+            SetIconBounds(_iconBounds);
+        }
+    }
+
     private void UpdateInputRegion(object? sender, EventArgs e)
     {
-        if (_closing || Handle == 0 || !DesktopNative.IsWindow(Handle)) return;
+        if (_closing || Shelf.IsSuspended || Handle == 0 || !DesktopNative.IsWindow(Handle)) return;
         var scale = VisualTreeHelper.GetDpi(this);
         if (!DesktopNative.GetWindowRect(Handle, out var windowRect)) return;
         var decoratedFaces = Shelf.GetInteractiveBounds().Select(rect =>

@@ -33,9 +33,10 @@ internal static class Program
             {
                 await CheckRegionsAsync();
                 await CheckDraggingAsync();
+                await CheckActivityAsync();
                 await CheckFallbackAsync();
                 if (args.Contains("--desktop", StringComparer.Ordinal)) await CheckExplorerAsync(controller);
-                Console.WriteLine("PASS: native case/scrollbar regions, icon exclusions, locked/bounded shelf dragging, fallback and disposal."
+                Console.WriteLine("PASS: native regions, icon exclusions, bounded dragging, fullscreen events/suspension, fallback and disposal."
                     + (args.Contains("--desktop", StringComparer.Ordinal) ? " Real Explorer hosting/recovery also passed." : " Real Explorer checks require --desktop."));
                 result = 0;
             }
@@ -44,6 +45,71 @@ internal static class Program
         };
         app.Run(controller);
         return result;
+    }
+
+    private static async Task CheckActivityAsync()
+    {
+        var monitor = DesktopNative.GetMonitors().First();
+        Require(FullscreenActivityMonitor.CoversMonitor(monitor.Bounds, monitor.Bounds), "Exact fullscreen bounds were missed.");
+        Require(!FullscreenActivityMonitor.CoversMonitor(new Rect(monitor.Bounds.Left, monitor.Bounds.Top,
+            monitor.Bounds.Width - 5, monitor.Bounds.Height), monitor.Bounds), "A partial window was treated as fullscreen.");
+        Require(!FullscreenActivityMonitor.CoversMonitor(Rect.Empty, monitor.Bounds), "An empty frame was treated as fullscreen.");
+        if (monitor.WorkArea != monitor.Bounds)
+            Require(!FullscreenActivityMonitor.CoversMonitor(monitor.WorkArea, monitor.Bounds), "Maximized work area was treated as fullscreen.");
+        Require(FullscreenActivityMonitor.CoversMonitor(new Rect(-1920, -200, 1920, 1080), new Rect(-1920, -200, 1920, 1080)),
+            "Negative monitor origins failed.");
+        var fixture = new Window { Style = null, Title = "Owned fullscreen activity fixture", WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.NoResize, ShowActivated = false, ShowInTaskbar = false,
+            Left = monitor.WorkArea.Left + 40, Top = monitor.WorkArea.Top + 40, Width = 320, Height = 240 };
+        var transitions = new List<bool>();
+        using var observer = new FullscreenActivityMonitor(monitor, transitions.Add, ignoredProcess: 0);
+        var handle = new WindowInteropHelper(fixture).EnsureHandle();
+        try
+        {
+            fixture.Show(); await Task.Delay(250);
+            Require(!observer.IsPaused && !observer.HasPendingCheck, "A normal window paused the shelf or left a polling timer.");
+            DesktopNative.SetWindowPos(handle, 0, (int)monitor.Bounds.Left, (int)monitor.Bounds.Top,
+                (int)monitor.Bounds.Width, (int)monitor.Bounds.Height, DesktopNative.PositionFlags);
+            await UntilAsync(() => observer.IsPaused, 3000);
+            await Task.Delay(250);
+            Require(!observer.HasPendingCheck && transitions.SequenceEqual(new[] { true }), "Fullscreen generated duplicate transitions or idle checks.");
+            fixture.WindowState = WindowState.Minimized;
+            await UntilAsync(() => !observer.IsPaused, 3000);
+            fixture.WindowState = WindowState.Normal;
+            await UntilAsync(() => observer.IsPaused, 3000);
+            fixture.Hide();
+            await UntilAsync(() => !observer.IsPaused, 3000);
+            fixture.Show();
+            await UntilAsync(() => observer.IsPaused, 3000);
+            fixture.Close();
+            await UntilAsync(() => !observer.IsPaused, 3000);
+            observer.Dispose(); observer.Dispose();
+            Require(!observer.HasPendingCheck && transitions.SequenceEqual(new[] { true, false, true, false, true, false }),
+                "Minimize/restore/hide/destroy did not suspend and resume exactly once.");
+        }
+        finally { fixture.Close(); }
+
+        var shelf = await CreateShelfAsync();
+        var child = new DesktopShelfWindow(shelf) { Left = monitor.WorkArea.Left + 40, Top = monitor.WorkArea.Top + 40 };
+        child.CreateHandle();
+        try
+        {
+            child.Show(); child.UpdateLayout();
+            var face = Descendants<GameCase>(shelf).First();
+            face.SetExpanded(true);
+            await Task.Delay(100);
+            DesktopNative.GetWindowRect(child.Handle, out var before);
+            var foreground = DesktopNative.GetForegroundWindow();
+            child.SetSuspended(true);
+            Require(!DesktopNative.IsWindowVisible(child.Handle) && !shelf.IsPointerTracking && !face.HasAnimatedProperties,
+                "Suspension did not hide the native child and stop rendering/input work.");
+            Require(!InRegion(child, new Point(30, 60)), "Suspended child retained a native input region.");
+            child.SetSuspended(false);
+            DesktopNative.GetWindowRect(child.Handle, out var after);
+            Require(DesktopNative.IsWindowVisible(child.Handle) && before.ToRect() == after.ToRect()
+                && DesktopNative.GetForegroundWindow() == foreground, "Resume changed placement or foreground activation.");
+        }
+        finally { child.Release(); }
     }
 
     private static async Task<ShelfView> CreateShelfAsync()

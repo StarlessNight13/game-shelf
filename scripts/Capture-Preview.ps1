@@ -72,7 +72,7 @@ $startOptions.FileName = (Resolve-Path $ApplicationPath).ProviderPath
 $startOptions.UseShellExecute = $false
 $captureData = Join-Path ([IO.Path]::GetTempPath()) ('GameShelf-preview-capture-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $captureData | Out-Null
-$startOptions.Arguments = '--demo --data-directory "' + $captureData + '" ' + $ApplicationArguments
+$startOptions.Arguments = '--demo --preview --data-directory "' + $captureData + '" ' + $ApplicationArguments
 $process = [System.Diagnostics.Process]::Start($startOptions)
 $backdrop = $null
 $shell = $null

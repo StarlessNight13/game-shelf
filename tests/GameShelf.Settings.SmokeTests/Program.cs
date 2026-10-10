@@ -51,12 +51,16 @@ internal static class Program
         var path = Path.Combine(root, "storage", "settings.json");
         var store = new JsonSettingsStore(path);
         var initial = await store.LoadAsync();
-        Check(initial.CanSave && !initial.Settings.LaunchAtLogon && !initial.Settings.DesktopMode
-            && !initial.Settings.EnableShelfDragging, "Defaults must remain opt-in and position locked.");
+        Check(initial.CanSave && !initial.Settings.LaunchAtLogon && initial.Settings.DesktopMode
+            && !initial.Settings.EnableShelfDragging, "Fresh settings must use the desktop widget with startup and dragging disabled.");
         var legacyPath = Path.Combine(root, "legacy-movement.json");
         await File.WriteAllTextAsync(legacyPath, "{\"version\":1,\"bottomOffset\":35}");
-        Check(!(await new JsonSettingsStore(legacyPath).LoadAsync()).Settings.EnableShelfDragging,
-            "Existing preferences must remain locked until explicitly enabled.");
+        var legacy = (await new JsonSettingsStore(legacyPath).LoadAsync()).Settings;
+        Check(!legacy.EnableShelfDragging && legacy.DesktopMode,
+            "Omitted preferences must use the locked desktop default.");
+        await File.WriteAllTextAsync(legacyPath, "{\"version\":1,\"desktopMode\":false}");
+        Check(!(await new JsonSettingsStore(legacyPath).LoadAsync()).Settings.DesktopMode,
+            "An explicitly saved preview preference must remain in preview.");
         var first = new UserSettings { InstalledLibrary = true, DesktopMode = true, MonitorDevice = "fixture-monitor", HorizontalPosition = 0.2,
             BottomOffset = 40, EnableShelfDragging = true, GameOrder = ["steam:20", "steam:10"], HiddenGames = ["steam:10"],
             Metadata = new() { ["steam:20"] = new("Local title", "Offline notes\nSecond line") } };

@@ -90,7 +90,7 @@ function Start-Demo([string]$Root) {
     $options = New-Object Diagnostics.ProcessStartInfo
     $options.FileName = Join-Path $Root 'GameShelf.App.exe'
     $options.UseShellExecute = $false
-    $options.Arguments = '--data-directory "' + $data + '"'
+    $options.Arguments = '--preview --data-directory "' + $data + '"'
     $options.WorkingDirectory = $work # app must not depend on its current directory
     $options.EnvironmentVariables['DOTNET_ROOT'] = Join-Path $work 'no-shared-runtime'
     $options.EnvironmentVariables['DOTNET_ROOT_X64'] = $options.EnvironmentVariables['DOTNET_ROOT']
