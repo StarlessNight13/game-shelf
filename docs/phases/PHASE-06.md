@@ -6,6 +6,8 @@
 
 The user explicitly requested Phase 6 after Phase 5 merged. Earlier phases' open visual, lifecycle and real-platform acceptance stays open; the merge does not establish those checks.
 
+**Handoff:** PR #6 was merged as `bc9c85c` on 2026-10-10 with passing Windows CI. The user explicitly requested Phase 7, superseding the instruction to wait before starting it. No checklist review was recorded on PR #6; the unchecked acceptance below remains open.
+
 ## Small implementation plan
 
 1. Add neutral versioned settings and order/visibility projection in Core. Save bounded JSON atomically under `%LOCALAPPDATA%\GameShelf`, keeping a last-good backup. Preserve invalid/newer files, offer explicit reset and recover from a validated backup. Keep artwork selections, credentials and manual catalogs in their existing separate stores.

@@ -1,6 +1,6 @@
 # Game Shelf — implementation plan
 
-**Status:** Phase 6 settings/background behavior in progress, explicitly requested after Phase 5 PR #5 was merged. Saved preferences, native tray controls, opt-in current-user logon registration and duplicate-instance protection are implemented; Windows evidence and remaining acceptance are recorded in [Phase 6](phases/PHASE-06.md). [Phase 5 real-game launches](phases/PHASE-05.md), [Phase 4 live artwork acceptance](phases/PHASE-04.md), [Phase 3 real-library coverage](phases/PHASE-03.md), [Phase 1 visual limitations](phases/PHASE-01.md) and [Phase 2 cross-version/lifecycle acceptance](phases/PHASE-02.md) remain open.
+**Status:** Phase 7 testing/packaging in progress, explicitly requested after Phase 6 PR #6 merged. Self-contained x64 preview candidates, integrity/extracted-executable integration checks and release documentation are implemented; see [Phase 7](phases/PHASE-07.md). No public release, clean-machine or final visual acceptance is claimed. [Phase 6 logon/tray acceptance](phases/PHASE-06.md), [Phase 5 real-game launches](phases/PHASE-05.md), [Phase 4 live artwork acceptance](phases/PHASE-04.md), [Phase 3 real-library coverage](phases/PHASE-03.md), [Phase 1 visual limitations](phases/PHASE-01.md) and [Phase 2 cross-version/lifecycle acceptance](phases/PHASE-02.md) remain open.
 **Platform:** Windows 10/11, C# / .NET 10, WPF; Win32 interop isolated behind an interface.  
 **Visual reference:** https://www.reddit.com/r/desktops/s/z3bRaxvbXV  
 **Visual brief:** [REFERENCE.md](REFERENCE.md)
@@ -163,12 +163,12 @@ These planned paths are provisional. A phase owner can refine them in the phase 
 
 **Affected surfaces:** builds, documentation, installer/distribution, release assets.
 
-- [ ] Add automated core tests and integration tests for providers and settings.
-- [ ] Add Windows manual regression checklist for display scaling, multiple monitors, Explorer restarts, gaming launchers, startup and offline operation.
+- [x] Run existing automated core/provider/settings/native integration suites through one fail-fast Windows runner; add extracted-package integrity/runtime/startup/restart checks.
+- [x] Add Windows manual regression checklist for display scaling, multiple monitors, Explorer restarts, gaming launchers, startup and offline operation. Execution of the full matrix remains pending.
 - [ ] Capture actual final screenshots matching the Reddit source.
-- [ ] Publish x64 Windows builds; decide portable zip vs installer after testing clean machines.
+- [x] Produce self-contained x64 portable preview ZIPs with provenance, checksums and bundled licenses/notices; retain tested CI artifacts. Public release and the final portable-vs-installer decision await clean-machine acceptance.
 - [ ] Verify clean install/uninstall; preserve user settings only on request and avoid unwanted startup entries.
-- [ ] Document limitations, third-party licenses, release notes, and rollback procedures.
+- [x] Document limitations, third-party notices, release notes, removal and rollback procedures. The owner's source-license decision remains a release gate.
 
 **Exit checks:** fresh Windows machine can install, launch, use and uninstall the shelf; visual comparison passes; no critical lifecycle regressions.
 
@@ -176,7 +176,7 @@ These planned paths are provisional. A phase owner can refine them in the phase 
 
 `Phase 0 -> Phase 1 -> Phase 2 -> Phase 3 -> Phase 4 -> Phase 5 -> Phase 6 -> Phase 7`
 
-- Phase 6 is the current task, at the user's explicit request after merging PR #5. Earlier phases' remaining acceptance is not waived or marked complete.
+- Phase 7 is the current task, at the user's explicit request after merging PR #6. That request authorizes this phase despite prior open checklist review; earlier phases' remaining acceptance is not waived or marked complete.
 - After the data contracts exist, library providers can be split among agents.
 - A reviewer must verify each phase's exit checks before dependent work starts.
 - If the exact reference cannot be measured, flag that blocker and request a higher-resolution capture rather than inventing proportions.

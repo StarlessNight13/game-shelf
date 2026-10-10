@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -15,21 +19,16 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - name: Restore
-        run: dotnet restore GameShelf.slnx
-      - name: Build
-        run: dotnet build GameShelf.slnx -c Release --no-restore
-      - name: Core smoke checks
-        run: dotnet run --project tests/GameShelf.Core.SmokeTests -c Release --no-restore
-      - name: Discovery fixture checks
-        run: dotnet run --project tests/GameShelf.Discovery.SmokeTests -c Release --no-restore
-      - name: Artwork HTTP, cache and credential checks
-        run: dotnet run --project tests/GameShelf.Artwork.SmokeTests -c Release --no-restore
-      - name: Launch validation and owned native process checks
-        run: dotnet run --project tests/GameShelf.Launching.SmokeTests -c Release --no-restore
-      - name: WPF visual behavior smoke checks
-        run: dotnet run --project tests/GameShelf.App.SmokeTests -c Release --no-restore
-      - name: Settings, startup and background lifecycle checks
-        run: dotnet run --project tests/GameShelf.Settings.SmokeTests -c Release --no-restore
-      - name: Desktop hosting region and fallback checks
-        run: dotnet run --project tests/GameShelf.Hosting.SmokeTests -c Release --no-restore
+      - name: Windows restore, Release build and all regression suites
+        run: ./scripts/Test-Windows.ps1
+      - name: Build self-contained x64 preview candidate
+        run: ./scripts/Publish-Portable.ps1
+      - name: Verify and exercise extracted candidate
+        run: ./scripts/Test-Portable.ps1 -ArchivePath artifacts/packages/GameShelf-0.1.0-preview.1-win-x64.zip -EvidencePath artifacts/packages/package-checks.json
+      - name: Retain tested preview candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameShelf-win-x64-${{ github.sha }}
+          path: artifacts/packages/*
+          if-no-files-found: error
+          retention-days: 14

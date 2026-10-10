@@ -1,0 +1,18 @@
+[
+  {
+    "state": "idle",
+    "baseline": "phase-06/after-idle.png",
+    "candidate": "packaged-idle.png",
+    "shelfRegion": "x=0..1039,y=42..519",
+    "differingShelfPixels": 0,
+    "differingWindowPixels": 0
+  },
+  {
+    "state": "hover",
+    "baseline": "phase-06/after-hover.png",
+    "candidate": "packaged-hover.png",
+    "shelfRegion": "x=0..1039,y=42..519",
+    "differingShelfPixels": 0,
+    "differingWindowPixels": 0
+  }
+]

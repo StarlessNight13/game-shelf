@@ -36,6 +36,15 @@ public static class PreviewDesktop {
  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window,uint flags);
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
+ [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort Key,Scan; public uint Flags,Time; public UIntPtr Extra; }
+ [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int X,Y; public uint Data,Flags,Time; public UIntPtr Extra; }
+ [StructLayout(LayoutKind.Explicit)] public struct INPUTDATA { [FieldOffset(0)] public KEYBDINPUT Keyboard; [FieldOffset(0)] public MOUSEINPUT Mouse; }
+ [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint Type; public INPUTDATA Data; }
+ [DllImport("user32.dll",SetLastError=true)] private static extern uint SendInput(uint count,INPUT[] inputs,int size);
+ public static void SendKey(ushort key,bool release) {
+  var input=new INPUT { Type=1,Data=new INPUTDATA { Keyboard=new KEYBDINPUT { Key=key,Flags=release ? 2u : 0u } } };
+  if(SendInput(1,new[]{input},Marshal.SizeOf(typeof(INPUT)))!=1) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"Owned preview key input could not be sent.");
+ }
  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window,uint attribute,out RECT value,int size);
  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr window,uint message,IntPtr wParam,IntPtr lParam);
 }
@@ -290,8 +299,11 @@ try {
                 [PreviewDesktop]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
                 [PreviewDesktop]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
             } else {
-                $key = if ($inputMode -eq 'Enter') { '{ENTER}' } else { ' ' }
-                [System.Windows.Forms.SendKeys]::SendWait($key)
+                if (!$invocationCase.Current.HasKeyboardFocus) { throw 'The owned case must have keyboard focus.' }
+                # Native down/up avoids SendKeys journal-hook differences in Windows PowerShell 5.1.
+                $key = if ($inputMode -eq 'Enter') { 0x0d } else { 0x20 }
+                [PreviewDesktop]::SendKey($key,$false)
+                try { Start-Sleep -Milliseconds 50 } finally { [PreviewDesktop]::SendKey($key,$true) }
             }
             $dialogHandle = [IntPtr]::Zero
             for ($i=0; $i -lt 100; $i++) {
