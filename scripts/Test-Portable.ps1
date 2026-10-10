@@ -109,8 +109,21 @@ function Start-Demo([string]$Root) {
 function Case-Ids($Process) {
     $root = [Windows.Automation.AutomationElement]::FromHandle($Process.MainWindowHandle)
     $condition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty),([Windows.Automation.ControlType]::Button)
-    return @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition) | Where-Object { $_.Current.AutomationId -like 'demo-*' } |
+    return @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition) | Where-Object {
+        $_.Current.AutomationId -like 'demo-*' -and $_.Current.BoundingRectangle.Width -gt 0 -and $_.Current.BoundingRectangle.Height -gt 0
+    } |
         Sort-Object { $_.Current.BoundingRectangle.Left } | ForEach-Object { $_.Current.AutomationId })
+}
+function Wait-Cases($Process, [string[]]$Expected) {
+    # Item count can settle before UIA reports their final rendered positions. Wait
+    # for the exact visual order, retaining the full preference assertion and timeout.
+    $ids = @()
+    for ($i = 0; $i -lt 50; $i++) {
+        $ids = @(Case-Ids $Process)
+        if (($ids -join ',') -ceq ($Expected -join ',')) { return }
+        Start-Sleep -Milliseconds 200
+    }
+    throw ('Packaged rendered case order did not settle. Expected [' + ($Expected -join ',') + '], observed [' + ($ids -join ',') + '].')
 }
 function Stop-Demo($Process) {
     if (!$Process.CloseMainWindow() -or !$Process.WaitForExit(10000) -or $Process.ExitCode -ne 0) { throw 'Packaged app did not exit cleanly.' }
@@ -152,8 +165,7 @@ try {
         Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
         $startupBefore = Read-Startup
         $process = Start-Demo $root
-        for ($i = 0; $i -lt 50 -and @(Case-Ids $process).Count -ne 8; $i++) { Start-Sleep -Milliseconds 200 }
-        if (@(Case-Ids $process).Count -ne 8) { throw 'Clean package did not show eight demo spines.' }
+        Wait-Cases $process @('demo-01','demo-02','demo-03','demo-04','demo-05','demo-06','demo-07','demo-08')
         $core = @($process.Modules | Where-Object ModuleName -EQ 'coreclr.dll')
         if ($core.Count -ne 1 -or $core[0].FileName -ine (Join-Path $root 'coreclr.dll')) { throw 'App did not load its bundled runtime.' }
         Stop-Demo $process; $process = $null
@@ -164,9 +176,7 @@ try {
         [IO.File]::WriteAllText($settings, '{"version":1,"gameOrder":["demo-08"],"hiddenGames":["demo-01"],"horizontalPosition":0.25,"bottomOffset":40}')
         $settingsHash = (Get-FileHash -LiteralPath $settings).Hash
         $process = Start-Demo $root
-        for ($i = 0; $i -lt 50 -and @(Case-Ids $process).Count -ne 7; $i++) { Start-Sleep -Milliseconds 200 }
-        $ids = @(Case-Ids $process)
-        if ($ids.Count -ne 7 -or $ids[0] -ne 'demo-08' -or $ids -contains 'demo-01') { throw 'Package did not restore saved case preferences.' }
+        Wait-Cases $process @('demo-08','demo-02','demo-03','demo-04','demo-05','demo-06','demo-07')
         Stop-Demo $process; $process = $null
         if ((Get-FileHash -LiteralPath $settings).Hash -ne $settingsHash) { throw 'Loading preferences rewrote settings.' }
         $startupAfter = Read-Startup
