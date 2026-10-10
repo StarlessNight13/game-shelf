@@ -10,18 +10,22 @@
     <ScrollViewer x:Name="Viewport" HorizontalScrollBarVisibility="Auto"
                   VerticalScrollBarVisibility="Disabled" CanContentScroll="False"
                   Focusable="False" Padding="8,8,8,0">
-      <ItemsControl x:Name="Cases" HorizontalAlignment="Center" VerticalAlignment="Bottom" Height="450">
-        <ItemsControl.ItemsPanel>
-          <ItemsPanelTemplate>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom"/>
-          </ItemsPanelTemplate>
-        </ItemsControl.ItemsPanel>
-        <ItemsControl.ItemTemplate>
-          <DataTemplate>
-            <controls:GameCase Click="Case_Click"/>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom" Height="450">
+        <ContentPresenter x:Name="MenuPresenter" VerticalAlignment="Bottom"
+                          Content="{Binding Menu, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+        <ItemsControl x:Name="Cases" VerticalAlignment="Bottom">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom"/>
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <controls:GameCase Click="Case_Click"/>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
     </ScrollViewer>
   </Grid>
 </UserControl>

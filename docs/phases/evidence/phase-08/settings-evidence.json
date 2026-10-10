@@ -1,0 +1,10 @@
+{
+    "Windows":  "10.0.26200.0",
+    "Dpi":  96,
+    "Settings":  "PASS: actual dialog saves order/hidden cases, chosen monitor and position; fresh process restores them",
+    "Tray":  "PASS: native callback opens actual menu; physical clicks hide, refresh, preview, settings and exit",
+    "Instance":  "PASS: duplicate process exits and reveals the desktop shelf menu while the independent owner stays hidden",
+    "EmptyShelf":  "PASS: hiding every case retains library/add/settings controls; physical shelf-menu exit stops the app",
+    "LogonMode":  "PASS: --logon restores the saved desktop preference and hides controls after successful attachment",
+    "Limitations":  "No reboot/logon or actual Explorer restart performed; tray icon click itself is not exercised; startup checkbox is never enabled"
+}

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using GameShelf.App.Artwork;
@@ -55,6 +56,7 @@ internal static class Program
                 await Task.Delay(100);
                 var cases = Descendants<GameCase>(shelf).ToArray();
                 Require(cases.Length == games.Count, "Shelf dropped demo entries.");
+                await CheckShelfMenuAsync(shelf, window, cases);
 
                 var first = cases[0];
                 var restWidth = first.ActualWidth;
@@ -105,7 +107,7 @@ internal static class Program
                 shelf.CaseInvoked += (_, game) => invoked = game.IsDemo && game.LaunchTarget is null;
                 cases[^1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Require(invoked, "Preview invocation bypassed the inert demo entry.");
-                Console.WriteLine("PASS: WPF animation reversal, focus, adjacency, overflow and offline artwork.");
+                Console.WriteLine("PASS: shelf menu input/focus/popups, WPF animation reversal, adjacency, overflow and offline artwork.");
                 result = 0;
             }
             catch (Exception exception)
@@ -120,6 +122,51 @@ internal static class Program
         };
         app.Run(window);
         return result;
+    }
+
+    private static async Task CheckShelfMenuAsync(ShelfView shelf, Window window, GameCase[] cases)
+    {
+        var action = new Button { Content = "Menu action" };
+        var picker = new ComboBox { ItemsSource = new[] { "Demo", "Installed" }, SelectedIndex = 0 };
+        var content = new StackPanel();
+        content.Children.Add(action);
+        content.Children.Add(picker);
+        var menu = new ShelfMenu { MenuContent = content };
+        shelf.Menu = menu;
+        window.UpdateLayout();
+        Require(menu.ActualWidth == 50 && menu.ActualHeight == 430, "Menu is not a packed case spine.");
+        Require(!action.IsVisible && !action.Focus(), "Hidden menu actions can receive keyboard focus.");
+        menu.SetHovered(true);
+        await Task.Delay(70);
+        var intermediate = menu.Expansion;
+        Require(intermediate is > 0 and < 1, "Menu expansion did not animate.");
+        menu.SetHovered(false);
+        Require(Math.Abs(menu.Expansion - intermediate) < 0.02, "Menu reversal snapped.");
+        await UntilAsync(() => menu.Expansion == 0);
+        menu.SetHovered(true);
+        await UntilAsync(() => menu.Expansion == 1);
+        window.UpdateLayout();
+        Require(menu.ActualWidth == 294 && menu.ActualHeight == 442, "Menu does not match cover proportions.");
+        var menuRight = menu.TransformToAncestor(shelf).Transform(new Point(menu.ActualWidth, 0)).X;
+        var caseLeft = cases[0].TransformToAncestor(shelf).Transform(new Point()).X;
+        Require(Math.Abs(caseLeft - menuRight - 2) < 0.1 && cases.All(c => c.Expansion == 0),
+            "Menu expansion overlaps cases or changes their packed layout.");
+        window.Activate();
+        Require(action.Focus(), "Visible menu action cannot be focused.");
+        menu.SetHovered(false);
+        await Task.Delay(300);
+        Require(menu.Expansion == 1, "Menu collapsed while using its keyboard controls.");
+        picker.IsDropDownOpen = true;
+        Keyboard.ClearFocus();
+        await Task.Delay(300);
+        Require(menu.Expansion == 1, "Menu collapsed with a selector popup open.");
+        picker.IsDropDownOpen = false;
+        cases[0].Focus();
+        await UntilAsync(() => menu.Expansion == 0);
+        Require(!action.IsVisible, "Closed menu leaves actions visible.");
+        Keyboard.ClearFocus();
+        cases[0].SetExpanded(false);
+        await UntilAsync(() => cases[0].Expansion == 0);
     }
 
     private static async Task CheckLibraryControllerAsync()

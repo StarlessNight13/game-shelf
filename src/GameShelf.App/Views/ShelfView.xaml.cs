@@ -11,6 +11,8 @@ namespace GameShelf.App.Views;
 
 public partial class ShelfView : UserControl
 {
+    public static readonly DependencyProperty MenuProperty = DependencyProperty.Register(
+        nameof(Menu), typeof(ShelfMenu), typeof(ShelfView));
     private GameCase? _activeCase;
     private GameCase? _focusedCase;
     private Point? _lastPointer;
@@ -18,6 +20,7 @@ public partial class ShelfView : UserControl
     public ShelfView() => InitializeComponent();
 
     public event EventHandler<GameEntry>? CaseInvoked;
+    public ShelfMenu? Menu { get => (ShelfMenu?)GetValue(MenuProperty); set => SetValue(MenuProperty, value); }
 
     /// <summary>Visible face/scrollbar bounds in this view's DIPs, without transparent padding.</summary>
     public IReadOnlyList<Rect> GetInteractiveBounds()
@@ -26,6 +29,12 @@ public partial class ShelfView : UserControl
         var presenter = FindDescendant<ScrollContentPresenter>(Viewport);
         if (presenter is null || !IsLoaded) return bounds;
         var viewport = presenter.TransformToAncestor(this).TransformBounds(new Rect(presenter.RenderSize));
+        if (Menu is { IsVisible: true } menu)
+        {
+            var menuBounds = menu.TransformToAncestor(this).TransformBounds(new Rect(menu.RenderSize));
+            menuBounds.Intersect(viewport);
+            if (!menuBounds.IsEmpty && menuBounds.Width > 0 && menuBounds.Height > 0) bounds.Add(menuBounds);
+        }
         foreach (var item in Cases.Items)
         {
             var gameCase = FindDescendantCase(Cases.ItemContainerGenerator.ContainerFromItem(item));
@@ -67,6 +76,13 @@ public partial class ShelfView : UserControl
         // Only physical motion may transfer ownership to a neighboring case.
         if (_lastPointer is Point previous && (pointer - previous).Length < 0.5) return;
         _lastPointer = pointer;
+        if (Menu is { } menu && menu.TransformToAncestor(this).TransformBounds(new Rect(menu.RenderSize)).Contains(pointer))
+        {
+            Activate(null);
+            menu.SetHovered(true);
+            return;
+        }
+        Menu?.SetHovered(false);
         var gameCase = FindCase(InputHitTest(pointer) as DependencyObject);
         if (gameCase is not null) Activate(gameCase);
         // A 2-DIP seam keeps the current case open; empty space clears it.
@@ -90,6 +106,7 @@ public partial class ShelfView : UserControl
     private void Shelf_MouseLeave(object sender, MouseEventArgs e)
     {
         _lastPointer = null;
+        Menu?.SetHovered(false);
         Activate(_focusedCase);
     }
 
@@ -97,6 +114,7 @@ public partial class ShelfView : UserControl
     {
         _focusedCase = FindCase(e.NewFocus as DependencyObject);
         if (_focusedCase is not null) Activate(_focusedCase);
+        else if (Menu?.IsKeyboardFocusWithin == true) Activate(null);
     }
 
     private void Shelf_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)

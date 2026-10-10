@@ -8,6 +8,7 @@ param(
     [int]$MonitorIndex = 0,
     [switch]$CheckLibrary,
     [switch]$CheckArtwork,
+    [switch]$CheckMenu,
     [ValidateSet('Demo', 'Missing')][string]$CheckInvocation,
     [switch]$IsolateDesktop,
     [switch]$CheckInteraction
@@ -140,6 +141,18 @@ try {
     [PreviewDesktop]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
     Start-Sleep -Milliseconds 500
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+    function Find-Control([string]$Name) {
+        $nameCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),$Name
+        return $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$nameCondition)
+    }
+    function Open-ShelfMenu {
+        $menu = Find-Control 'Shelf menu'
+        if ($null -eq $menu) { throw 'Shelf menu is unavailable.' }
+        $bounds = $menu.Current.BoundingRectangle
+        [PreviewDesktop]::SetCursorPos([int]($bounds.Left+$bounds.Width/2),[int]($bounds.Top+$bounds.Height/2)) | Out-Null
+        Start-Sleep -Milliseconds 600
+        return $menu
+    }
     $condition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty),([System.Windows.Automation.ControlType]::Button)
     $cases = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition) | Where-Object { $_.Current.BoundingRectangle.Height -gt 100 } | Sort-Object { $_.Current.BoundingRectangle.Left })
     if ($cases.Count -eq 0) { throw 'No preview cases found.' }
@@ -201,6 +214,7 @@ try {
         $evidence.Interaction = 'PASS: stationary hover, full mouse sweep, last cover, exit collapse and keyboard focus'
     }
     if ($CheckLibrary) {
+        Open-ShelfMenu | Out-Null
         function Find-NamedControl([string]$Name) {
             $nameCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),$Name
             return $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$nameCondition)
@@ -245,6 +259,7 @@ try {
         $evidence.Library = 'PASS: actual Refresh preserves ordering; Sources reports partial Epic failure and limited Xbox coverage'
     }
     if ($CheckArtwork) {
+        Open-ShelfMenu | Out-Null
         $artworkCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Artwork'
         $artwork = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$artworkCondition)
         if ($null -eq $artwork -or !$artwork.Current.IsEnabled) { throw 'Artwork control is unavailable.' }
@@ -269,6 +284,47 @@ try {
         Save-Capture 'artwork-picker' $dialogBounds $dialogHandle
         ([System.Windows.Automation.WindowPattern]$dialog.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)).Close()
         $evidence.Artwork = 'PASS: actual Artwork control opens the picker and cached preview; no search/download requested'
+    }
+    if ($CheckMenu) {
+        # Clear the case's keyboard ownership before checking pointer-only menu behavior.
+        $menu = Open-ShelfMenu
+        $menu.SetFocus()
+        $cases[0].SetFocus()
+        [PreviewDesktop]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
+        Start-Sleep -Milliseconds 500
+        $menu = Open-ShelfMenu
+        if ([Math]::Abs($menu.Current.BoundingRectangle.Width-294*$dpi/96) -gt 2) { throw 'Hover did not reveal the menu.' }
+        Save-Capture 'menu-hover'
+        Start-Sleep -Milliseconds 1200
+        if ([Math]::Abs($menu.Current.BoundingRectangle.Width-294*$dpi/96) -gt 2) { throw 'Stationary menu hover collapsed.' }
+        foreach ($name in @('Refresh','Add .exe','Artwork','Sources','Settings','Use desktop','Exit Game Shelf','Game library','Shelf monitor')) {
+            $control = Find-Control $name
+            if ($null -eq $control -or $control.Current.IsOffscreen -or $control.Current.BoundingRectangle.Height -lt 1) { throw "Menu item is hidden or clipped: $name" }
+        }
+        $picker = Find-Control 'Shelf monitor'
+        $bounds = $picker.Current.BoundingRectangle
+        [PreviewDesktop]::SetCursorPos([int]($bounds.Right-12),[int]($bounds.Top+$bounds.Height/2)) | Out-Null
+        [PreviewDesktop]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+        [PreviewDesktop]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 300
+        $pattern = [System.Windows.Automation.ExpandCollapsePattern]$picker.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if ($pattern.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) { throw 'Physical click did not open the monitor picker.' }
+        [PreviewDesktop]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
+        Start-Sleep -Milliseconds 600
+        if ([Math]::Abs($menu.Current.BoundingRectangle.Width-294*$dpi/96) -gt 2) { throw 'Leaving the shelf closed the menu while its picker was open.' }
+        $pattern.Collapse()
+        $cases[0].SetFocus()
+        Start-Sleep -Milliseconds 500
+        if ([Math]::Abs($menu.Current.BoundingRectangle.Width-50*$dpi/96) -gt 2) { throw 'Leaving the menu controls did not restore its spine.' }
+        $menu.SetFocus()
+        Start-Sleep -Milliseconds 500
+        if ([Math]::Abs($menu.Current.BoundingRectangle.Width-294*$dpi/96) -gt 2) { throw 'Keyboard focus did not reveal the menu.' }
+        Save-Capture 'menu-focus'
+        [PreviewDesktop]::SendKey(9,$false)
+        [PreviewDesktop]::SendKey(9,$true)
+        Start-Sleep -Milliseconds 300
+        if (!(Find-Control 'Game library').Current.HasKeyboardFocus) { throw 'Tab did not enter the visible menu controls.' }
+        $evidence.Menu = 'PASS: physical/stationary hover reveals all controls; monitor dropdown stays open outside the shelf; focus/Tab enters controls; focus exit restores spine'
     }
     if ($CheckInvocation) {
         # Only inert demos or deliberately missing synthetic installations may use this check.

@@ -15,6 +15,7 @@ using GameShelf.Core.Discovery;
 using GameShelf.Core.Settings;
 using GameShelf.App.Settings;
 using GameShelf.App.Background;
+using GameShelf.App.Presentation;
 
 namespace GameShelf.App;
 
@@ -48,6 +49,10 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Root.Children.Remove(MenuContent);
+        Root.Children.Remove(Menu);
+        Menu.MenuContent = MenuContent;
+        Shelf.Menu = Menu;
         Loaded += MainWindow_Loaded;
         Closing += (_, e) => { if (_settingsWindow?.IsSaving == true) e.Cancel = true; };
         Closed += (_, _) => { _closing = true; _launchLifetime.Cancel(); _settingsWindow?.Close(); _artworkWindow?.Close(); _artworkLoad?.Cancel(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); _tray?.Dispose(); _windowSource?.RemoveHook(WindowMessage); };
@@ -84,6 +89,8 @@ public partial class MainWindow : Window
                 var view = new ShelfView();
                 view.SetGames(_games, artworkDirectory, _cachedArtwork);
                 view.CaseInvoked += Shelf_CaseInvoked;
+                view.KeyDown += Window_KeyDown;
+                MoveMenuTo(view);
                 _desktopShelf = new(view);
                 return view;
             }) { HorizontalPosition = Preferences.HorizontalPosition, BottomOffset = Preferences.BottomOffset };
@@ -122,11 +129,10 @@ public partial class MainWindow : Window
     {
         if (_host is null) return;
         var desktop = _host.Mode == DesktopHostMode.Desktop;
+        if (!desktop) MoveMenuTo(Shelf);
         if (!desktop && !IsVisible && !_closing) ShowControls();
         Shelf.Visibility = desktop ? Visibility.Collapsed : Visibility.Visible;
-        DesktopInfo.Visibility = desktop ? Visibility.Visible : Visibility.Collapsed;
-        ShelfRow.Height = new GridLength(desktop ? 58 : 478);
-        Height = desktop ? 124 : 544;
+        Height = ShelfMetrics.ViewHeight + 8; // Preserve the case/menu shadow below the row.
         Title = desktop ? "Game Shelf - Desktop controls" : "Game Shelf - Preview";
         ModeButton.Content = desktop ? "Use preview" : "Use desktop";
         UpdateStatus();
@@ -136,10 +142,11 @@ public partial class MainWindow : Window
         MonitorPicker.ItemsSource = _host.Monitors;
         MonitorPicker.SelectedItem = _host.Monitors.FirstOrDefault(m => m.DeviceName == selected) ?? _host.Monitors.FirstOrDefault();
         _updatingMonitors = false;
+        if (desktop) { Hide(); return; }
         // Keep the independent controller reachable, including after monitor removal.
         var handle = new WindowInteropHelper(this).Handle;
         DesktopNative.GetWindowRect(handle, out var currentRect);
-        var monitor = (!desktop ? MonitorPicker.SelectedItem as DesktopMonitor : null)
+        var monitor = (MonitorPicker.SelectedItem as DesktopMonitor)
             ?? _host.Monitors.FirstOrDefault(m => m.WorkArea.Contains(new Point(currentRect.Left, currentRect.Top)))
             ?? _host.Monitors.FirstOrDefault();
         if (monitor is not null)
@@ -149,7 +156,7 @@ public partial class MainWindow : Window
             var height = (int)Math.Round(Height * scale);
             var placement = ShelfPlacement.Calculate(monitor.WorkArea, width, height, scale, Preferences.HorizontalPosition, Preferences.BottomOffset);
             var x = (int)Math.Round(placement.Left);
-            var y = desktop ? (int)(monitor.WorkArea.Top + 24 * scale) : (int)Math.Round(placement.Top);
+            var y = (int)Math.Round(placement.Top);
             DesktopNative.SetWindowPos(handle, 0, x, y, width, height, 0x0014); // NOACTIVATE | NOZORDER
         }
     }
@@ -165,6 +172,15 @@ public partial class MainWindow : Window
             ModeButton.IsEnabled = true;
             MonitorPicker.IsEnabled = true;
         }
+    }
+
+    private void MoveMenuTo(ShelfView destination)
+    {
+        if (ReferenceEquals(destination.Menu, Menu)) return;
+        Menu.Dismiss();
+        Shelf.Menu = null;
+        if (_desktopShelf?.TryGetTarget(out var previous) == true) previous.Menu = null;
+        destination.Menu = Menu;
     }
 
     private async void Mode_Click(object sender, RoutedEventArgs e)
@@ -201,6 +217,7 @@ public partial class MainWindow : Window
         LibraryPicker.IsEnabled = !_library.IsRefreshing;
         RefreshButton.IsEnabled = !_library.IsRefreshing;
         AddButton.IsEnabled = !_library.IsRefreshing;
+        AddButton.Visibility = _library.IsRefreshing ? Visibility.Collapsed : Visibility.Visible;
         ArtworkButton.IsEnabled = !_library.IsRefreshing && _library.Snapshot.Games.Count > 0;
         CancelButton.Visibility = _library.IsRefreshing ? Visibility.Visible : Visibility.Collapsed;
         WindowLabel.Text = _library.UsesInstalledLibrary ? "GAME SHELF" : "GAME SHELF · DEMO";
@@ -220,7 +237,7 @@ public partial class MainWindow : Window
         EmptyLibrary.Text = _library?.Snapshot.Games.Count > 0 ? "All cases are hidden. Open Settings to show them."
             : "No games found. Add a local executable or check Sources.";
         EmptyLibrary.Visibility = _library is { IsRefreshing: false } && _games.Count == 0
-            && _host?.Mode != DesktopHostMode.Desktop ? Visibility.Visible : Visibility.Collapsed;
+            ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async void Library_Changed(object sender, SelectionChangedEventArgs e)
@@ -249,7 +266,12 @@ public partial class MainWindow : Window
     public void ShowControls()
     {
         if (_closing) return;
-        Show(); WindowState = WindowState.Normal; Activate();
+        if (_host?.Mode == DesktopHostMode.Desktop && _desktopShelf?.TryGetTarget(out var shelf) == true && shelf.IsLoaded)
+        {
+            Menu.Focus();
+            Menu.BringIntoView();
+        }
+        else { Show(); WindowState = WindowState.Normal; Activate(); }
         if (_settingsWindow is not null) _settingsWindow.Activate();
         if (_artworkWindow is not null) _artworkWindow.Activate();
     }
@@ -257,7 +279,7 @@ public partial class MainWindow : Window
     private void HideDesktopControls()
     {
         if (_host?.Mode == DesktopHostMode.Desktop && _tray?.IsAvailable == true
-            && _settingsWindow is null && _artworkWindow is null && !_launching) Hide();
+            && _settingsWindow is null && _artworkWindow is null && !_launching) { Menu.Dismiss(); Hide(); }
     }
 
     private async Task RefreshLibraryAsync()
@@ -345,7 +367,7 @@ public partial class MainWindow : Window
 
     private void DragArea_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.LeftButton == MouseButtonState.Pressed
+        if (_host?.Mode != DesktopHostMode.Desktop && e.LeftButton == MouseButtonState.Pressed
             && (ReferenceEquals(e.OriginalSource, WindowLabel) || ReferenceEquals(e.OriginalSource, sender)))
         {
             DragMove();

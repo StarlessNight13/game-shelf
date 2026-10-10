@@ -97,7 +97,8 @@ try {
     $iconCount = [ShelfDesktopCapture]::IconCount($parent)
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
     $condition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty),([System.Windows.Automation.ControlType]::Button)
-    $cases = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition) | Sort-Object { $_.Current.BoundingRectangle.Left })
+    $cases = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition) |
+        Where-Object { $_.Current.AutomationId -like 'demo-*' } | Sort-Object { $_.Current.BoundingRectangle.Left })
     if ($cases.Count -ne 8) { throw "Expected eight demo cases, found $($cases.Count)." }
 
     # Temporarily show the desktop; the paired undo in finally restores other windows.
@@ -161,6 +162,16 @@ try {
     [ShelfDesktopCapture]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
     Start-Sleep -Milliseconds 500
     if (@($cases | Where-Object { [Math]::Abs($_.Current.BoundingRectangle.Width-50*$dpi/96) -gt 2 }).Count -ne 0) { throw 'Desktop exit did not collapse the cases.' }
+    $menuCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Shelf menu'
+    $menu = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$menuCondition)
+    if ($null -eq $menu) { throw 'Desktop shelf has no menu spine.' }
+    $menuBounds = $menu.Current.BoundingRectangle
+    [ShelfDesktopCapture]::SetCursorPos([int]($menuBounds.Left+$menuBounds.Width/2),[int]($menuBounds.Top+$menuBounds.Height/2)) | Out-Null
+    Start-Sleep -Milliseconds 600
+    if ([Math]::Abs($menu.Current.BoundingRectangle.Width-294*$dpi/96) -gt 2) { throw 'Native desktop menu hover did not expand.' }
+    Save-Capture 'desktop-menu-hover'
+    [ShelfDesktopCapture]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
+    Start-Sleep -Milliseconds 500
 
     $probe = New-Object System.Windows.Forms.Form
     $probe.FormBorderStyle = 'None'; $probe.StartPosition = 'Manual'; $probe.ShowInTaskbar = $false
@@ -206,13 +217,18 @@ try {
     if ([ShelfDesktopCapture]::IsWindow($dialogHandle)) { throw 'The demo message did not close.' }
     [ShelfDesktopCapture]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
 
-    # Switch using the real control window and verify the old Explorer child is gone.
-    $controller = [System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+    # Switch using the menu inside the actual shelf and verify the Explorer child is gone.
+    $menuBounds = $menu.Current.BoundingRectangle
+    [ShelfDesktopCapture]::SetCursorPos([int]($menuBounds.Left+$menuBounds.Width/2),[int]($menuBounds.Top+$menuBounds.Height/2)) | Out-Null
+    Start-Sleep -Milliseconds 600
     $previewCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Use preview'
     $previewButtonCondition = New-Object System.Windows.Automation.AndCondition $previewCondition,$condition
-    $preview = $controller.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$previewButtonCondition)
-    if ($null -eq $preview) { throw 'The control window has no Preview button.' }
-    ([System.Windows.Automation.InvokePattern]$preview.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+    $preview = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$previewButtonCondition)
+    if ($null -eq $preview) { throw 'The shelf menu has no Preview button.' }
+    $previewBounds = $preview.Current.BoundingRectangle
+    [ShelfDesktopCapture]::SetCursorPos([int]($previewBounds.Left+$previewBounds.Width/2),[int]($previewBounds.Top+$previewBounds.Height/2)) | Out-Null
+    [ShelfDesktopCapture]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    [ShelfDesktopCapture]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
     Start-Sleep -Milliseconds 500
     if ([ShelfDesktopCapture]::IsWindow($handle)) { throw 'Runtime Preview switch left an Explorer child alive.' }
     $evidence = [ordered]@{
@@ -224,7 +240,7 @@ try {
         CaseCount = $cases.Count; IdleWidth = $idle.Width; IdleHeight = $idle.Height
         DesktopIconCount = $iconCount
         HoverWidth = $hover.Width; HoverHeight = $hover.Height
-        Interaction = 'PASS: actual Explorer child, Show desktop toggle in both directions, stationary hover, full sweep, exit collapse, normal-window occlusion, transparent padding, inert physical click and runtime Preview switch'
+        Interaction = 'PASS: actual Explorer child, Show desktop toggle in both directions, stationary hover, full sweep, exit collapse, native menu hover, normal-window occlusion, transparent padding, inert physical click and physical shelf-menu Preview switch'
         Capture = 'CopyFromScreen over a temporary neutral Explorer child; backdrop removed for input check'
     }
     $json = ($evidence | ConvertTo-Json).Replace("`r`n", "`n") + "`n"
