@@ -25,7 +25,7 @@ Earlier phases retain their open acceptance, including exact artwork/reference f
 - Affected files: the two launchers, README quick start and this plan. No UI, discovery, launch-service or shell-hosting changes.
 - Validation: required native Windows restore/Release build/Core smoke check; PowerShell 5.1 launch and clean exit with isolated demo data; invocation from another directory and a path containing spaces; missing SDK/build-failure reporting and batch-wrapper exit handling. No new permanent test suite for this small helper.
 - Risks: source builds require the .NET 10 SDK; an existing instance may be running older code and lock build output. Tell the user to exit before rebuilding. Normal runs use existing user data unless an isolated directory is supplied. Rollback: remove the two launchers and revert only their README/plan additions.
-- Status: planned; Windows verification pending. Existing Phase 7 release gates remain open.
+- Status: implemented and verified on Windows 11. Native restore/Release build passed with zero warnings/errors, and all seven existing smoke suites passed. Windows PowerShell 5.1 batch launch from another working directory showed eight inert demo cases and exited cleanly; missing executable, runtime-only SDK selection and build failures returned exit code 1 with visible guidance, including a script path containing spaces. PowerShell 7.6.6 direct Release launch passed with an explicit SDK and relative data/artwork paths containing spaces. The helper reuses an existing user-local development SDK or PATH and installs nothing. Windows 10 remains unverified; existing Phase 7 release gates remain open.
 
 ## Acceptance checklist
 

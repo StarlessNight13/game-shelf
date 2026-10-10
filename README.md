@@ -18,6 +18,32 @@ The first launch is still a normal, movable demo preview; later launches restore
 
 ## Quick start
 
+On Windows, double-click **`Start-App.cmd`** in the repository root, or run it from a terminal:
+
+```powershell
+.\Start-App.cmd
+```
+
+It restores/builds the latest source in Debug and opens the normal preview window, using your saved library and settings. The console stays open while the app runs and keeps any failure visible. Close the app with **Exit**, Escape or its close button, make your edits, then run the script again to test them. Exit an already running instance before rebuilding.
+
+The PowerShell helper also supports these options (they can also be passed to `Start-App.cmd`):
+
+```powershell
+# Start with discovered installed games, or explicitly request desktop hosting.
+.\Start-App.cmd -Installed
+.\Start-App.cmd -Desktop
+
+# Keep demo testing separate from your normal settings and artwork.
+.\Start-App.cmd -Demo -DataDirectory "$env:LOCALAPPDATA\GameShelf-Testing"
+
+# Select Release or an SDK that is not on PATH.
+.\Start-App.cmd -Configuration Release -DotnetPath "C:\Tools\dotnet\dotnet.exe"
+```
+
+`scripts/Start-App.ps1` works with Windows PowerShell 5.1 and PowerShell 7. It requires the **.NET 10 SDK** and uses an existing user-local SDK under `%LOCALAPPDATA%\GameShelf\dotnet-sdk` when available, otherwise `dotnet` on PATH; `-DotnetPath` overrides that choice. `-SampleArtwork <folder>` loads permitted local demo images. Relative data/artwork paths resolve from your terminal's current directory. The script itself can be launched from any directory. `Start-App.cmd` supplies a process-local PowerShell execution-policy bypass.
+
+To run the equivalent commands yourself:
+
 ```powershell
 dotnet restore GameShelf.slnx
 dotnet build GameShelf.slnx -c Debug
