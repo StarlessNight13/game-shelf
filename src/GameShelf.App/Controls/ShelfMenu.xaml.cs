@@ -23,6 +23,7 @@ public partial class ShelfMenu : UserControl
     public ShelfMenu()
     {
         InitializeComponent();
+        IsMouseCaptureWithinChanged += (_, _) => UpdateExpansion();
         Margin = new Thickness(0, 0, ShelfMetrics.Gap, 0);
         Loaded += (_, _) =>
         {
@@ -59,7 +60,7 @@ public partial class ShelfMenu : UserControl
     private void Menu_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => UpdateExpansion();
     private void Popup_Opened(object? sender, EventArgs e) { _popupCount++; UpdateExpansion(); }
     private void Popup_Closed(object? sender, EventArgs e) { _popupCount = Math.Max(0, _popupCount - 1); UpdateExpansion(); }
-    private void UpdateExpansion() => Animate(_hovered || IsKeyboardFocusWithin || _popupCount > 0);
+    private void UpdateExpansion() => Animate(_hovered || IsKeyboardFocusWithin || IsMouseCaptureWithin || _popupCount > 0);
 
     private void Animate(bool expanded)
     {

@@ -111,6 +111,8 @@ internal sealed class DesktopShelfWindow : Window
 
     private nint WindowMessage(nint window, int message, nint wParam, nint lParam, ref bool handled)
     {
+        if (message == 0x0047 && !_closing) // WM_WINDOWPOSCHANGED: screen-relative icon exclusions move with the child.
+            Dispatcher.BeginInvoke(() => UpdateInputRegion(this, EventArgs.Empty));
         if (message == 0x0082 && !_closing) SurfaceLost?.Invoke(this, EventArgs.Empty); // WM_NCDESTROY
         if (message is 0x02E0 or 0x02E3) DesktopDpiChanged?.Invoke(this, EventArgs.Empty);
         return 0;

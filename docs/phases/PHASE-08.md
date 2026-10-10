@@ -114,3 +114,47 @@ Follow-up acceptance on this host:
 - [ ] Reviewer acceptance; Windows 10, actual higher DPI/high contrast and earlier real-game/artwork/release/lifecycle gates remain open.
 
 Records: [preview and rapid hover](evidence/phase-08/followup/preview-evidence.json), [game actions/restart](evidence/phase-08/followup/actions-evidence.json), [demo Play](evidence/phase-08/followup/invocation-evidence.json), [missing Play](evidence/phase-08/followup/missing-evidence.json), [Explorer attachment](evidence/phase-08/followup/desktop-evidence.json), [settings/tray/lifecycle](evidence/phase-08/followup/settings-evidence.json) and [fixture refresh/Sources](evidence/phase-08/followup/discovery-evidence.json). Additional images: [minimum-size Settings](evidence/phase-08/followup/settings-minimum.png), [Fluent Sources](evidence/phase-08/followup/sources-dialog.png), [missing-game guidance](evidence/phase-08/followup/missing-invocation.png) and [empty-shelf controls](evidence/phase-08/followup/empty-shelf-menu.png). Only isolated demos/missing synthetic installations were invoked; user startup registration and real games were not changed.
+
+## User-requested follow-up plan — bounded, opt-in shelf movement
+
+**Status:** Implemented and verified on PR #8; this plan was recorded before code changes. The user requested stopping the shelf at screen edges and making it stationary until movement is explicitly enabled.
+
+1. Add a persisted **Enable shelf dragging** preference, default off (including existing settings that omit it). Expose it in the Fluent settings dialog and indicate the title grip's state. Preserve intentional placement through Settings.
+2. Replace unrestricted preview dragging with a shared pointer-captured drag for the active preview or Explorer child. Bound the whole shelf window, including drawing gutters, to its current monitor's physical work area. Stop at all four edges, respond immediately when reversing from an edge and release capture on mouse-up, capture loss, menu transfer or shutdown. Keep desktop icon/input exclusions correct after moving.
+3. Add settings default/save/restart and boundary regressions (negative monitor origins, scaling, oversized bounds), plus native window drag checks. Collect actual Windows before/after images and physical locked/enabled/edge checks with isolated demo data; run restore, Release build and all seven suites.
+4. Update usage, evidence, risks and PR #8. Preserve reviewer and cross-version/DPI acceptance gates.
+
+**Affected files:** neutral user preferences; Fluent settings UI; shared app-side drag/placement helper; owner/title grip and desktop input-region refresh; hosting/settings tests; Windows capture helper; README and this plan.
+
+**Risks:** native child coordinates differ from physical screen coordinates; use the actual parent mapping. Animated menu geometry must not drop capture. A monitor's work area excludes its taskbar; negative origins and physical DPI must be honored. Movement is temporary, as preview dragging was previously; Settings remains the saved placement mechanism. No launch, startup or discovery changes.
+
+**Rollback:** revert this follow-up to `d3d25e1`; older version-1 settings ignore the optional movement flag. Preserve settings and backup before downgrade because older saves may drop optional fields.
+
+
+## Bounded movement implementation and evidence
+
+The shelf position is locked by default, including existing version-1 settings without the optional `enableShelfDragging` field. **Settings → Enable shelf dragging → Save** enables the title grip in both preview and the actual Explorer child. The saved option survives restart; disabling it releases any active capture and restores the locked cursor/tooltip. Drag placement remains temporary, as preview dragging was before this change; the placement sliders remain the mechanism for a saved position.
+
+A shared captured-pointer controller replaces unrestricted `DragMove`. It reads physical cursor/window coordinates, clamps the complete 1040 × 486 drawing surface to the selected monitor's work area and maps screen coordinates into the actual native parent for the desktop child. Motion is consumed even while stopped at an edge, so reversing has no dead zone. Mouse-up, lost capture, unloading, menu transfer and shutdown end movement. The menu stays open during title capture. Native window-position updates refresh screen-relative desktop icon exclusions; moving away from/back over a fixture icon verifies that exclusions follow the correct screen location. No polling timer or animation changes are introduced for dragging.
+
+Actual desktop validation: Windows 11 **10.0.26200**, **96 DPI / 100%**, primary **1920 × 1080** with **1920 × 1032** work area. On baseline `d3d25e1`, a physical title drag moved the preview from `(440, 534)` to `(-310, 0)`, clipping its left end. The new default stayed at `(440, 534)` after the same gesture. After enabling movement, all four corners stopped inside the work area in both preview and Explorer attachment. Reversing moved immediately; releasing the mouse stopped further motion; disabling locked it again; a fresh process retained enabled movement. Captures use actual `CopyFromScreen`, owned neutral backdrops and isolated inert demos. The helper restores normal windows and the pointer, rejects unrelated overlays and does not change startup or launch games.
+
+| Movement state | Actual Windows evidence |
+| --- | --- |
+| Prior unrestricted drag | [Clipped shelf at the left edge](evidence/phase-08/movement/before-unrestricted-edge.png) |
+| Default lock | [Preview](evidence/phase-08/movement/preview-locked.png), [Explorer child](evidence/phase-08/movement/desktop-locked.png) |
+| Explicit Fluent setting | [Enable shelf dragging](evidence/phase-08/movement/preview-movement-setting.png) |
+| Left/top stop | [Preview](evidence/phase-08/movement/preview-top-left.png), [Explorer child](evidence/phase-08/movement/desktop-top-left.png) |
+| Right/bottom stop | [Preview](evidence/phase-08/movement/preview-bottom-right.png), [Explorer child](evidence/phase-08/movement/desktop-bottom-right.png) |
+
+The reference-derived physical DVD geometry remains **50 × 430** spines, **294 × 442** covers, **2 px** gaps, **8 px** lift and **240 ms** expansion. The new utility setting and movement boundaries change interaction only. Placeholder artwork/palette and earlier reference acceptance remain open; movement images do not establish final artwork fidelity.
+
+- [x] Native Windows restore and Release build: zero warnings/errors; all seven suites passed on the final implementation.
+- [x] Defaults and older settings are locked; the actual Fluent checkbox saves and survives restart.
+- [x] Native preview/child movement stops at left, right, top and bottom, reverses immediately and releases capture when disabled.
+- [x] Negative monitor origins, synthetic 100%/125%/150% geometry and oversized bounds are contained; these are geometry tests, not actual higher-DPI acceptance.
+- [x] Desktop input/icon exclusions refresh after movement and restore correctly when moving back.
+- [x] Physical preview and Explorer gestures verify default lock, all four stops, reversal, mouse-up, relock and process restart; before/after actual desktop images compared.
+- [ ] Reviewer acceptance, Windows 10, actual higher-DPI/multiple-monitor checks and earlier release gates remain pending.
+
+Machine-readable movement checks: [baseline](evidence/phase-08/movement/before-evidence.json), [preview](evidence/phase-08/movement/preview-evidence.json), [Explorer attachment](evidence/phase-08/movement/desktop-evidence.json). The work area is snapshotted for each gesture; display/topology change recovery retains its earlier lifecycle acceptance limits.

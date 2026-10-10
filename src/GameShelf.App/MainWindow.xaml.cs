@@ -47,6 +47,7 @@ public partial class MainWindow : Window
     private HwndSource? _windowSource;
     private bool _initializing = true, _closing;
     private string? _settingsStatus;
+    private readonly ShelfDragController _drag;
     private UserSettings Preferences => _settings?.Current ?? new();
 
     public MainWindow()
@@ -56,6 +57,9 @@ public partial class MainWindow : Window
         Root.Children.Remove(Menu);
         Menu.MenuContent = MenuContent;
         Shelf.Menu = Menu;
+        _drag = new(WindowLabel, () => (MonitorPicker.SelectedItem as DesktopMonitor)?.WorkArea)
+        { IsEnabled = Preferences.EnableShelfDragging };
+        Closed += (_, _) => _drag.Dispose();
         Loaded += MainWindow_Loaded;
         Closing += (_, e) => { if (_settingsWindow?.IsSaving == true || _metadataWindow?.IsSaving == true || _savingGame) e.Cancel = true; };
         Closed += (_, _) => { _closing = true; _launchLifetime.Cancel(); _settingsWindow?.Close(); _metadataWindow?.Close(); _artworkWindow?.Close(); _artworkLoad?.Cancel(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); _tray?.Dispose(); _windowSource?.RemoveHook(WindowMessage); };
@@ -180,6 +184,7 @@ public partial class MainWindow : Window
     private void MoveMenuTo(ShelfView destination)
     {
         if (ReferenceEquals(destination.Menu, Menu)) return;
+        _drag.EndDrag();
         Menu.Dismiss();
         Shelf.Menu = null;
         if (_desktopShelf?.TryGetTarget(out var previous) == true) previous.Menu = null;
@@ -317,6 +322,7 @@ public partial class MainWindow : Window
     {
         if (_closing || _settings is null || _host is null || _library is null) return;
         _settingsStatus = _settings.Loaded.Warning;
+        _drag.IsEnabled = Preferences.EnableShelfDragging;
         if (_host is WindowsDesktopHost host)
         { host.HorizontalPosition = Preferences.HorizontalPosition; host.BottomOffset = Preferences.BottomOffset; }
         _updatingMonitors = true;
@@ -369,15 +375,6 @@ public partial class MainWindow : Window
                 "Could not add game");
         }
         finally { if (!_closing) AddButton.IsEnabled = true; }
-    }
-
-    private void DragArea_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        if (_host?.Mode != DesktopHostMode.Desktop && e.LeftButton == MouseButtonState.Pressed
-            && (ReferenceEquals(e.OriginalSource, WindowLabel) || ReferenceEquals(e.OriginalSource, sender)))
-        {
-            DragMove();
-        }
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();

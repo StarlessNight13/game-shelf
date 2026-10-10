@@ -12,6 +12,9 @@
         <TextBlock Text="Shelf settings" FontSize="22" Margin="0,0,0,12"/>
         <CheckBox x:Name="Installed" Content="Use installed games" Margin="0,0,0,8" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
         <CheckBox x:Name="Desktop" Content="Open on the desktop" Margin="0,0,0,8" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+        <CheckBox x:Name="Dragging" Content="Enable shelf dragging" Margin="0,0,0,8"/>
+        <TextBlock Text="Position is locked by default. When enabled, drag the menu title; movement stops at the monitor edges."
+                   TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,10"/>
         <TextBlock Text="Monitor" Margin="0,0,0,4"/>
         <ComboBox x:Name="Monitors" AutomationProperties.Name="Preferred monitor" Margin="0,0,0,10"/>
         <TextBlock Text="Horizontal position (left to right)"/>

@@ -1,0 +1,46 @@
+{
+  "Windows": "10.0.26200.0",
+  "Dpi": 96,
+  "Mode": "before",
+  "WorkArea": {
+    "Location": {
+      "IsEmpty": true,
+      "X": 0,
+      "Y": 0
+    },
+    "Size": {
+      "IsEmpty": false,
+      "Width": 1920,
+      "Height": 1032
+    },
+    "X": 0,
+    "Y": 0,
+    "Width": 1920,
+    "Height": 1032,
+    "Left": 0,
+    "Top": 0,
+    "Right": 1920,
+    "Bottom": 1032,
+    "IsEmpty": false
+  },
+  "Initial": {
+    "Left": 440,
+    "Top": 534,
+    "Right": 1480,
+    "Bottom": 1020
+  },
+  "DefaultDrag": {
+    "Left": -310,
+    "Top": 0,
+    "Right": 730,
+    "Bottom": 486
+  },
+  "Final": {
+    "Left": -310,
+    "Top": 0,
+    "Right": 730,
+    "Bottom": 486
+  },
+  "Result": "Baseline reproduced: title dragging is enabled by default and moves the shelf beyond a work-area edge.",
+  "Capture": "Actual CopyFromScreen over an owned neutral backdrop; isolated inert demo data; user startup and games untouched."
+}

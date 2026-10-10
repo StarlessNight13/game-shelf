@@ -34,6 +34,7 @@ public partial class SettingsWindow : Window
         var current = _session.Current;
         Installed.IsChecked = current.InstalledLibrary;
         Desktop.IsChecked = current.DesktopMode;
+        Dragging.IsChecked = current.EnableShelfDragging;
         Horizontal.Value = current.HorizontalPosition;
         Bottom.Value = current.BottomOffset;
         var choices = _monitors.Select(monitor => new MonitorChoice(monitor.DeviceName, monitor.ToString())).ToList();
@@ -82,6 +83,7 @@ public partial class SettingsWindow : Window
             await _session.SaveAsync(_session.Current with
             {
                 InstalledLibrary = Installed.IsChecked == true, DesktopMode = Desktop.IsChecked == true,
+                EnableShelfDragging = Dragging.IsChecked == true,
                 MonitorDevice = monitor, HorizontalPosition = Horizontal.Value, BottomOffset = Bottom.Value,
                 LaunchAtLogon = _startupReadable ? Startup.IsChecked == true : _session.Current.LaunchAtLogon,
                 GameOrder = _rows.Select(row => row.Id).ToArray(), HiddenGames = _rows.Where(row => !row.Visible).Select(row => row.Id).ToArray()

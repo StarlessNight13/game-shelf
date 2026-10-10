@@ -51,9 +51,14 @@ internal static class Program
         var path = Path.Combine(root, "storage", "settings.json");
         var store = new JsonSettingsStore(path);
         var initial = await store.LoadAsync();
-        Check(initial.CanSave && !initial.Settings.LaunchAtLogon && !initial.Settings.DesktopMode, "Defaults must remain opt-in.");
+        Check(initial.CanSave && !initial.Settings.LaunchAtLogon && !initial.Settings.DesktopMode
+            && !initial.Settings.EnableShelfDragging, "Defaults must remain opt-in and position locked.");
+        var legacyPath = Path.Combine(root, "legacy-movement.json");
+        await File.WriteAllTextAsync(legacyPath, "{\"version\":1,\"bottomOffset\":35}");
+        Check(!(await new JsonSettingsStore(legacyPath).LoadAsync()).Settings.EnableShelfDragging,
+            "Existing preferences must remain locked until explicitly enabled.");
         var first = new UserSettings { InstalledLibrary = true, DesktopMode = true, MonitorDevice = "fixture-monitor", HorizontalPosition = 0.2,
-            BottomOffset = 40, GameOrder = ["steam:20", "steam:10"], HiddenGames = ["steam:10"],
+            BottomOffset = 40, EnableShelfDragging = true, GameOrder = ["steam:20", "steam:10"], HiddenGames = ["steam:10"],
             Metadata = new() { ["steam:20"] = new("Local title", "Offline notes\nSecond line") } };
         await store.SaveAsync(first);
         await store.SaveAsync(first with { BottomOffset = 60 });
@@ -61,6 +66,7 @@ internal static class Program
         Check(restarted.CanSave && restarted.Settings.BottomOffset == 60 && restarted.Settings.GameOrder.SequenceEqual(first.GameOrder)
             && restarted.Settings.HiddenGames.SequenceEqual(first.HiddenGames) && restarted.Settings.MonitorDevice == "fixture-monitor", "Restart lost settings.");
         Check(restarted.Settings.Metadata["steam:20"] == first.Metadata["steam:20"], "Restart lost display metadata.");
+        Check(restarted.Settings.EnableShelfDragging, "Restart lost explicitly enabled shelf movement.");
         Check((await new JsonSettingsStore(store.BackupPath).LoadAsync()).Settings.BottomOffset == 40, "Backup must contain the last good version.");
         using (var cancellation = new CancellationTokenSource())
         {
@@ -258,6 +264,8 @@ internal static class Program
             [new("fixture-monitor", new(0, 0, 1920, 1080), new(0, 0, 1920, 1040), true)], () => { applied = true; return Task.CompletedTask; });
         dialog.Loaded += (_, _) =>
         {
+            Check(((CheckBox)dialog.FindName("Dragging")).IsChecked == false, "Settings enabled dragging by default.");
+            ((CheckBox)dialog.FindName("Dragging")).IsChecked = true;
             ((Slider)dialog.FindName("Bottom")).Value = 55;
             ((Button)dialog.FindName("Save")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         };
@@ -267,6 +275,8 @@ internal static class Program
         timeout.Start();
         var saved = dialog.ShowDialog(); timeout.Stop();
         Check(saved == true && applied && session.Current.BottomOffset == 55 && session.Current.GameOrder.SequenceEqual(["demo-01"]), "Actual settings dialog failed to persist/apply.");
+        Check((await new JsonSettingsStore(Path.Combine(root, "dialog.json")).LoadAsync()).Settings.EnableShelfDragging,
+            "Actual movement checkbox did not survive restart.");
     }
 
     private sealed class FixtureStartup : ILogonStartup

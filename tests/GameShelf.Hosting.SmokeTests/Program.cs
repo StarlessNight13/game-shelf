@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Input;
 using System.Windows.Media;
 using GameShelf.App.Controls;
 using GameShelf.App.Hosting;
@@ -31,9 +32,10 @@ internal static class Program
             try
             {
                 await CheckRegionsAsync();
+                await CheckDraggingAsync();
                 await CheckFallbackAsync();
                 if (args.Contains("--desktop", StringComparer.Ordinal)) await CheckExplorerAsync(controller);
-                Console.WriteLine("PASS: native case/scrollbar regions, icon exclusions, fallback and disposal."
+                Console.WriteLine("PASS: native case/scrollbar regions, icon exclusions, locked/bounded shelf dragging, fallback and disposal."
                     + (args.Contains("--desktop", StringComparer.Ordinal) ? " Real Explorer hosting/recovery also passed." : " Real Explorer checks require --desktop."));
                 result = 0;
             }
@@ -49,6 +51,69 @@ internal static class Program
         var shelf = new ShelfView { IsHitTestVisible = false }; // Native-region checks drive expansion explicitly.
         shelf.SetGames(await new DemoGameLibrarySource().ScanAsync());
         return shelf;
+    }
+
+    private static async Task CheckDraggingAsync()
+    {
+        foreach (var scale in new[] { 1.0, 1.25, 1.5 })
+        {
+            var work = new Rect(-1920, -200, 1920, 1040);
+            var size = new Size(1040 * scale, 486 * scale);
+            foreach (var point in new[] { new Point(-9000, -9000), new Point(9000, 9000), new Point(-9000, 9000), new Point(9000, -9000) })
+                Require(work.Contains(ShelfPlacement.Clamp(work, new Rect(point, size))), "A scaled shelf escapes a negative-origin monitor edge.");
+            Require(ShelfPlacement.Clamp(work, new Rect(-9000, -9000, 4000, 2000)) == work,
+                "Oversized shelf must be bounded to the available work area.");
+        }
+        var limit = DesktopNative.GetMonitors().First().WorkArea;
+        var parent = new Window { Style = null, Left = limit.Left + 30, Top = limit.Top + 30, Width = 400, Height = 300, ShowInTaskbar = false };
+        parent.Show();
+        try
+        {
+            foreach (var childMode in new[] { false, true })
+            {
+                var grip = new TextBlock { Text = "Owned drag fixture", Background = Brushes.Black };
+                var window = new Window { Style = null, Content = grip, WindowStyle = WindowStyle.None,
+                    ResizeMode = ResizeMode.NoResize, Width = 360, Height = 200, Left = limit.Left + 70, Top = limit.Top + 70, ShowInTaskbar = false };
+                using var drag = new ShelfDragController(grip, () => limit);
+                var handle = new WindowInteropHelper(window).EnsureHandle();
+                if (childMode)
+                {
+                    DesktopNative.SetStyle(handle, (DesktopNative.GetStyle(handle) & ~DesktopNative.WsPopup) | DesktopNative.WsChild);
+                    DesktopNative.SetParent(handle, new WindowInteropHelper(parent).Handle);
+                }
+                try
+                {
+                    window.Show(); window.UpdateLayout(); await Task.Delay(100);
+                    DesktopNative.GetWindowRect(handle, out var before);
+                    Require(!drag.BeginDrag(new(0, 0)), "Locked shelf accepted a drag.");
+                    drag.Move(new(9000, 9000));
+                    Require(DesktopNative.GetWindowRect(handle, out var locked) && locked.ToRect() == before.ToRect(), "Locked shelf moved.");
+                    drag.IsEnabled = true;
+                    Require(drag.BeginDrag(new(0, 0)), "Explicitly enabled shelf cannot capture a drag.");
+                    drag.Move(new(-9000, -9000));
+                    Require(DesktopNative.GetWindowRect(handle, out var topLeft) && topLeft.Left == limit.Left && topLeft.Top == limit.Top,
+                        "Drag did not stop at the left/top work-area edges.");
+                    drag.Move(new(9000, 9000));
+                    Require(DesktopNative.GetWindowRect(handle, out var bottomRight) && bottomRight.Right == limit.Right && bottomRight.Bottom == limit.Bottom,
+                        "Drag did not stop at the right/bottom work-area edges.");
+                    drag.Move(new(8992, 8989));
+                    Require(DesktopNative.GetWindowRect(handle, out var reversed) && reversed.Left == bottomRight.Left - 8 && reversed.Top == bottomRight.Top - 11,
+                        "Reversing from an edge has a dead zone.");
+                    drag.IsEnabled = false;
+                    Require(!grip.IsMouseCaptured, "Locking the shelf retained mouse capture.");
+                    drag.Move(new(-9000, -9000));
+                    Require(DesktopNative.GetWindowRect(handle, out var stopped) && stopped.ToRect() == reversed.ToRect(), "A finished drag still moves the shelf.");
+                    drag.IsEnabled = true;
+                    Require(drag.BeginDrag(new(0, 0)), "Shelf cannot begin a second drag.");
+                    Mouse.Capture(null);
+                    drag.Move(new(-9000, -9000));
+                    Require(DesktopNative.GetWindowRect(handle, out var uncaptured) && uncaptured.ToRect() == stopped.ToRect(),
+                        "Losing mouse capture left a drag active.");
+                }
+                finally { window.Close(); }
+            }
+        }
+        finally { parent.Close(); }
     }
 
     private static async Task CheckRegionsAsync()
@@ -75,6 +140,12 @@ internal static class Program
             child.SetIconBounds([icon]);
             Require(!InRegion(child, new Point(first.Left + 15, first.Top + 25)), "Desktop icon priority was not carved out of the region.");
             Require(InRegion(child, new Point(first.Left + 35, first.Top + 25)), "Icon exclusion hid unrelated case input.");
+            Require(DesktopNative.SetWindowPos(child.Handle, 0, rect.Left + 100, rect.Top, 0, 0, 0x0015), "Could not move the owned region fixture.");
+            await Task.Delay(100);
+            Require(InRegion(child, new Point(first.Left + 15, first.Top + 25)), "Moving the shelf retained an icon exclusion at its old screen location.");
+            Require(DesktopNative.SetWindowPos(child.Handle, 0, rect.Left, rect.Top, 0, 0, 0x0015), "Could not restore the owned region fixture.");
+            await Task.Delay(100);
+            Require(!InRegion(child, new Point(first.Left + 15, first.Top + 25)), "Moving back failed to restore desktop icon priority.");
             child.SetIconBounds([]);
 
             var gameCase = Descendants<GameCase>(shelf).First();
