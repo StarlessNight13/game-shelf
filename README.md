@@ -6,7 +6,7 @@ A Windows desktop game shelf inspired by the physical DVD-case display in the [o
 
 ## Current state
 
-**Phase 6 is in progress.** Saved shelf preferences, a tray menu, duplicate-instance protection and opt-in logon startup are implemented; see the [Phase 6 plan, Windows evidence and remaining acceptance](docs/phases/PHASE-06.md). Installed cases request validated platform/manual launches. [Phase 5 real-game launch acceptance](docs/phases/PHASE-05.md), the [Phase 4 artwork picker/cache](docs/phases/PHASE-04.md) and [installed-library discovery](docs/phases/PHASE-03.md) retain their documented limits.
+**Phase 7 is in progress.** Self-contained Windows x64 preview packaging, package integrity/executable checks and a [manual release regression matrix](docs/releases/MANUAL_REGRESSION.md) are implemented; see the [Phase 7 plan and evidence](docs/phases/PHASE-07.md). These are review candidates, with no public release or final visual/clean-machine acceptance. Saved shelf preferences, tray controls, duplicate-instance protection and opt-in logon startup retain [Phase 6's remaining acceptance](docs/phases/PHASE-06.md). [Phase 5 real-game launches](docs/phases/PHASE-05.md), the [Phase 4 artwork picker/cache](docs/phases/PHASE-04.md) and [installed-library discovery](docs/phases/PHASE-03.md) retain their documented limits.
 
 The first launch is still a normal, movable demo preview; later launches restore saved preferences. The opt-in [desktop host](docs/phases/PHASE-02.md) has been checked on Windows 11 at 100% scaling; Windows 10, actual mixed DPI, Explorer restart and other lifecycle acceptance remain pending. Cases use marked placeholders until images are explicitly chosen; [Phase 1 visual acceptance](docs/phases/PHASE-01.md) remains open. **Demo cases never launch programs.** Real game launch acceptance per platform remains pending; Windows process creation is checked with an owned test executable. Startup and library refresh make no artwork network requests.
 
@@ -27,6 +27,12 @@ dotnet run --project src/GameShelf.App
 Run checks:
 
 ```powershell
+./scripts/Test-Windows.ps1
+```
+
+The shared runner restores/builds Release and runs all seven suites below, stopping on the first failure. Individual checks:
+
+```powershell
 dotnet run --project tests/GameShelf.Core.SmokeTests -c Release
 dotnet run --project tests/GameShelf.Discovery.SmokeTests -c Release
 dotnet run --project tests/GameShelf.Artwork.SmokeTests -c Release
@@ -35,6 +41,17 @@ dotnet run --project tests/GameShelf.App.SmokeTests -c Release
 dotnet run --project tests/GameShelf.Hosting.SmokeTests -c Release
 dotnet run --project tests/GameShelf.Settings.SmokeTests -c Release
 ```
+
+Create and check a portable preview candidate on Windows after committing the source:
+
+```powershell
+./scripts/Publish-Portable.ps1
+./scripts/Test-Portable.ps1 -ArchivePath artifacts/packages/GameShelf-0.1.0-preview.1-win-x64.zip
+```
+
+`-DotnetPath <dotnet.exe>` selects an isolated SDK for the build/test runner and publisher. Packaging uses .NET 10, an untrimmed `win-x64` self-contained publish profile, a version/source/runtime manifest, per-file hashes and a ZIP checksum. It includes runtime licenses and matching upstream WPF/Windows Forms notices. `-AllowDirty` explicitly labels an uncommitted local candidate; existing ZIPs are never overwritten. Packaging can contact NuGet and official notice URLs; application startup makes no such requests. `Test-Portable.ps1 -VerifyOnly` performs integrity/rejection checks without starting the app. Normal package checks start only inert demos with isolated data and verify the loaded bundled runtime, saved preferences and clean exit.
+
+Windows CI retains tested ZIP/checksum/evidence artifacts for 14 days; it does not publish GitHub releases. The candidate bundles its own runtime and does not require an installed .NET SDK/Desktop Runtime. Extract the whole folder and run `GameShelf.App.exe`. Default user data remains outside that folder. See [portable use, complete removal and requested data preservation](docs/releases/PORTABLE.md), [release notes/blockers](docs/releases/RELEASE_NOTES.md) and [third-party notices/source-license status](docs/releases/THIRD_PARTY_NOTICES.md). Fresh-machine use/removal, source redistribution terms and the earlier visual/lifecycle/platform gates must be accepted before a public release.
 
 The preview opens near the bottom center of the primary monitor's work area. Drag its title label to move it, use Tab to focus cases, and press Escape or the close button to exit. Clicking a demo case or pressing Enter/Space displays a preview message.
 
