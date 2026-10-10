@@ -6,9 +6,9 @@ A Windows desktop game shelf inspired by the physical DVD-case display in the [o
 
 ## Current state
 
-**Phase 5 is in progress.** Installed cases now request platform launches through validated local identities or saved manual executables, with repeat protection and actionable errors. See the [Phase 5 plan and acceptance limits](docs/phases/PHASE-05.md). The [Phase 4 artwork picker/cache](docs/phases/PHASE-04.md) and opt-in [installed-library discovery](docs/phases/PHASE-03.md) retain their documented acceptance limits.
+**Phase 6 is in progress.** Saved shelf preferences, a tray menu, duplicate-instance protection and opt-in logon startup are implemented; see the [Phase 6 plan, Windows evidence and remaining acceptance](docs/phases/PHASE-06.md). Installed cases request validated platform/manual launches. [Phase 5 real-game launch acceptance](docs/phases/PHASE-05.md), the [Phase 4 artwork picker/cache](docs/phases/PHASE-04.md) and [installed-library discovery](docs/phases/PHASE-03.md) retain their documented limits.
 
-The default is still a normal, movable demo preview. The opt-in [desktop host](docs/phases/PHASE-02.md) has been checked on Windows 11 at 100% scaling; Windows 10, actual mixed DPI, Explorer restart and other lifecycle acceptance remain pending. Cases use marked placeholders until images are explicitly chosen; [Phase 1 visual acceptance](docs/phases/PHASE-01.md) remains open. **Demo cases never launch programs.** Real game launch acceptance per platform remains pending; Windows process creation is checked with an owned test executable. Startup and library refresh make no artwork network requests.
+The first launch is still a normal, movable demo preview; later launches restore saved preferences. The opt-in [desktop host](docs/phases/PHASE-02.md) has been checked on Windows 11 at 100% scaling; Windows 10, actual mixed DPI, Explorer restart and other lifecycle acceptance remain pending. Cases use marked placeholders until images are explicitly chosen; [Phase 1 visual acceptance](docs/phases/PHASE-01.md) remains open. **Demo cases never launch programs.** Real game launch acceptance per platform remains pending; Windows process creation is checked with an owned test executable. Startup and library refresh make no artwork network requests.
 
 ## Requirements
 
@@ -33,6 +33,7 @@ dotnet run --project tests/GameShelf.Artwork.SmokeTests -c Release
 dotnet run --project tests/GameShelf.Launching.SmokeTests -c Release
 dotnet run --project tests/GameShelf.App.SmokeTests -c Release
 dotnet run --project tests/GameShelf.Hosting.SmokeTests -c Release
+dotnet run --project tests/GameShelf.Settings.SmokeTests -c Release
 ```
 
 The preview opens near the bottom center of the primary monitor's work area. Drag its title label to move it, use Tab to focus cases, and press Escape or the close button to exit. Clicking a demo case or pressing Enter/Space displays a preview message.
@@ -65,7 +66,26 @@ Choose **Use desktop** to attach the shelf to Explorer, or start there explicitl
 dotnet run --project src/GameShelf.App -- --desktop --monitor 0
 ```
 
-Monitor indices start at zero; the primary monitor is first. The monitor picker can move the desktop shelf at runtime. The normal control window remains available through the taskbar for **Use preview** or exit; it is not a tray application. If attachment or bounded recovery fails, it displays the reason and returns to Preview. Desktop icons take priority where they overlap the shelf, which can trim a case's visible artwork. No Explorer windows are created or hidden by the product.
+Monitor indices start at zero; the primary monitor is first. The monitor picker can move the desktop shelf at runtime. The independent control window and tray menu provide **Preview mode** and exit. If attachment or bounded recovery fails, it displays the reason and restores the preview controls. Desktop icons take priority where they overlap the shelf, which can trim a case's visible artwork. No Explorer windows are created or hidden by the product.
+
+Choose **Settings** to move cases up/down, hide them, choose a monitor and adjust horizontal position or distance above the taskbar work area. Preferences apply on **Save** and survive process restart. New discoveries follow saved cases in catalog order; absent IDs keep their order/visibility until they return. Hidden games remain in the library and retain their artwork/manual entries. **Artwork** still includes hidden games. Switching library, monitor or hosting mode in the control window also saves that specific preference. Dragging the normal controller is temporary; shelf placement is saved through Settings.
+
+The tray menu provides **Show controls**, **Settings**, **Refresh library**, **Preview mode**, **Hide desktop controls** and **Exit**. Hiding controls is available only while the desktop shelf and tray are usable. Refresh works while controls are hidden. A failed attachment or tray registration shows the controller again. **Exit**, the preview's close button and Escape stop the app completely; they do not stop already launched games. A second launch with the same data directory restores the existing controller and exits; its command-line options are not forwarded. The guard is per user and interactive Windows session.
+
+**Launch at Windows logon** defaults off. Enabling it explicitly writes only Game Shelf's entry in the current user's Windows Run key, with a quoted local `GameShelf.App.exe` path and fixed `--logon` argument. Place the built app in a stable local folder first; UNC locations and `dotnet`-hosted launches cannot register. Disable startup before moving/removing the app, then enable it from the new location. Windows may delay or disable the entry through Startup apps. Logon-style launches hide controls only after a saved desktop preference attaches successfully. Actual reboot/logon acceptance remains pending.
+
+Preferences use `%LOCALAPPDATA%\GameShelf\settings.json` (1 MiB limit) with atomic replacement and a last-good `.bak`. Invalid, inaccessible or newer primary/backup files are preserved. Valid current preferences, a validated backup or defaults are used read-only until reset. **Reset settings** archives existing files with `.preserved-<id>` suffixes before creating defaults. Reset keeps artwork, manual executables and the actual Windows startup registration. The startup checkbox reads Windows' current registration; loading a backup never enables startup. A failed save retains current preferences and attempts to restore a changed startup entry. A process crash between the registry and file updates cannot make both atomic; check Windows Startup apps if interrupted.
+
+Explicit `--demo`/`--installed`, `--preview`/`--desktop` and `--monitor` override preferences for that session. Discovery-root and sample/cache arguments are also session options. Use `--data-directory <folder>` for an isolated settings/manual/artwork store; logon registration is disabled there, and Credential Manager remains separate. Screenshot helpers use isolated data and inert demos. No background library polling or artwork downloads are scheduled; desktop recovery uses event-triggered, bounded work.
+
+Capture settings, restart persistence and tray interactions on an interactive Windows desktop:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Capture-Settings.ps1 -IsolateDesktop
+dotnet run --project tests/GameShelf.Settings.SmokeTests -c Release -- --desktop
+```
+
+Captures go to ignored `artifacts/phase-06/`. The helper checks an actual popup through native tray callbacks and physical menu clicks, including hidden refresh and full exit. It never enables the user's startup entry or launches a game. Actual tray-icon clicks, Explorer restart and reboot are separate acceptance checks.
 
 Optional offline sample artwork (use only images you have permission to use):
 
@@ -134,12 +154,16 @@ Without `--desktop`, the hosting check verifies native regions, icon exclusions 
 - `src/GameShelf.Core/Discovery/` – neutral manifest readers, package reader contract and manual catalog
 - `src/GameShelf.App/Discovery/` – Windows location/package adapters and library refresh controller
 - `src/GameShelf.Core/Artwork/` – neutral artwork matching/selection contract
+- `src/GameShelf.Core/Settings/` – neutral preferences, order/visibility and bounded atomic JSON storage
 - `src/GameShelf.App/Artwork/` – explicit HTTP requests, validated cache, Windows credentials and picker
 - `src/GameShelf.App/Launching/` – fresh local launch validation, repeat protection and isolated Windows dispatch
+- `src/GameShelf.App/Settings/` – settings dialog and explicit startup/save coordination
+- `src/GameShelf.App/Background/` – native tray, current-user logon entry and instance guard
 - `tests/GameShelf.Core.SmokeTests/` – dependency-free core smoke test
 - `tests/GameShelf.Discovery.SmokeTests/` – synthetic provider, aggregation, manual-storage and cancellation checks
 - `tests/GameShelf.Artwork.SmokeTests/` – HTTP/bounds/error/cancellation, cache/offline, native credentials and picker checks
 - `tests/GameShelf.Launching.SmokeTests/` – platform/identity/cancellation checks and owned native process creation
+- `tests/GameShelf.Settings.SmokeTests/` – storage/recovery, preference projection, startup, instance and tray checks
 - `tests/GameShelf.App.SmokeTests/` – Windows WPF animation, layout, focus and artwork checks
 - `src/GameShelf.App/Hosting/` – isolated Explorer detection, native regions, monitor placement and lifecycle handling
 - `tests/GameShelf.Hosting.SmokeTests/` – Windows native region/fallback checks and opt-in actual Explorer checks
@@ -148,6 +172,7 @@ Without `--desktop`, the hosting check verifies native regions, icon exclusions 
 - `scripts/Capture-Artwork.ps1` – owned artwork fixtures and actual Windows picker/shelf screenshots
 - `scripts/Capture-Launching.ps1` – missing synthetic target screenshots and actual click/Enter/Space error checks
 - `scripts/Capture-Desktop.ps1` – actual Explorer-hosted screenshots, input and runtime-switch checks
+- `scripts/Capture-Settings.ps1` – isolated settings/restart screenshots and actual tray menu actions
 - `docs/IMPLEMENTATION_PLAN.md` – ordered phases, risks, acceptance checks and visual reference
 - `AGENTS.md` – instructions for coding agents
 

@@ -54,6 +54,8 @@ public sealed class WindowsDesktopHost : IDesktopHost
     public IReadOnlyList<DesktopMonitor> Monitors { get; private set; }
     public event EventHandler? StateChanged;
     internal nint NotificationHandle => _notifications.Handle;
+    public double HorizontalPosition { get; set; } = 0.5;
+    public double BottomOffset { get; set; } = 12;
 
     public async Task SetModeAsync(DesktopHostMode mode, string? monitorDevice = null)
     {
@@ -134,17 +136,18 @@ public sealed class WindowsDesktopHost : IDesktopHost
         finally { child?.Release(); }
     }
 
-    private static void Position(DesktopShelfWindow child, ExplorerDesktopSurface surface, DesktopMonitor monitor)
+    private void Position(DesktopShelfWindow child, ExplorerDesktopSurface surface, DesktopMonitor monitor)
     {
         var dpi = DesktopNative.GetDpiForWindow(child.Handle);
         var scale = (dpi == 0 ? 96 : dpi) / 96.0;
         var width = (int)Math.Min(1040 * scale, monitor.WorkArea.Width);
         var height = (int)Math.Ceiling(child.Height * scale);
         if (height + 12 * scale > monitor.WorkArea.Height) throw new InvalidOperationException("This monitor's work area is too short for the shelf.");
+        // Placement refers to the 478-DIP shelf view; the child adds an 8-DIP drawing gutter.
+        var bounds = ShelfPlacement.Calculate(monitor.WorkArea, width, height, scale, HorizontalPosition, Math.Max(0, BottomOffset - 8));
         var point = new DesktopNative.NativePoint
         {
-            X = (int)Math.Round(monitor.WorkArea.Left + (monitor.WorkArea.Width - width) / 2),
-            Y = (int)Math.Round(monitor.WorkArea.Bottom - (ShelfMetrics.ViewHeight + 12) * scale)
+            X = (int)Math.Round(bounds.Left), Y = (int)Math.Round(bounds.Top)
         };
         if (!DesktopNative.ScreenToClient(surface.IconView, ref point)) throw new Win32Exception("Could not map desktop coordinates.");
         if (!DesktopNative.SetWindowPos(child.Handle, 0, point.X, point.Y, width, height, DesktopNative.PositionFlags))

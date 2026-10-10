@@ -77,7 +77,8 @@ $probe = $null
 $shell = $null
 $desktopMinimized = $false
 try {
-    $process = Start-Process -FilePath (Join-Path $stage 'GameShelf.App.exe') -ArgumentList @('--desktop','--monitor',"$MonitorIndex") -PassThru
+    $captureData = Join-Path $stage 'user-data'
+    $process = Start-Process -FilePath (Join-Path $stage 'GameShelf.App.exe') -ArgumentList @('--demo','--desktop','--monitor',"$MonitorIndex",'--data-directory',('"' + $captureData + '"')) -PassThru
     $handle = [IntPtr]::Zero
     for ($i=0; $i -lt 60; $i++) {
         Start-Sleep -Milliseconds 250

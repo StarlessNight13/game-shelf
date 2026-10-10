@@ -1,6 +1,6 @@
 # Game Shelf — implementation plan
 
-**Status:** Phase 5 launch actions/safety in progress, explicitly requested after Phase 4 PR #4 was merged. Validated platform requests, manual executable dispatch, repeat protection and errors are implemented; verification and remaining acceptance are recorded in [Phase 5](phases/PHASE-05.md). [Phase 4 live artwork acceptance](phases/PHASE-04.md), [Phase 3 real-library coverage](phases/PHASE-03.md), [Phase 1 visual limitations](phases/PHASE-01.md) and [Phase 2 cross-version/lifecycle acceptance](phases/PHASE-02.md) remain open.
+**Status:** Phase 6 settings/background behavior in progress, explicitly requested after Phase 5 PR #5 was merged. Saved preferences, native tray controls, opt-in current-user logon registration and duplicate-instance protection are implemented; Windows evidence and remaining acceptance are recorded in [Phase 6](phases/PHASE-06.md). [Phase 5 real-game launches](phases/PHASE-05.md), [Phase 4 live artwork acceptance](phases/PHASE-04.md), [Phase 3 real-library coverage](phases/PHASE-03.md), [Phase 1 visual limitations](phases/PHASE-01.md) and [Phase 2 cross-version/lifecycle acceptance](phases/PHASE-02.md) remain open.
 **Platform:** Windows 10/11, C# / .NET 10, WPF; Win32 interop isolated behind an interface.  
 **Visual reference:** https://www.reddit.com/r/desktops/s/z3bRaxvbXV  
 **Visual brief:** [REFERENCE.md](REFERENCE.md)
@@ -149,13 +149,15 @@ These planned paths are provisional. A phase owner can refine them in the phase 
 
 **Affected surfaces:** settings UI, user preferences, system tray and lifecycle.
 
-- [ ] Persist order, hidden games, cover overrides, chosen monitor, shelf placement, startup option and local executables.
-- [ ] Use user-local application storage (`%LOCALAPPDATA%\GameShelf`) with atomic save and backup/migration plan.
-- [ ] Add a minimal tray menu for settings, refresh, preview mode and exit.
-- [ ] Opt-in launch at user logon. Do not require admin rights or install a service.
-- [ ] Minimize background work when idle. Avoid continuous polling and unnecessary animation.
+- [x] Persist order, hidden games, library/hosting preference, chosen monitor, shelf placement and startup option; retain separate cover overrides/manual executable stores. Process restart verified on Windows 11.
+- [x] Use user-local application storage (`%LOCALAPPDATA%\GameShelf`) with bounded atomic saves, last-good backup, version checks and explicit reset preserving unreadable files.
+- [x] Add a native tray menu for settings, refresh, preview mode, controls and full exit; duplicate launches restore the existing controller.
+- [x] Implement explicit opt-in current-user logon registration without admin rights or a service. Actual Windows logon/reboot acceptance remains pending.
+- [x] Keep background work event-driven; hidden refresh remains usable and no idle polling/continuous animation is added.
 
 **Exit checks:** settings survive reboot, invalid file recovers safely, app exits fully from tray, no unexpected elevation or network activity.
+
+**Acceptance pending:** actual logon/reboot, physical tray-icon activation, actual Explorer restart, Windows 10/DPI matrix and reviewer acceptance. Native menu callbacks, physical menu actions and `--logon` behavior are verified separately from real logon. See [Phase 6 evidence](phases/PHASE-06.md); this phase remains in progress.
 
 ## Phase 7 — Testing, packaging and release
 
@@ -174,7 +176,7 @@ These planned paths are provisional. A phase owner can refine them in the phase 
 
 `Phase 0 -> Phase 1 -> Phase 2 -> Phase 3 -> Phase 4 -> Phase 5 -> Phase 6 -> Phase 7`
 
-- Phase 5 is the current task, at the user's explicit request after merging PR #4. Earlier phases' remaining acceptance is not waived or marked complete.
+- Phase 6 is the current task, at the user's explicit request after merging PR #5. Earlier phases' remaining acceptance is not waived or marked complete.
 - After the data contracts exist, library providers can be split among agents.
 - A reviewer must verify each phase's exit checks before dependent work starts.
 - If the exact reference cannot be measured, flag that blocker and request a higher-resolution capture rather than inventing proportions.
