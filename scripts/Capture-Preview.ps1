@@ -551,6 +551,9 @@ try {
         Click-Owned (Find-Control 'Settings')
         $settingsHandle = [PreviewDesktop]::FindOwnedWindow($process.Id,'Game Shelf settings')
         $settingsRoot = [System.Windows.Automation.AutomationElement]::FromHandle($settingsHandle)
+        # --preview is a session override; retain it explicitly when saving unrelated preferences.
+        $desktopToggle = [System.Windows.Automation.TogglePattern](Settings-Control $settingsRoot 'Open on the desktop').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        if ($desktopToggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On) { $desktopToggle.Toggle() }
         Settings-Category $settingsRoot 'Library & sources'
         $visibleCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),('My Hollow Knight '+[char]0xb7+' STEAM')
         $checkboxType = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty),([System.Windows.Automation.ControlType]::CheckBox)
@@ -560,6 +563,10 @@ try {
         $saveCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Save'
         Click-Owned ($settingsRoot.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$saveCondition))
         Start-Sleep -Milliseconds 600
+        for ($i=0; $i -lt 80; $i++) {
+            if ($null -ne $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$idCondition)) { break }
+            Start-Sleep -Milliseconds 150
+        }
         if ($null -eq $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$idCondition)) { throw 'Settings did not restore the removed case.' }
         # Restart the isolated app, preserving only this capture's temporary data.
         [PreviewDesktop]::SendMessage($handle,0x0010,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null
