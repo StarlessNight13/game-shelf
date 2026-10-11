@@ -213,6 +213,15 @@ internal static class Program
         using var http = new HttpClient(handler);
         using var connection = new ArtworkConnection(keys, new SteamGridDbClient(http, keys.Read));
         var cache = new ArtworkCache(Path.Combine(root, "automatic"));
+        using (var large = new AutomaticArtworkQueue(cache, connection))
+        {
+            var notifications = 0;
+            large.Changed += (_, _) => notifications++;
+            large.SetLibrary(Enumerable.Range(0, 2000).Select(i => new GameEntry("large-" + i, "Large fixture " + i, "Manual", "#000000")).ToArray());
+            Check(notifications == 1 && large.Results.Count == 2000, "Large-library queue rebuilt progress for every entry.");
+            large.Cancel();
+            Check(notifications == 2 && large.Results.All(result => result.State == "Cancelled"), "Batch cancel rebuilt progress for every entry.");
+        }
         using var queue = new AutomaticArtworkQueue(cache, connection);
         GameEntry[] games = [new("steam-fixture", "Original discovered title", "Steam", "#000000", Installation: new("steam", "123", "unused", InstallationState.Installed)),
             new("manual-fixture", "Manual title", "Manual", "#000000"), new("ambiguous-fixture", "Ambiguous", "Manual", "#000000"),

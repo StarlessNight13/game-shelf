@@ -68,18 +68,19 @@ public sealed class AutomaticArtworkQueue(ArtworkCache cache, ArtworkConnection 
     public void Cancel()
     {
         _cancelled = true; _batch?.Cancel();
-        while (_pending.TryDequeue(out var id)) { _scheduled.Remove(id); Set(id, "Cancelled", "Retry to fetch missing artwork."); }
+        while (_pending.TryDequeue(out var id)) { _scheduled.Remove(id); Set(id, "Cancelled", "Retry to fetch missing artwork.", notify: false); }
         Changed?.Invoke(this, EventArgs.Empty);
     }
     private void Enqueue(GameEntry game)
     {
         if (!_scheduled.Add(game.Id)) return;
-        _pending.Enqueue(game.Id); Set(game.Id, "Queued", "Waiting to check missing faces.");
+        _pending.Enqueue(game.Id);
+        _results[game.Id] = new(game.Id, game.Title, "Queued", "Waiting to check missing faces.");
     }
-    private void Set(string id, string state, string detail)
+    private void Set(string id, string state, string detail, bool notify = true)
     {
         if (_games.TryGetValue(id, out var game)) _results[id] = new(id, game.Title, state, detail);
-        Changed?.Invoke(this, EventArgs.Empty);
+        if (notify) Changed?.Invoke(this, EventArgs.Empty);
     }
     private void Start()
     {
@@ -158,7 +159,7 @@ public sealed class AutomaticArtworkQueue(ArtworkCache cache, ArtworkConnection 
                 {
                     _cancelled = true; _batch?.Cancel();
                     while (_pending.TryDequeue(out var waiting))
-                    { _scheduled.Remove(waiting); Set(waiting, "Failed", e.Failure == ArtworkFailure.RateLimit ? "Rate limited; retry after the provider cooldown." : "Connection needs attention in Settings."); }
+                    { _scheduled.Remove(waiting); Set(waiting, "Failed", e.Failure == ArtworkFailure.RateLimit ? "Rate limited; retry after the provider cooldown." : "Connection needs attention in Settings.", notify: false); }
                 }
             }
             catch (Exception e) when (e is not OutOfMemoryException)
