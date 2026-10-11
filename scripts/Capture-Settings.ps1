@@ -68,6 +68,11 @@ function Invoke($Root, [string]$Name) {
     }
     ([Windows.Automation.InvokePattern](Element $Root $Name).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke()
 }
+function Select-Category($Root, [string]$Name) {
+    $nav = Element $Root 'Settings categories'
+    ([Windows.Automation.SelectionItemPattern](Element $nav $Name).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+    Start-Sleep -Milliseconds 150
+}
 function Set-Checked($Root, [string]$Name, [bool]$Value) {
     $nameCondition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty),$Name
     $typeCondition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty),([Windows.Automation.ControlType]::CheckBox)
@@ -174,10 +179,15 @@ try {
     $dialogHandle = [SettingsCapture]::Find($process.Id,'Game Shelf settings')
     $dialog = [Windows.Automation.AutomationElement]::FromHandle($dialogHandle)
     Capture $dialogHandle 'settings-dialog'
+    foreach ($category in @('Shelf layout','Library & sources','Artwork')) {
+        Select-Category $dialog $category
+        Capture $dialogHandle ('settings-' + $category.Split(' ')[0].ToLowerInvariant())
+    }
+    Select-Category $dialog 'General'
     $originalDialog = New-Object SettingsCapture+RECT
     [SettingsCapture]::GetWindowRect($dialogHandle,[ref]$originalDialog) | Out-Null
     $dialogScale = [SettingsCapture]::GetDpiForWindow($dialogHandle)/96.0
-    [SettingsCapture]::SetWindowPos($dialogHandle,[IntPtr]::Zero,0,0,[int](500*$dialogScale),[int](550*$dialogScale),0x16) | Out-Null
+    [SettingsCapture]::SetWindowPos($dialogHandle,[IntPtr]::Zero,0,0,[int](700*$dialogScale),[int](550*$dialogScale),0x16) | Out-Null
     Start-Sleep -Milliseconds 250
     foreach ($footer in @('Save','Cancel',('Reset settings'+[char]0x2026))) {
         if ((Element $dialog $footer).Current.IsOffscreen) { throw "Minimum-size Settings hides $footer" }
@@ -185,8 +195,10 @@ try {
     Capture $dialogHandle 'settings-minimum'
     [SettingsCapture]::SetWindowPos($dialogHandle,[IntPtr]::Zero,0,0,$originalDialog.Right-$originalDialog.Left,$originalDialog.Bottom-$originalDialog.Top,0x16) | Out-Null
     Start-Sleep -Milliseconds 250
+    Select-Category $dialog 'Shelf layout'
     ([Windows.Automation.RangeValuePattern](Element $dialog 'Horizontal position').GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)).SetValue(0.25)
     ([Windows.Automation.RangeValuePattern](Element $dialog 'Bottom offset').GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)).SetValue(40)
+    Select-Category $dialog 'Library & sources'
     Set-Checked $dialog ('HOLLOW KNIGHT ' + [char]0xb7 + ' STEAM') $false
     $list = Element $dialog 'Case order and visibility'
     $itemCondition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty),([Windows.Automation.ControlType]::ListItem)
@@ -213,7 +225,11 @@ try {
     Capture $main 'restarted-shelf'
     Write-Output 'PASS: saved case order/visibility survived process restart.'
     $root = [Windows.Automation.AutomationElement]::FromHandle($main)
-    Invoke $root 'Use desktop'
+    Invoke $root 'Settings'
+    Wait-For { [SettingsCapture]::Find($process.Id,'Game Shelf settings') -ne [IntPtr]::Zero } 'Settings did not open for desktop choice.'
+    $modeDialog = [Windows.Automation.AutomationElement]::FromHandle([SettingsCapture]::Find($process.Id,'Game Shelf settings'))
+    Set-Checked $modeDialog 'Open on the desktop' $true
+    Invoke $modeDialog 'Save'
     Wait-For { [SettingsCapture]::Find($process.Id,'Game Shelf - Desktop',$true) -ne [IntPtr]::Zero } 'Desktop attachment failed.'
     $main = [SettingsCapture]::Find($process.Id,'Game Shelf - Desktop controls')
     $menu = Open-TrayMenu
@@ -252,6 +268,7 @@ try {
     $menu = Open-TrayMenu; Click-Menu $menu ('Settings' + [char]0x2026)
     Wait-For { [SettingsCapture]::Find($process.Id,'Game Shelf settings') -ne [IntPtr]::Zero } 'Tray settings did not open.'
     $dialog = [Windows.Automation.AutomationElement]::FromHandle([SettingsCapture]::Find($process.Id,'Game Shelf settings'))
+    Select-Category $dialog 'Library & sources'
     $visibilityList = Element $dialog 'Case order and visibility'
     $checkboxCondition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty),([Windows.Automation.ControlType]::CheckBox)
     foreach ($row in @(Case-Rows $visibilityList)) {
@@ -267,7 +284,7 @@ try {
     $root = [Windows.Automation.AutomationElement]::FromHandle($main)
     (Element $root 'Shelf menu').SetFocus()
     Start-Sleep -Milliseconds 500
-    foreach ($name in @('Settings','Add .exe','Game library')) {
+    foreach ($name in @('Settings',('Add game (.exe)'+[char]0x2026),'Refresh library')) {
         $item = Element $root $name
         if (!$item.Current.IsEnabled -or $item.Current.IsOffscreen) { throw "Empty shelf lost its controls: $name" }
     }
@@ -284,7 +301,7 @@ try {
         Settings = 'PASS: actual Fluent dialog retains footer actions at minimum size; virtualized rows save order/hidden cases, chosen monitor and position; fresh process restores them'
         Tray = 'PASS: native callback opens actual menu; physical clicks hide, refresh, preview, settings and exit'
         Instance = 'PASS: duplicate process exits and reveals the desktop shelf menu while the independent owner stays hidden'
-        EmptyShelf = 'PASS: hiding every case retains library/add/settings controls; physical shelf-menu exit stops the app'
+        EmptyShelf = 'PASS: hiding every case retains refresh/add/settings controls; physical shelf-menu exit stops the app'
         LogonMode = 'PASS: --logon restores the saved desktop preference and hides controls after successful attachment'
         Limitations = 'No reboot/logon or actual Explorer restart performed; tray icon click itself is not exercised; startup checkbox is never enabled' }
     $json = ($evidence | ConvertTo-Json).Replace("`r`n", "`n") + "`n"
