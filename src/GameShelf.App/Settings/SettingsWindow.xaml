@@ -5,10 +5,36 @@
         Title="Game Shelf settings" Width="860" Height="720" MinWidth="700" MinHeight="550"
         WindowStartupLocation="CenterOwner" Background="{DynamicResource ApplicationBackgroundBrush}" Foreground="{DynamicResource TextFillColorPrimaryBrush}">
   <Window.Resources>
+    <SolidColorBrush x:Key="ConnectionSuccessBrush" Color="#6CCB5F"/>
+    <SolidColorBrush x:Key="ConnectionFailureBrush" Color="#FF99A4"/>
+    <Style x:Key="CategoryItemStyle" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+      <Setter Property="Padding" Value="16,12"/>
+      <Setter Property="Margin" Value="0,0,0,4"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+        <Border x:Name="Row" CornerRadius="8" Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
+          <Grid>
+            <Border x:Name="Indicator" Width="3" Height="18" CornerRadius="2" HorizontalAlignment="Left" Margin="3,0,0,0"
+                    Background="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" Visibility="Collapsed"/>
+            <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
+          </Grid>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="#2D2D2D"/></Trigger>
+          <Trigger Property="IsSelected" Value="True">
+            <Setter TargetName="Row" Property="Background" Value="#353535"/>
+            <Setter TargetName="Indicator" Property="Visibility" Value="Visible"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+          </Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource TextFillColorSecondaryBrush}"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
     <Style TargetType="settings:SettingsPage">
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="settings:SettingsPage">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0">
-          <StackPanel><TextBlock Text="{TemplateBinding Header}" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,20"/>
+          <StackPanel Margin="0,0,0,32"><TextBlock Text="{TemplateBinding Header}" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,20"/>
             <ContentPresenter ContentSource="Content"/>
           </StackPanel>
         </ScrollViewer>
@@ -20,8 +46,8 @@
   <Grid Margin="20">
     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid>
-      <Grid.ColumnDefinitions><ColumnDefinition Width="158"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-      <ListBox x:Name="Categories" SelectedIndex="0" SelectionChanged="Category_Changed" AutomationProperties.Name="Settings categories" Margin="0,0,20,0" BorderThickness="0" Background="Transparent">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="192"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <ListBox x:Name="Categories" SelectedIndex="0" SelectionChanged="Category_Changed" ItemContainerStyle="{StaticResource CategoryItemStyle}" AutomationProperties.Name="Settings categories" Margin="0,0,20,0" Padding="0" BorderThickness="0" Background="Transparent">
         <ListBoxItem Content="General"/><ListBoxItem Content="Shelf layout"/><ListBoxItem Content="Library &amp; sources"/><ListBoxItem Content="Artwork"/>
       </ListBox>
       <Grid Grid.Column="1">
@@ -37,6 +63,13 @@
           <StackPanel>
             <TextBlock Text="Display" Margin="0,0,0,6"/>
             <ComboBox x:Name="Monitors" AutomationProperties.Name="Preferred monitor" Margin="0,0,0,20"/>
+            <DockPanel>
+              <TextBlock Text="Item size" VerticalAlignment="Center"/>
+              <TextBlock Text="{Binding ElementName=ItemSize, Path=Value, StringFormat={}{0:0}%}" HorizontalAlignment="Right"/>
+            </DockPanel>
+            <Slider x:Name="ItemSize" Minimum="50" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" Value="100" AutomationProperties.Name="Shelf item size" Margin="0,8,0,8"/>
+            <Button Content="Reset size to 100%" Click="ResetItemSize_Click" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+            <TextBlock Text="Scales the spines, covers and shelf menu together. Select Save to apply." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,20"/>
             <CheckBox x:Name="Dragging" Content="Enable shelf dragging"/>
             <TextBlock Text="Position is locked by default. When enabled, drag the menu title. Movement stops at the display work-area edges." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,20"/>
             <TextBlock Text="Horizontal position (left to right)"/>
@@ -65,16 +98,23 @@
         </settings:SettingsPage>
         <settings:SettingsPage x:Name="ArtworkPage" Header="Artwork" Visibility="Collapsed">
           <StackPanel>
-            <TextBlock x:Name="ConnectionStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,0,0,12"/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+              <Ellipse x:Name="ConnectionDot" Width="8" Height="8" Fill="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+              <TextBlock x:Name="ConnectionStatus" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
+            <TextBlock x:Name="ConnectionDetail" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,16"/>
             <TextBlock Text="SteamGridDB API key" Margin="0,0,0,6"/>
-            <PasswordBox x:Name="ApiKey" MaxLength="256" AutomationProperties.Name="SteamGridDB API key"/>
+            <Grid>
+              <PasswordBox x:Name="ApiKey" MaxLength="256" PasswordChar="*" PasswordChanged="ApiKey_Changed" AutomationProperties.Name="SteamGridDB API key"/>
+              <TextBlock x:Name="SavedKeyMask" Text="****************" Margin="12,0" VerticalAlignment="Center" IsHitTestVisible="False" Visibility="Collapsed" AutomationProperties.Name="Saved API key"/>
+            </Grid>
             <WrapPanel Margin="0,8,0,8"><Button x:Name="SaveKey" Content="Save key" Click="SaveKey_Click" Margin="0,0,8,8"/><Button x:Name="TestKey" Content="Test connection" Click="TestKey_Click" Margin="0,0,8,8"/><Button x:Name="RemoveKey" Content="Remove key" Click="RemoveKey_Click" Margin="0,0,0,8"/></WrapPanel>
             <TextBlock Text="Saved in Windows Credential Manager for all games and both faces. Key actions apply immediately. Get a key at steamgriddb.com/profile/preferences." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,16"/>
             <CheckBox x:Name="AutomaticArtwork" Content="Automatically fetch missing artwork"/>
             <TextBlock Text="Confident matches receive a cover and a derived spine with a readable title. Manual choices are retained. Ambiguous matches need your review." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
             <TextBlock x:Name="ArtworkProgress" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,0,0,8"/>
             <WrapPanel><Button x:Name="RetryArtwork" Content="Retry missing artwork" Click="RetryArtwork_Click" Margin="0,0,8,8"/><Button x:Name="CancelArtwork" Content="Cancel fetching" Click="CancelArtwork_Click" Margin="0,0,0,8"/></WrapPanel>
-            <ListBox x:Name="ArtworkResults" Height="140" DisplayMemberPath="Label" AutomationProperties.Name="Artwork results" SelectionChanged="ArtworkResult_Changed"/>
+            <ListBox x:Name="ArtworkResults" Height="140" DisplayMemberPath="Label" AutomationProperties.Name="Artwork results" SelectionChanged="ArtworkResult_Changed" MouseDoubleClick="ArtworkResult_DoubleClick" PreviewKeyDown="ArtworkResult_KeyDown"/>
             <TextBlock x:Name="ArtworkDetail" TextWrapping="Wrap" Margin="0,8,0,8"/>
             <Button x:Name="EditArtwork" Content="Edit game artwork…" Click="EditArtwork_Click" HorizontalAlignment="Left"/>
           </StackPanel>

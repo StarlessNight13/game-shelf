@@ -8,9 +8,6 @@
         AutomationProperties.Name="{Binding Title}"
         AutomationProperties.AutomationId="{Binding Game.Id}"
         AutomationProperties.HelpText="{Binding InvocationHelp}">
-  <Button.RenderTransform>
-    <TranslateTransform x:Name="Lift"/>
-  </Button.RenderTransform>
   <Button.Template>
     <ControlTemplate TargetType="Button">
       <Grid>
@@ -32,14 +29,6 @@
                     </Style.Triggers>
                   </Style>
                 </Grid.Style>
-                <Rectangle>
-                  <Rectangle.Fill>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                      <GradientStop Color="#00000000" Offset="0"/>
-                      <GradientStop Color="#90000000" Offset="1"/>
-                    </LinearGradientBrush>
-                  </Rectangle.Fill>
-                </Rectangle>
                 <TextBlock Text="{Binding Title}" Margin="22" TextWrapping="Wrap"
                            TextAlignment="Center" VerticalAlignment="Center"
                            FontFamily="Segoe UI" FontSize="30" FontWeight="Bold" Foreground="#F2F0E9"/>
@@ -90,9 +79,6 @@
                 </TextBlock.Style>
               </TextBlock>
             </Grid>
-            <Border Width="2" HorizontalAlignment="Left" Background="#35FFFFFF" IsHitTestVisible="False"/>
-            <Border Width="2" HorizontalAlignment="Right" Background="#65000000" IsHitTestVisible="False"/>
-            <Border Height="1" VerticalAlignment="Top" Background="#28FFFFFF" IsHitTestVisible="False"/>
           </Grid>
         </Border>
         <Border x:Name="FocusRing" BorderBrush="#F2F0E9" BorderThickness="1"

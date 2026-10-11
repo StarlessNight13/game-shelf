@@ -93,8 +93,7 @@ public partial class GameCase : Button
     {
         var progress = Math.Clamp(Expansion, 0, 1);
         Width = ShelfMetrics.SpineWidth + (ShelfMetrics.CoverWidth - ShelfMetrics.SpineWidth) * progress;
-        Height = ShelfMetrics.CaseHeight + (ShelfMetrics.CoverHeight - ShelfMetrics.CaseHeight) * progress;
-        if (Lift is not null) Lift.Y = -ShelfMetrics.CoverLift * progress;
+        Height = ShelfMetrics.CaseHeight;
         if (_coverFace is not null) _coverFace.Opacity = progress;
         if (_spineFace is not null) _spineFace.Opacity = 1 - progress;
         var layer = progress > 0 ? 1 : 0;

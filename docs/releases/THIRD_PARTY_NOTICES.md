@@ -2,7 +2,7 @@
 
 ## Repository source
 
-The repository has no source license at this phase's baseline. This preview artifact is for project review/testing; it does not invent a license grant. The repository owner must establish source/binary redistribution terms before a public release. The runtime licenses below do not license Game Shelf itself.
+The repository has no source license. This preview artifact is for project review/testing; it does not invent a license grant. The repository owner must establish source/binary redistribution terms before a public release. The runtime licenses below do not license Game Shelf itself.
 
 ## Bundled Microsoft components
 
@@ -13,10 +13,10 @@ The self-contained x64 package includes Microsoft.NETCore.App and Microsoft.Wind
 
 The package builder fails if either runtime's license or required notices cannot be located. Packaging may contact NuGet and the official notice URLs; launching the app makes no such requests. Retain those directories when distributing the complete folder. Notices cover applicable upstream dependencies under their respective terms. Microsoft documents [self-contained publishing](https://learn.microsoft.com/en-us/dotnet/core/deploying/); repositories include [dotnet/runtime](https://github.com/dotnet/runtime), [dotnet/wpf](https://github.com/dotnet/wpf) and [dotnet/winforms](https://github.com/dotnet/winforms).
 
-No other NuGet library is added by this phase. Windows system DLLs are referenced through OS APIs and are not copied into this package. CI/test helpers and their tools are not shipped as application components.
+The application uses the framework without additional NuGet libraries. Windows system DLLs are referenced through OS APIs and are not copied into this package. CI/test helpers and their tools are not shipped as application components.
 
 ## Artwork and services
 
 No third-party covers, reference video, wallpaper, API credential or user library/settings data ships in the archive. Demo graphics are labelled synthetic placeholders. Local artwork requires permission to use the image; a community upload does not confer a right to redistribute its underlying game artwork.
 
-Optional SteamGridDB use is subject to its [API documentation](https://www.steamgriddb.com/api/v2), [terms](https://www.steamgriddb.com/terms) and [privacy policy](https://www.steamgriddb.com/privacy). The user supplies their own credential and explicitly chooses a cover. Steam/Epic/Xbox/Windows names identify integrations; no affiliation or endorsement is asserted. The [Reddit reference](https://www.reddit.com/r/desktops/s/z3bRaxvbXV) is linked for comparison and not redistributed.
+Optional SteamGridDB use is subject to its [API documentation](https://www.steamgriddb.com/api/v2), [terms](https://www.steamgriddb.com/terms) and [privacy policy](https://www.steamgriddb.com/privacy). The user supplies their own credential in Settings; artwork supports automatic matching and manual selection. Steam/Epic/Xbox/Windows names identify integrations; no affiliation or endorsement is asserted. The [Reddit reference](https://www.reddit.com/r/desktops/s/z3bRaxvbXV) is linked for comparison and not redistributed.

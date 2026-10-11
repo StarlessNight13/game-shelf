@@ -144,7 +144,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
     {
         var dpi = DesktopNative.GetDpiForWindow(child.Handle);
         var scale = (dpi == 0 ? 96 : dpi) / 96.0;
-        var width = (int)Math.Min(1040 * scale, monitor.WorkArea.Width);
+        var width = (int)Math.Min(1040 * child.Shelf.ItemScale * scale, monitor.WorkArea.Width);
         var height = (int)Math.Ceiling(child.Height * scale);
         if (height + 12 * scale > monitor.WorkArea.Height) throw new InvalidOperationException("This monitor's work area is too short for the shelf.");
         // Placement refers to the 478-DIP shelf view; the child adds an 8-DIP drawing gutter.

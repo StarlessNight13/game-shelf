@@ -56,13 +56,13 @@ internal static class Program
         var legacyPath = Path.Combine(root, "legacy-movement.json");
         await File.WriteAllTextAsync(legacyPath, "{\"version\":1,\"bottomOffset\":35}");
         var legacy = (await new JsonSettingsStore(legacyPath).LoadAsync()).Settings;
-        Check(!legacy.EnableShelfDragging && legacy.DesktopMode,
+        Check(!legacy.EnableShelfDragging && legacy.DesktopMode && legacy.ShelfItemScale == 1,
             "Omitted preferences must use the locked desktop default.");
         await File.WriteAllTextAsync(legacyPath, "{\"version\":1,\"desktopMode\":false}");
         Check(!(await new JsonSettingsStore(legacyPath).LoadAsync()).Settings.DesktopMode,
             "An explicitly saved preview preference must remain in preview.");
         var first = new UserSettings { InstalledLibrary = true, DesktopMode = true, MonitorDevice = "fixture-monitor", HorizontalPosition = 0.2,
-            BottomOffset = 40, EnableShelfDragging = true, GameOrder = ["steam:20", "steam:10"], HiddenGames = ["steam:10"],
+            BottomOffset = 40, ShelfItemScale = 0.75, EnableShelfDragging = true, GameOrder = ["steam:20", "steam:10"], HiddenGames = ["steam:10"],
             Metadata = new() { ["steam:20"] = new("Local title", "Offline notes\nSecond line") } };
         await store.SaveAsync(first);
         await store.SaveAsync(first with { BottomOffset = 60 });
@@ -71,6 +71,9 @@ internal static class Program
             && restarted.Settings.HiddenGames.SequenceEqual(first.HiddenGames) && restarted.Settings.MonitorDevice == "fixture-monitor", "Restart lost settings.");
         Check(restarted.Settings.Metadata["steam:20"] == first.Metadata["steam:20"], "Restart lost display metadata.");
         Check(restarted.Settings.EnableShelfDragging, "Restart lost explicitly enabled shelf movement.");
+        Check(restarted.Settings.ShelfItemScale == 0.75, "Restart lost the saved shelf item size.");
+        foreach (var scale in new[] { double.NaN, double.PositiveInfinity, 0.49, 1.51 })
+            await FailsAsync<InvalidDataException>(() => store.SaveAsync(first with { ShelfItemScale = scale }));
         Check((await new JsonSettingsStore(store.BackupPath).LoadAsync()).Settings.BottomOffset == 40, "Backup must contain the last good version.");
         using (var cancellation = new CancellationTokenSource())
         {
@@ -88,7 +91,7 @@ internal static class Program
         Check((await store.LoadAsync()).CanSave && Directory.GetFiles(Path.GetDirectoryName(path)!, "*.preserved-*").Length == 2, "Reset must preserve both originals.");
 
         foreach (var content in new[] { "[]", "null", "{}", "{\"version\":\"1\"}", "{\"version\":2}", "{\"version\":1,\"gameOrder\":null}",
-            "{\"version\":1,\"horizontalPosition\":2}", "{\"version\":1,\"gameOrder\":[\"a\",\"a\"]}",
+            "{\"version\":1,\"horizontalPosition\":2}", "{\"version\":1,\"shelfItemScale\":0}", "{\"version\":1,\"shelfItemScale\":2}", "{\"version\":1,\"gameOrder\":[\"a\",\"a\"]}",
             "{\"version\":1,\"metadata\":null}", "{\"version\":1,\"metadata\":{\"steam:20\":null}}",
             "{\"version\":1,\"metadata\":{\"steam:20\":{\"title\":\"\"}}}", new string('x', JsonSettingsStore.MaximumBytes + 1) })
         {
@@ -273,6 +276,7 @@ internal static class Program
             Check(((CheckBox)dialog.FindName("AutomaticArtwork")).IsChecked == true, "Automatic artwork must default to enabled.");
             ((CheckBox)dialog.FindName("AutomaticArtwork")).IsChecked = false;
             ((Slider)dialog.FindName("Bottom")).Value = 55;
+            ((Slider)dialog.FindName("ItemSize")).Value = 75;
             ((Button)dialog.FindName("Save")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         };
         // A bounded fail-safe prevents a broken async save from leaving CI in a modal window.
@@ -284,6 +288,10 @@ internal static class Program
         Check((await new JsonSettingsStore(Path.Combine(root, "dialog.json")).LoadAsync()).Settings.EnableShelfDragging,
             "Actual movement checkbox did not survive restart.");
         Check(!session.Current.AutomaticArtwork, "Automatic artwork preference was not saved.");
+        var reopened = new SettingsWindow(session, [], [], () => Task.CompletedTask);
+        Check(((Slider)reopened.FindName("ItemSize")).Value == 75 && session.Current.ShelfItemScale == 0.75,
+            "Saved item size was not restored in Settings.");
+        reopened.Close();
     }
 
     private sealed class FixtureStartup : ILogonStartup

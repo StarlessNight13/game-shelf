@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using GameShelf.App.Presentation;
 using Microsoft.Win32;
 using GameShelf.Core.Artwork;
 using GameShelf.Core.Catalog;
@@ -85,8 +86,8 @@ public partial class ArtworkWindow : Window
     {
         _previewBytes = null; _previewCandidate = null;
         _saved = await _cache.LoadAsync(Game!.Id, token);
-        PreviewFace.Width = Face == ArtworkFace.Cover ? 294 : 50;
-        PreviewFace.Height = Face == ArtworkFace.Cover ? 442 : 430;
+        PreviewFace.Width = Face == ArtworkFace.Cover ? ShelfMetrics.CoverWidth : ShelfMetrics.SpineWidth;
+        PreviewFace.Height = ShelfMetrics.CaseHeight;
         var saved = Face == ArtworkFace.Cover ? _saved.Cover : _saved.Spine;
         ArtworkPreview.Source = saved?.Image;
         SetSpinePreview(saved?.Selection.Origin == ArtworkOrigin.Derived);

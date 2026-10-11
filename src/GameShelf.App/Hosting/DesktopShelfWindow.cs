@@ -27,8 +27,8 @@ internal sealed class DesktopShelfWindow : Window
         ShowActivated = false;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
-        Width = 1040;
-        Height = ShelfMetrics.ViewHeight + 8; // Drawing gutter for the existing case shadows/focus ring.
+        Width = 1040 * shelf.ItemScale;
+        Height = shelf.Height + 8; // Drawing gutter for the existing case shadows/focus ring.
         shelf.VerticalAlignment = VerticalAlignment.Top;
         Content = shelf;
         LayoutUpdated += UpdateInputRegion;

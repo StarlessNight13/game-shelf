@@ -1,0 +1,20 @@
+{
+    "Windows":  "10.0.26200.0",
+    "Dpi":  96,
+    "ItemSizePercent":  50,
+    "Monitor":  "\\\\.\\DISPLAY1",
+    "WindowWidth":  520,
+    "WindowHeight":  261,
+    "CaseCount":  8,
+    "IdleWidth":  25,
+    "IdleHeight":  215,
+    "HoverWidth":  147,
+    "HoverHeight":  215,
+    "IdleTop":  797,
+    "HoverTop":  797,
+    "VerticalBounds":  "PASS: idle and expanded case have the same top and bottom",
+    "Interaction":  "Not requested",
+    "MenuHeight":  215,
+    "MenuTop":  797,
+    "Menu":  "PASS: physical/stationary hover reveals exactly four quick actions; focus/Tab enters controls; focus exit restores spine"
+}

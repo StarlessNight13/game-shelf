@@ -1,6 +1,7 @@
 # Actual Windows settings/tray/restart checks using an isolated user-data folder and inert demos.
 [CmdletBinding()]
-param([string]$ApplicationPath, [string]$OutputDirectory, [switch]$IsolateDesktop)
+param([string]$ApplicationPath, [string]$OutputDirectory, [switch]$IsolateDesktop,
+    [ValidateRange(50,150)][int]$ItemSizePercent = 100)
 $ErrorActionPreference = 'Stop'
 if (!$ApplicationPath) { $ApplicationPath = Join-Path $PSScriptRoot '..\src\GameShelf.App\bin\Release\net10.0-windows\GameShelf.App.exe' }
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot '..\artifacts\phase-06' }
@@ -131,6 +132,17 @@ function Case-Ids([IntPtr]$Window) {
     return @($root.FindAll([Windows.Automation.TreeScope]::Descendants,$condition) | Where-Object { $_.Current.AutomationId -like 'demo-*' } |
         Sort-Object { $_.Current.BoundingRectangle.Left } | ForEach-Object { $_.Current.AutomationId })
 }
+function Check-CaseSize([IntPtr]$Window) {
+    $root = [Windows.Automation.AutomationElement]::FromHandle($Window)
+    $condition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::AutomationIdProperty),'demo-02'
+    $case = $root.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+    if ($null -eq $case) { throw 'Scaled fixture case is missing.' }
+    $scale = $ItemSizePercent / 100 * ([SettingsCapture]::GetDpiForWindow($Window) / 96.0)
+    $bounds = $case.Current.BoundingRectangle
+    if ([Math]::Abs($bounds.Width - 50 * $scale) -gt 2 -or [Math]::Abs($bounds.Height - 430 * $scale) -gt 2) {
+        throw 'Actual Windows spine bounds do not match the saved item size.'
+    }
+}
 function Stop-Owned {
     if ($null -eq $process -or $process.HasExited) { return }
     $main = [SettingsCapture]::Find($process.Id,'Game Shelf - Preview')
@@ -181,6 +193,9 @@ try {
     Capture $dialogHandle 'settings-dialog'
     foreach ($category in @('Shelf layout','Library & sources','Artwork')) {
         Select-Category $dialog $category
+        if ($category -eq 'Shelf layout') {
+            ([Windows.Automation.RangeValuePattern](Element $dialog 'Shelf item size').GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)).SetValue($ItemSizePercent)
+        }
         Capture $dialogHandle ('settings-' + $category.Split(' ')[0].ToLowerInvariant())
     }
     Select-Category $dialog 'General'
@@ -208,10 +223,13 @@ try {
     Invoke $dialog 'Move up'
     Invoke $dialog 'Save'
     Wait-For { [SettingsCapture]::Find($process.Id,'Game Shelf settings') -eq [IntPtr]::Zero } 'Settings did not save.'
+    $preferences = Get-Content (Join-Path $data 'settings.json') -Raw | ConvertFrom-Json
+    if ([Math]::Abs($preferences.shelfItemScale * 100 - $ItemSizePercent) -gt 0.01) { throw 'Shelf item size was not saved.' }
     $expected = @('demo-02','demo-03','demo-04','demo-05','demo-06','demo-08','demo-07')
     Wait-For { ((Case-Ids $main) -join ',') -eq ($expected -join ',') } 'Saved order/visibility did not apply to the shelf.'
     [SettingsCapture]::SetCursorPos(200,200) | Out-Null
     Capture $main 'managed-shelf'
+    Check-CaseSize $main
     $savedBounds = New-Object SettingsCapture+RECT
     [SettingsCapture]::GetWindowRect($main,[ref]$savedBounds) | Out-Null
     Stop-Owned
@@ -221,7 +239,10 @@ try {
     if (((Case-Ids $main) -join ',') -ne ($expected -join ',')) { throw 'Restart lost order/hidden preferences.' }
     $restartedBounds = New-Object SettingsCapture+RECT
     [SettingsCapture]::GetWindowRect($main,[ref]$restartedBounds) | Out-Null
-    if ($savedBounds.Left -ne $restartedBounds.Left -or $savedBounds.Top -ne $restartedBounds.Top) { throw 'Restart lost shelf position.' }
+    if ($savedBounds.Left -ne $restartedBounds.Left -or $savedBounds.Top -ne $restartedBounds.Top -or
+        ($savedBounds.Right-$savedBounds.Left) -ne ($restartedBounds.Right-$restartedBounds.Left) -or
+        ($savedBounds.Bottom-$savedBounds.Top) -ne ($restartedBounds.Bottom-$restartedBounds.Top)) { throw 'Restart lost shelf position or size.' }
+    Check-CaseSize $main
     Capture $main 'restarted-shelf'
     Write-Output 'PASS: saved case order/visibility survived process restart.'
     $root = [Windows.Automation.AutomationElement]::FromHandle($main)
@@ -243,7 +264,9 @@ try {
     $child = [SettingsCapture]::Find($process.Id,'Game Shelf - Desktop',$true)
     $desktopRoot = [Windows.Automation.AutomationElement]::FromHandle($child)
     $shelfMenu = Element $desktopRoot 'Shelf menu'
-    Wait-For { $shelfMenu.Current.BoundingRectangle.Width -gt 250 } 'Duplicate launch did not reveal the shelf menu.'
+    $expandedMenuMinimum = 250 * $ItemSizePercent / 100 * ([SettingsCapture]::GetDpiForWindow($child) / 96.0)
+    Wait-For { $shelfMenu.Current.BoundingRectangle.Width -gt $expandedMenuMinimum } 'Duplicate launch did not reveal the shelf menu.'
+    Check-CaseSize $child
     if ([SettingsCapture]::IsWindowVisible($main)) { throw 'Duplicate launch restored an external toolbar owner.' }
     Write-Output 'PASS: duplicate launch exited and revealed the desktop shelf menu.'
     $menu = Open-TrayMenu; Click-Menu $menu 'Hide desktop controls'
@@ -298,6 +321,8 @@ try {
     [SettingsCapture]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
     if (!$process.WaitForExit(5000)) { throw 'Shelf menu exit did not fully stop the process.' }
     $evidence = [ordered]@{ Windows = [Environment]::OSVersion.Version.ToString(); Dpi = $observedDpi
+        ItemSizePercent = $ItemSizePercent
+        ItemSize = 'PASS: the actual size slider saves its percentage, applies to preview/desktop and survives a fresh process with unchanged shelf bounds'
         Settings = 'PASS: actual Fluent dialog retains footer actions at minimum size; virtualized rows save order/hidden cases, chosen monitor and position; fresh process restores them'
         Tray = 'PASS: native callback opens actual menu; physical clicks hide, refresh, preview, settings and exit'
         Instance = 'PASS: duplicate process exits and reveals the desktop shelf menu while the independent owner stays hidden'

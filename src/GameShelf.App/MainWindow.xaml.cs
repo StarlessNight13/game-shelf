@@ -55,6 +55,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Shelf.ItemScale = Preferences.ShelfItemScale;
+        Width = 1040 * Shelf.ItemScale;
+        Height = Shelf.Height + 8;
         _artworkConnection = new(_artworkKeys, new SteamGridDbClient(_artworkHttp, _artworkKeys.Read));
         _automaticArtwork = new(_artworkCache, _artworkConnection);
         _artworkConnection.Changed += (_, _) => _automaticArtwork.SetEnabled(Preferences.AutomaticArtwork && _artworkConnection.CanRequest);
@@ -105,7 +108,7 @@ public partial class MainWindow : Window
             if (_closing) return;
             _host = new WindowsDesktopHost(() =>
             {
-                var view = new ShelfView { CanEditGames = _settings?.Loaded.CanSave == true };
+                var view = new ShelfView { CanEditGames = _settings?.Loaded.CanSave == true, ItemScale = Preferences.ShelfItemScale };
                 view.SetGames(_games, artworkDirectory, _cachedArtwork);
                 view.CaseInvoked += Shelf_CaseInvoked;
                 view.GameActionRequested += Shelf_GameActionRequested;
@@ -157,7 +160,8 @@ public partial class MainWindow : Window
         var waitingForDesktop = _host.IsAttaching || (_initializing && (Application.Current as App)?.StartOnDesktop == true);
         if (!desktop && !waitingForDesktop && !IsVisible && !_closing) ShowControls();
         Shelf.Visibility = desktop ? Visibility.Collapsed : Visibility.Visible;
-        Height = ShelfMetrics.ViewHeight + 8; // Preserve the case/menu shadow below the row.
+        Shelf.ItemScale = Preferences.ShelfItemScale;
+        Height = Shelf.Height + 8; // Preserve the case/menu shadow below the row.
         Title = desktop ? "Game Shelf - Desktop controls" : "Game Shelf - Preview";
         _automaticArtwork.SetSuspended(_host.IsSuspended || _host.IsAttaching || _initializing);
         UpdateStatus();
@@ -174,7 +178,7 @@ public partial class MainWindow : Window
         if (monitor is not null)
         {
             var scale = DesktopNative.GetDpiForWindow(handle) / 96.0;
-            var width = (int)Math.Min(1040 * scale, monitor.WorkArea.Width);
+            var width = (int)Math.Min(1040 * Shelf.ItemScale * scale, monitor.WorkArea.Width);
             var height = (int)Math.Round(Height * scale);
             var placement = ShelfPlacement.Calculate(monitor.WorkArea, width, height, scale, Preferences.HorizontalPosition, Preferences.BottomOffset);
             var x = (int)Math.Round(placement.Left);

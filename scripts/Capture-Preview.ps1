@@ -6,6 +6,7 @@ param(
     [string]$Prefix = 'after',
     [string]$ApplicationArguments,
     [int]$MonitorIndex = 0,
+    [ValidateRange(50,150)][int]$ItemSizePercent = 100,
     [switch]$CheckLibrary,
     [switch]$CheckArtwork,
     [switch]$CheckMenu,
@@ -72,6 +73,8 @@ $startOptions.FileName = (Resolve-Path $ApplicationPath).ProviderPath
 $startOptions.UseShellExecute = $false
 $captureData = Join-Path ([IO.Path]::GetTempPath()) ('GameShelf-preview-capture-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $captureData | Out-Null
+$itemScale = $ItemSizePercent / 100
+[IO.File]::WriteAllText((Join-Path $captureData 'settings.json'), (@{ version = 1; desktopMode = $false; shelfItemScale = $itemScale } | ConvertTo-Json))
 $startOptions.Arguments = '--demo --preview --data-directory "' + $captureData + '" ' + $ApplicationArguments
 $process = [System.Diagnostics.Process]::Start($startOptions)
 $backdrop = $null
@@ -214,14 +217,25 @@ try {
     Start-Sleep -Milliseconds 500
     Save-Capture 'idle'
     $idle = $cases[0].Current.BoundingRectangle
+    $dpi = [PreviewDesktop]::GetDpiForWindow($handle)
     [PreviewDesktop]::SetCursorPos([int]($idle.Left+$idle.Width/2),[int]($idle.Top+$idle.Height/2)) | Out-Null
-    Start-Sleep -Milliseconds 600
+    for ($i=0; $i -lt 40; $i++) {
+        Start-Sleep -Milliseconds 100
+        if ([Math]::Abs($cases[0].Current.BoundingRectangle.Width - 294*$dpi/96*$itemScale) -lt 2) { break }
+    }
+    if ([Math]::Abs($cases[0].Current.BoundingRectangle.Width - 294*$dpi/96*$itemScale) -ge 2) {
+        throw 'Initial physical hover did not expand the first cover.'
+    }
     Save-Capture 'hover'
     $hover = $cases[0].Current.BoundingRectangle
+    if ([Math]::Abs($hover.Top-$idle.Top) -gt 1 -or [Math]::Abs($hover.Bottom-$idle.Bottom) -gt 1) {
+        throw 'Hover changed the case height or vertical position.'
+    }
     $dpi = [PreviewDesktop]::GetDpiForWindow($handle)
     $evidence = [ordered]@{
         Windows = [Environment]::OSVersion.Version.ToString()
         Dpi = $dpi
+        ItemSizePercent = $ItemSizePercent
         Monitor = $screen.DeviceName
         WindowWidth = $rect.Right-$rect.Left
         WindowHeight = $rect.Bottom-$rect.Top
@@ -230,14 +244,17 @@ try {
         IdleHeight = $idle.Height
         HoverWidth = $hover.Width
         HoverHeight = $hover.Height
+        IdleTop = $idle.Top
+        HoverTop = $hover.Top
+        VerticalBounds = 'PASS: idle and expanded case have the same top and bottom'
         Interaction = 'Not requested'
     }
     if ($CheckRapidHover) {
         [PreviewDesktop]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
         Start-Sleep -Milliseconds 400
-        $sweepY = [int]($rect.Bottom-150*$dpi/96)
+        $sweepY = [int]($rect.Bottom-150*$dpi/96*$itemScale)
         for ($pass=0; $pass -lt 12; $pass++) {
-            $positions = @($cases | ForEach-Object { [int]($_.Current.BoundingRectangle.Left+12*$dpi/96) })
+            $positions = @($cases | ForEach-Object { [int]($_.Current.BoundingRectangle.Left+12*$dpi/96*$itemScale) })
             if ($pass % 2) { [array]::Reverse($positions) }
             foreach ($sweepX in $positions) {
                 [PreviewDesktop]::SetCursorPos($sweepX,$sweepY) | Out-Null
@@ -245,7 +262,7 @@ try {
             }
             [PreviewDesktop]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
             Start-Sleep -Milliseconds 350
-            $stuck = @($cases | Where-Object { [Math]::Abs($_.Current.BoundingRectangle.Width-50*$dpi/96) -gt 2 })
+            $stuck = @($cases | Where-Object { [Math]::Abs($_.Current.BoundingRectangle.Width-50*$dpi/96*$itemScale) -gt 2 })
             if ($stuck.Count) {
                 Save-Capture 'rapid-hover-failure'
                 throw "Fast sweep $pass left expanded cases: $(@($stuck | ForEach-Object { $_.Current.Name + ':' + $_.Current.BoundingRectangle.Width }) -join ', ')."
@@ -268,7 +285,7 @@ try {
             $bounds = $case.Current.BoundingRectangle
             [PreviewDesktop]::SetCursorPos([int]($bounds.Left+$bounds.Width/2),[int]($bounds.Top+$bounds.Height/2)) | Out-Null
             Start-Sleep -Milliseconds 400
-            if ([Math]::Abs($case.Current.BoundingRectangle.Width-294*$dpi/96) -gt 2) {
+            if ([Math]::Abs($case.Current.BoundingRectangle.Width-294*$dpi/96*$itemScale) -gt 2) {
                 Save-Capture 'failure'
                 $failedCursor = New-Object PreviewDesktop+POINT
                 [PreviewDesktop]::GetCursorPos([ref]$failedCursor) | Out-Null
@@ -280,13 +297,13 @@ try {
         Save-Capture 'last-hover'
         [PreviewDesktop]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
         Start-Sleep -Milliseconds 500
-        if (@($cases | Where-Object { [Math]::Abs($_.Current.BoundingRectangle.Width-50*$dpi/96) -gt 2 }).Count -ne 0) {
+        if (@($cases | Where-Object { [Math]::Abs($_.Current.BoundingRectangle.Width-50*$dpi/96*$itemScale) -gt 2 }).Count -ne 0) {
             throw 'Mouse exit left a case expanded.'
         }
         $cases[0].SetFocus()
         Start-Sleep -Milliseconds 500
         Save-Capture 'focus'
-        if ([Math]::Abs($cases[0].Current.BoundingRectangle.Width-294*$dpi/96) -gt 2) {
+        if ([Math]::Abs($cases[0].Current.BoundingRectangle.Width-294*$dpi/96*$itemScale) -gt 2) {
             throw 'Keyboard focus failed to expand the first case.'
         }
         $evidence.Interaction = 'PASS: stationary hover, full mouse sweep, last cover, exit collapse and keyboard focus'
@@ -389,10 +406,16 @@ try {
         [PreviewDesktop]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
         Start-Sleep -Milliseconds 500
         $menu = Open-ShelfMenu
-        if ([Math]::Abs($menu.Current.BoundingRectangle.Width-294*$dpi/96) -gt 2) { throw 'Hover did not reveal the menu.' }
+        if ([Math]::Abs($menu.Current.BoundingRectangle.Width-294*$dpi/96*$itemScale) -gt 2) { throw 'Hover did not reveal the menu.' }
+        $menuBounds = $menu.Current.BoundingRectangle
+        if ([Math]::Abs($menuBounds.Top-$idle.Top) -gt 1 -or [Math]::Abs($menuBounds.Bottom-$idle.Bottom) -gt 1) {
+            throw 'Expanded menu does not retain the case height and alignment.'
+        }
+        $evidence.MenuHeight = $menuBounds.Height
+        $evidence.MenuTop = $menuBounds.Top
         Save-Capture 'menu-hover'
         Start-Sleep -Milliseconds 1200
-        if ([Math]::Abs($menu.Current.BoundingRectangle.Width-294*$dpi/96) -gt 2) { throw 'Stationary menu hover collapsed.' }
+        if ([Math]::Abs($menu.Current.BoundingRectangle.Width-294*$dpi/96*$itemScale) -gt 2) { throw 'Stationary menu hover collapsed.' }
         foreach ($name in @('Refresh library',('Add game (.exe)'+[char]0x2026),'Settings','Exit Game Shelf')) {
             $control = Find-Control $name
             if ($null -eq $control -or $control.Current.IsOffscreen -or $control.Current.BoundingRectangle.Height -lt 1) { throw "Menu item is hidden or clipped: $name" }
@@ -403,10 +426,10 @@ try {
         [PreviewDesktop]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
         $cases[0].SetFocus()
         Start-Sleep -Milliseconds 500
-        if ([Math]::Abs($menu.Current.BoundingRectangle.Width-50*$dpi/96) -gt 2) { throw 'Leaving the menu controls did not restore its spine.' }
+        if ([Math]::Abs($menu.Current.BoundingRectangle.Width-50*$dpi/96*$itemScale) -gt 2) { throw 'Leaving the menu controls did not restore its spine.' }
         $menu.SetFocus()
         Start-Sleep -Milliseconds 500
-        if ([Math]::Abs($menu.Current.BoundingRectangle.Width-294*$dpi/96) -gt 2) { throw 'Keyboard focus did not reveal the menu.' }
+        if ([Math]::Abs($menu.Current.BoundingRectangle.Width-294*$dpi/96*$itemScale) -gt 2) { throw 'Keyboard focus did not reveal the menu.' }
         Save-Capture 'menu-focus'
         [PreviewDesktop]::SendKey(9,$false)
         [PreviewDesktop]::SendKey(9,$true)
@@ -510,7 +533,7 @@ try {
         if ($null -ne (Find-GameAction 'Play')) { throw 'Escape did not dismiss game actions.' }
         [PreviewDesktop]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
         Start-Sleep -Milliseconds 600
-        if ([Math]::Abs($firstCase.Current.BoundingRectangle.Width-50*$dpi/96) -gt 2) { throw 'Dismissing mouse-opened actions left the case expanded.' }
+        if ([Math]::Abs($firstCase.Current.BoundingRectangle.Width-50*$dpi/96*$itemScale) -gt 2) { throw 'Dismissing mouse-opened actions left the case expanded.' }
         [PreviewDesktop]::SetWindowPos($backdrop.Handle,$handle,$rect.Left,$rect.Top,$rect.Right-$rect.Left,$rect.Bottom-$rect.Top,0x10) | Out-Null
         Open-GameActions $firstCase | Out-Null
         Click-Owned (Find-GameAction ('Edit metadata'+[char]0x2026))

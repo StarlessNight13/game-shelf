@@ -1,36 +1,34 @@
 # Agent instructions
 
-Read `README.md`, `docs/REFERENCE.md`, and `docs/IMPLEMENTATION_PLAN.md` before editing code.
+Read `README.md`, `docs/REFERENCE.md`, and `docs/releases/MANUAL_REGRESSION.md` before editing code.
 
 ## Non-negotiable scope
 
 - Target **Windows 10/11** using **C# / .NET 10 / WPF**, with Win32 interoperability only when needed.
 - The [Reddit post](https://www.reddit.com/r/desktops/s/z3bRaxvbXV) is the visual source of truth. Recreate the physical DVD-case shelf. Do **not** substitute ordinary tiles, a grid, a taskbar dock, or a modern dashboard.
 - Preserve narrow, packed *spines* at rest and smooth expansion to the *front cover* on hover. Reproduce proportions, spacing, shadows, alignment, animation and desktop positioning after checking the reference image.
-- The scaffold is a normal preview window. Do not claim that it is attached to the Windows desktop, detects games, or launches them.
+- Describe only implemented behavior and distinguish recorded validation from pending acceptance. Demo cases remain inert in both preview and desktop modes.
 - Treat the demo titles, sample colors and fake cover graphics as placeholders only. Do not present them as visual acceptance.
 - Never embed an API key, token, private file path, or third-party artwork without an appropriate right to redistribute.
 - Keep untrusted game metadata separate from process launching. Do not execute arbitrary strings from artwork or metadata providers.
 
 ## Work procedure
 
-1. Inspect the current phase, contracts, and prior commits.
-2. Create a **small phase-specific plan** before implementing that phase. Put it in `docs/phases/PHASE-XX.md`; include affected files, tests, risks and rollback.
-3. Work on a feature branch. Keep changes small and focused, with one reviewer-ready PR per phase.
-4. Run `dotnet restore GameShelf.slnx`, `dotnet build GameShelf.slnx -c Release`, and `dotnet run --project tests/GameShelf.Core.SmokeTests -c Release` on Windows.
+1. Inspect the current implementation, contracts, known limitations and prior commits.
+2. **Use the current branch. Create a new branch only when the user explicitly asks.**
+3. Keep changes small and focused. Describe implementation plans in the conversation when useful; create separate plan files only when requested.
+4. For code changes, run `dotnet restore GameShelf.slnx`, `dotnet build GameShelf.slnx -c Release`, and `dotnet run --project tests/GameShelf.Core.SmokeTests -c Release` on Windows, plus the relevant suites in `scripts/Test-Windows.ps1`. For documentation-only changes, check links and the diff.
 5. For changes to visuals or shell attachment, also collect before/after screenshots on the actual Windows desktop. Compare them with the reference and record differences; CI compilation alone is not enough.
-6. Update phase status and limitations in the plan. Do not mark a feature complete if only its interface or mock exists.
-7. Obtain review against the acceptance checklist before starting the next dependent phase.
+6. Update current behavior and limitations in the existing README, reference or release checklist as appropriate. Do not mark a feature complete if only its interface or mock exists.
+7. Record evidence and review against `docs/releases/MANUAL_REGRESSION.md`; keep untested acceptance items pending.
 
 ## Module boundaries
 
 - `GameShelf.Core`: no dependency on WPF, shell APIs, UI brushes, or launchers. Contracts and neutral game records.
-- `GameShelf.App`: visual UI, interaction, Windows integration (future). Avoid adding platform scanning into XAML code-behind.
+- `GameShelf.App`: visual UI, interaction and Windows integration, with separate discovery, artwork, hosting, launching, settings and background services. Avoid adding platform scanning into XAML code-behind.
 - `tests/`: fast independent contract checks; add proper unit/integration tests as code grows.
 - Add game discovery providers behind `IGameLibrarySource`; do not tie the UI to Steam/Epic/Xbox implementation details.
 
-## Scope at repository initialization
+## Current implementation
 
-- Present: solution, core game model, sample source, WPF preview with DVD-spine hover prototype, CI build and smoke check.
-- Absent: accurate artwork, real desktop attachment, installed-game discovery, SteamGridDB client, production launcher, settings persistence and installer.
-- Agents should start with **Phase 1: Visual fidelity**, not rewrite the scaffold.
+Use the README for current capabilities and the release checklist for remaining acceptance. Extend the existing shelf and service boundaries; preserve the physical DVD-case design and safe preview fallback. Placeholder artwork, synthetic tests and developer-host package checks do not establish final visual, real-game or clean-machine acceptance.

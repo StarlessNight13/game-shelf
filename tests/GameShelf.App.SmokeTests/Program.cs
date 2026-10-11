@@ -59,6 +59,7 @@ internal static class Program
                 var cases = Descendants<GameCase>(shelf).ToArray();
                 Require(cases.Length == games.Count, "Shelf dropped demo entries.");
                 await CheckShelfMenuAsync(shelf, window, cases);
+                await CheckItemSizesAsync(shelf, window, cases);
                 window.UpdateLayout();
 
                 var first = cases[0];
@@ -102,7 +103,7 @@ internal static class Program
                 Require(visible.Left >= -1 && visible.Right <= viewport.ActualWidth + 1,
                     "Keyboard focus failed to scroll the last expanded cover into view.");
                 Require(visible.Top >= -1 && visible.Bottom <= viewport.ActualHeight + 1,
-                    "Overflow viewport clips the lifted cover.");
+                    "Overflow viewport clips the expanded cover.");
 
                 var invoked = false;
                 shelf.CaseInvoked += (_, game) => invoked = game.IsDemo && game.LaunchTarget is null;
@@ -137,6 +138,69 @@ internal static class Program
         };
         app.Run(window);
         return result;
+    }
+
+    private static async Task CheckItemSizesAsync(ShelfView shelf, Window window, GameCase[] cases)
+    {
+        foreach (var scale in new[] { 0.5, 0.75, 1.0, 1.5 })
+        {
+            Keyboard.ClearFocus();
+            foreach (var gameCase in cases) gameCase.ResetExpansion();
+            shelf.ItemScale = scale;
+            window.Width = 1040 * scale;
+            window.Height = shelf.Height + 60;
+            window.UpdateLayout();
+            var bounds = cases[0].TransformToAncestor(shelf).TransformBounds(new Rect(cases[0].RenderSize));
+            Require(Math.Abs(bounds.Width - 50 * scale) < 1 && Math.Abs(bounds.Height - 430 * scale) < 1,
+                "Item sizing changed the packed spine proportions.");
+            Require(shelf.GetInteractiveBounds().Any(rect => Math.Abs(rect.Width - bounds.Width) < 1),
+                "Scaled cases lost their native interactive bounds.");
+            var menu = shelf.Menu!;
+            var menuSpine = menu.TransformToAncestor(shelf).TransformBounds(new Rect(menu.RenderSize));
+            menu.SetHovered(true);
+            HoldPartialClock(menu, ShelfMenu.ExpansionProperty);
+            window.UpdateLayout();
+            RequireFixedVerticalBounds(menu, shelf, menuSpine);
+            menu.SetHovered(false);
+            await UntilAsync(() => menu.Expansion == 0);
+            menu.SetHovered(true);
+            await UntilAsync(() => menu.Expansion == 1);
+            window.UpdateLayout();
+            RequireFixedVerticalBounds(menu, shelf, menuSpine);
+            menu.SetHovered(false);
+            await UntilAsync(() => menu.Expansion == 0);
+            var spine = cases[^1].TransformToAncestor(shelf).TransformBounds(new Rect(cases[^1].RenderSize));
+            cases[^1].SetExpanded(true);
+            HoldPartialClock(cases[^1], GameCase.ExpansionProperty);
+            window.UpdateLayout();
+            RequireFixedVerticalBounds(cases[^1], shelf, spine);
+            cases[^1].SetExpanded(false);
+            await UntilAsync(() => cases[^1].Expansion == 0);
+            cases[^1].Focus();
+            await UntilAsync(() => cases[^1].Expansion == 1);
+            window.UpdateLayout();
+            var viewport = Descendants<ScrollContentPresenter>(shelf).First();
+            var cover = cases[^1].TransformToAncestor(viewport).TransformBounds(new Rect(cases[^1].RenderSize));
+            Require(Math.Abs(cover.Width - 294 * scale) < 1 && Math.Abs(cover.Height - 430 * scale) < 1,
+                "Item sizing changed expanded cover proportions.");
+            RequireFixedVerticalBounds(cases[^1], shelf, spine);
+            Require(cover.Left >= -1 && cover.Right <= viewport.ActualWidth + 1
+                && cover.Top >= -1 && cover.Bottom <= viewport.ActualHeight + 1,
+                "Sized shelf clipped the focused last cover or failed to scroll it into view.");
+        }
+        Keyboard.ClearFocus();
+        foreach (var gameCase in cases) gameCase.ResetExpansion();
+        shelf.ItemScale = 1;
+        window.Width = 1040;
+        window.Height = 544;
+        window.UpdateLayout();
+    }
+
+    private static void RequireFixedVerticalBounds(FrameworkElement control, Visual ancestor, Rect spine)
+    {
+        var expanded = control.TransformToAncestor(ancestor).TransformBounds(new Rect(control.RenderSize));
+        Require(Math.Abs(expanded.Top - spine.Top) < 0.1 && Math.Abs(expanded.Bottom - spine.Bottom) < 0.1,
+            $"{control.GetType().Name} changed height or vertical position during expansion.");
     }
 
     private static async Task CheckSuspensionAsync(ShelfView shelf, GameCase[] cases)
@@ -198,7 +262,7 @@ internal static class Program
         menu.SetHovered(true);
         await UntilAsync(() => menu.Expansion == 1);
         window.UpdateLayout();
-        Require(menu.ActualWidth == 294 && menu.ActualHeight == 442, "Menu does not match cover proportions.");
+        Require(menu.ActualWidth == 294 && menu.ActualHeight == 430, "Menu does not match fixed-height cover proportions.");
         var menuRight = menu.TransformToAncestor(shelf).Transform(new Point(menu.ActualWidth, 0)).X;
         var caseLeft = cases[0].TransformToAncestor(shelf).Transform(new Point()).X;
         Require(Math.Abs(caseLeft - menuRight - 2) < 0.1 && cases.All(c => c.Expansion == 0),

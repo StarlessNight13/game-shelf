@@ -6,9 +6,11 @@ A Windows desktop game shelf inspired by the physical DVD-case display in the [o
 
 ## Current state
 
-**Phase 9 centralizes Settings and automatically fills missing artwork using one saved connection**, with matching, derived spines, cancellation and evidence in the [Phase 9 plan](docs/phases/PHASE-09.md). Review and live-account acceptance remain pending. **Phase 8 adds an in-shelf hover menu, game actions, Fluent controls and opt-in bounded dragging**, with implementation/evidence in the [Phase 8 plan](docs/phases/PHASE-08.md); reviewer acceptance remains pending. Self-contained Windows x64 preview packaging, package integrity/executable checks and a [manual release regression matrix](docs/releases/MANUAL_REGRESSION.md) are implemented; see the [Phase 7 plan and evidence](docs/phases/PHASE-07.md). These are review candidates, with no public release or final visual/clean-machine acceptance. Saved shelf preferences, tray controls, duplicate-instance protection and opt-in logon startup retain [Phase 6's remaining acceptance](docs/phases/PHASE-06.md). [Phase 5 real-game launches](docs/phases/PHASE-05.md), the [Phase 4 artwork picker/cache](docs/phases/PHASE-04.md) and [installed-library discovery](docs/phases/PHASE-03.md) retain their documented limits.
+The shelf implements desktop hosting with a preview fallback, installed-library discovery, validated launch requests, game actions, saved preferences, tray controls and opt-in logon startup. Central Settings manages a shared artwork connection, automatic matching, derived spines and manual overrides. Self-contained Windows x64 preview packaging and package integrity checks are available. This remains a preview; final visual, live-service, real-game and clean-machine acceptance is tracked in the [release checklist and recorded evidence](docs/releases/MANUAL_REGRESSION.md).
 
-The first launch is an Explorer desktop widget with inert demo cases and its position locked; later executable launches restore saved preferences. Ordinary windows cover it. A visible fullscreen app on its monitor pauses/hides the shelf; minimizing, closing or leaving fullscreen resumes it without activation. The process stays resident for automatic resume and tray access. The [desktop host](docs/phases/PHASE-02.md) has been checked on Windows 11 at 100% scaling; Windows 10, actual mixed DPI, exclusive games, Explorer restart and other lifecycle acceptance remain pending. Cases use marked placeholders until local images are chosen or a configured artwork connection supplies confident matches; [Phase 1 visual acceptance](docs/phases/PHASE-01.md) remains open. **Demo cases never launch programs.** Real game launch acceptance per platform remains pending; Windows process creation is checked with an owned test executable. Without an artwork key, startup and library refresh make no artwork network requests. With automatic fetching enabled and a saved key, missing real-game artwork is fetched on startup or library refresh; complete caches need no downloads.
+The first launch is an Explorer desktop widget with inert demo cases and its position locked; later executable launches restore saved preferences. Ordinary windows cover it. A visible fullscreen app on its monitor pauses/hides the shelf; minimizing, closing or leaving fullscreen resumes it without activation. The process stays resident for automatic resume and tray access. Recorded desktop checks cover Windows 11 at 100% scaling; Windows 10, actual higher/mixed DPI, exclusive games and Explorer/power/logon lifecycle remain pending. Cases use marked placeholders until local images are chosen or a configured artwork connection supplies confident matches. The [visual reference and measurements](docs/REFERENCE.md) retain the outstanding appearance differences. **Demo cases never launch programs.** Real game launch acceptance per platform remains pending; Windows process creation is checked with an owned test executable.
+
+Without an artwork key, startup and library refresh make no artwork network requests. With automatic fetching enabled and a saved key, missing real-game artwork is fetched on startup or library refresh; complete caches need no downloads. Live SteamGridDB account compatibility and real-library match review remain pending.
 
 ## Requirements
 
@@ -103,7 +105,7 @@ Steam roots come from current-user/machine registry views; extra libraries come 
 dotnet run --project src/GameShelf.App -- --installed --steam-root "D:\Steam" --epic-manifests "D:\EpicData\Manifests"
 ```
 
-Steam manifests may include tools. Epic requires game-category metadata and excludes identifiable DLC/engine entries. Xbox/Store coverage is limited to current-user registered packages with readable `MicrosoftGame.config` and matching application IDs; legacy/protected/unregistered Game Pass games may be absent. No elevation or package permission changes are requested. See the phase plan for format and real-machine coverage. Discovery records remain neutral metadata; the app's launch service revalidates local identities separately.
+Steam manifests may include tools. Epic requires game-category metadata and excludes identifiable DLC/engine entries. Xbox/Store coverage is limited to current-user registered packages with readable `MicrosoftGame.config` and matching application IDs; legacy/protected/unregistered Game Pass games may be absent. No elevation or package permission changes are requested. Real Epic/GDK discovery and the platform matrix remain pending in the [release checklist](docs/releases/MANUAL_REGRESSION.md). Discovery records remain neutral metadata; the app's launch service revalidates local identities separately.
 
 Desktop hosting is the default for fresh preferences. From preview, enable **Settings → General → Open on the desktop** and Save to attach the shelf to Explorer, or start there explicitly:
 
@@ -113,7 +115,7 @@ dotnet run --project src/GameShelf.App -- --desktop --monitor 0
 
 Monitor indices start at zero; the primary monitor is first. Settings → Shelf layout chooses the display at runtime. The hover menu travels with the desktop shelf; the independent dialog/fallback owner stays hidden. The tray also provides **Preview mode** and exit. If attachment or bounded recovery fails, the normal preview and its menu return with the reason in the menu status. Desktop icons take priority where they overlap the shelf, which can trim a case or menu. No Explorer windows are created or hidden by the product.
 
-Choose **Settings** to move cases up/down, hide them, choose a monitor and adjust horizontal position or distance above the taskbar work area. Preferences apply on **Save** and survive process restart. New discoveries follow saved cases in catalog order; absent IDs keep their order/visibility until they return. Hidden games remain in the library and retain their artwork/manual entries. **Settings → Artwork** includes hidden games. Use General, Shelf layout and Library & sources for hosting mode, display and library preferences. Dragging in preview or desktop mode is temporary; shelf placement is saved through Settings. The movement option itself survives restart and can be unchecked to lock the shelf again.
+Choose **Settings** to move cases up/down, hide them, choose a monitor and adjust horizontal position or distance above the taskbar work area. **Shelf layout → Item size** scales the spines, covers and shelf menu together from 50% to 150%, preserving their proportions and hover motion. **Reset size to 100%** restores the default dimensions. Cases and the menu have flat faces and expand only in width: both idle and hover are 430 units tall at 100%, with no vertical lift. Preferences apply on **Save** and survive process restart; Cancel discards edits. Very large sizes on a short work area can require the preview fallback. New discoveries follow saved cases in catalog order; absent IDs keep their order/visibility until they return. Hidden games remain in the library and retain their artwork/manual entries. **Settings → Artwork** includes hidden games. Use General, Shelf layout and Library & sources for hosting mode, display and library preferences. Dragging in preview or desktop mode is temporary; shelf placement is saved through Settings. The movement option itself survives restart and can be unchecked to lock the shelf again.
 
 The tray menu provides **Show controls**, **Settings**, **Refresh library**, **Preview mode**, **Hide desktop controls** and **Exit**. In desktop mode, Show controls reveals the shelf menu without activating or raising it; Hide desktop controls dismisses it while leaving its spine available. Refresh works while menu items are hidden. A failed attachment restores the normal preview. **Exit**, **Exit Game Shelf** and Escape stop the app completely; they do not stop already launched games. A second launch with the same data directory reveals the existing shelf menu (or restores the normal preview) and exits; its command-line options are not forwarded. While fullscreen pauses the shelf, Show controls and duplicate activation leave it paused. The guard is per user and interactive Windows session. The desktop menu remains behind normal application windows; use tray **Preview mode** to bring the shelf into a foreground preview.
 
@@ -127,10 +129,11 @@ Capture settings, restart persistence and tray interactions on an interactive Wi
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Capture-Settings.ps1 -IsolateDesktop
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Capture-Settings.ps1 -ItemSizePercent 75 -IsolateDesktop
 dotnet run --project tests/GameShelf.Settings.SmokeTests -c Release -- --desktop
 ```
 
-Captures go to ignored `artifacts/phase-06/`. The helper checks an actual popup through native tray callbacks and physical menu clicks, including hidden refresh and full exit. It never enables the user's startup entry or launches a game. Actual tray-icon clicks, Explorer restart and reboot are separate acceptance checks.
+Captures go to ignored `artifacts/phase-06/`; use `-OutputDirectory <folder>` to retain separate size comparisons. The helper verifies saved size against actual preview/desktop spine bounds and restart, then checks an actual popup through native tray callbacks and physical menu clicks, including hidden refresh and full exit. It never enables the user's startup entry or launches a game. Actual tray-icon clicks, Explorer restart and reboot are separate acceptance checks.
 
 Run `scripts/Capture-Widget.ps1` on an interactive Windows desktop after the Release build to check default desktop startup, ordinary-window coverage, fullscreen pause/resume, startup during fullscreen and short process CPU samples. It uses isolated inert demos and owned probe windows, then restores the desktop; evidence goes to ignored `artifacts/phase-08/widget/`. Optional `-BaselinePath <previous GameShelf.App.exe>` adds a before capture/sample from a retained previous build.
 
@@ -146,6 +149,7 @@ The WPF smoke check opens a temporary Windows window. To capture actual desktop 
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Capture-Preview.ps1 -CheckInteraction -CheckRapidHover -CheckMenu -CheckGameActions
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Capture-Preview.ps1 -ItemSizePercent 75 -CheckInteraction -CheckRapidHover -CheckMenu
 ```
 
 Captures go to ignored `artifacts/phase-01/`. The script temporarily brings its preview forward over a neutral Windows backdrop, then closes both and restores the pointer. The optional game-action check uses inert demos and an isolated temporary data folder to edit, reorder, remove/restore and restart with saved metadata. Run it at each actual Windows display scaling setting; it records the observed DPI.
@@ -154,7 +158,9 @@ Open **Settings → Artwork** to save, test or remove the shared SteamGridDB key
 
 **Automatically fetch missing artwork** defaults on. A successful connection check starts a batch for every real game in the current library, including hidden cases; startup/refresh also fill missing artwork. Demo cases remain inert. Installed Steam app IDs take precedence over title search. Unique normalized exact titles and conservative spelling matches qualify; ambiguous sequels/editions and missing covers appear in Settings for review. Candidates are ranked by cover proportions, score, resolution and a stable tie-break. There are at most two network operations in flight, shared with manual requests. Cancel preserves completed art; Retry checks missing faces. Rejected credentials and provider cooldowns stop the batch. Fullscreen suspension cancels/requeues unfinished automatic work for desktop resume. Complete caches do not download again; there are no periodic artwork scans.
 
-From a game's actions choose **Artwork…**, or use **Settings → Artwork → Edit game artwork…**. Search, confirm a game, preview a portrait and **Use selected cover** to correct a match. Both face pages use the shared connection and contain no key input. Covers also supply a derived narrow spine background with a readable vertical title; independent custom spines are imported locally. Cover replacements update derived spines while retaining custom ones. Automatically chosen, derived and manual origins, matched game/grid IDs and attribution are kept in the cache. Manual artwork takes precedence, including when selected during a background download. These spines are app-rendered adaptations, not authentic downloaded DVD spines. Artwork data never changes discovery identity or game-launch instructions.
+The saved key appears as a fixed asterisk mask in **Settings → Artwork**. Enter a replacement to enable Save key. Opening that page checks a saved, unverified connection: a green dot and **Connected** indicate success, while a red dot and **Connection failed** indicate a failed check. Checking/cancelled/unverified states remain neutral; removing the key removes its mask. The secret remains in Credential Manager and is never loaded into the displayed mask.
+
+From a game's actions choose **Artwork…**, use **Settings → Artwork → Edit game artwork…**, or double-click a game in the Artwork results list. Pressing Enter on a selected result also opens that game's editor. Search, confirm a game, preview a portrait and **Use selected cover** to correct a match. Both face pages use the shared connection and contain no key input. Covers also supply a derived narrow spine background with a readable vertical title; independent custom spines are imported locally. Cover replacements update derived spines while retaining custom ones. Automatically chosen, derived and manual origins, matched game/grid IDs and attribution are kept in the cache. Manual artwork takes precedence, including when selected during a background download. These spines are app-rendered adaptations, not authentic downloaded DVD spines. Artwork data never changes discovery identity or game-launch instructions.
 
 Images fill their face with an aspect-preserving centered crop by default. **Fit entire image** preserves the whole image with letterboxing; **Apply fit to saved image** persists that choice. **Refresh saved cover** redownloads the saved remote cover; local images can be replaced through the file picker. **Reset this face** removes only that face's override and returns to its placeholder or explicit sample image. Failed/cancelled downloads or saves retain the previous choice; unreadable cache entries fall back and report an error. Corrupt selection JSON is preserved and blocks edits until repaired or moved aside.
 
@@ -194,7 +200,7 @@ dotnet run --project tests/GameShelf.Hosting.SmokeTests -c Release -- --desktop
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Capture-Desktop.ps1
 ```
 
-Without `--desktop`, the hosting check verifies native regions, icon exclusions and forced-failure fallback without requiring Explorer (also run in CI). The interactive check additionally attaches to Explorer, recreates only its own destroyed shelf window, exercises display/resume notification paths and checks each available monitor. It does not restart Explorer or change display/power settings. The capture helper temporarily minimizes/restores normal windows, shows a neutral child behind the actual shelf, checks physical hover/click and the runtime switch, then closes its windows and restores the pointer. Captures go to ignored `artifacts/phase-02/`. See the phase plan for actual lifecycle and OS checks still required.
+Without `--desktop`, the hosting check verifies native regions, icon exclusions and forced-failure fallback without requiring Explorer (also run in CI). The interactive check additionally attaches to Explorer, recreates only its own destroyed shelf window, exercises display/resume notification paths and checks each available monitor. It does not restart Explorer or change display/power settings. The capture helper temporarily minimizes/restores normal windows, shows a neutral child behind the actual shelf, checks physical hover/click and the runtime switch, then closes its windows and restores the pointer. Captures go to ignored `artifacts/phase-02/`. See the [release checklist](docs/releases/MANUAL_REGRESSION.md) for actual lifecycle and OS checks still required.
 
 Capture locked/enabled shelf movement and all four edge stops with isolated inert demo data:
 
@@ -207,13 +213,13 @@ The helper minimizes/restores normal windows, uses an owned neutral backdrop and
 
 ## Repository map
 
-- `src/GameShelf.App/` – WPF preview UI and future Windows desktop integration
+- `src/GameShelf.App/` – WPF shelf UI, preview and Windows desktop integration
 - `src/GameShelf.Core/` – shared game model and library-source contract
 - `src/GameShelf.Core/Discovery/` – neutral manifest readers, package reader contract and manual catalog
 - `src/GameShelf.App/Discovery/` – Windows location/package adapters and library refresh controller
 - `src/GameShelf.Core/Artwork/` – neutral artwork matching/selection contract
 - `src/GameShelf.Core/Settings/` – neutral preferences, order/visibility and bounded atomic JSON storage
-- `src/GameShelf.App/Artwork/` – explicit HTTP requests, validated cache, Windows credentials and picker
+- `src/GameShelf.App/Artwork/` – shared artwork connection, automatic queue, validated cache, Windows credentials and picker
 - `src/GameShelf.App/Launching/` – fresh local launch validation, repeat protection and isolated Windows dispatch
 - `src/GameShelf.App/Settings/` – settings dialog and explicit startup/save coordination
 - `src/GameShelf.App/Background/` – native tray, current-user logon entry and instance guard
@@ -232,13 +238,15 @@ The helper minimizes/restores normal windows, uses an owned neutral backdrop and
 - `scripts/Capture-Desktop.ps1` – actual Explorer-hosted screenshots, input and runtime-switch checks
 - `scripts/Capture-Movement.ps1` – physical opt-in movement and work-area edge checks in preview/Explorer
 - `scripts/Capture-Settings.ps1` – isolated settings/restart screenshots and actual tray menu actions
-- `docs/IMPLEMENTATION_PLAN.md` – ordered phases, risks, acceptance checks and visual reference
+- `scripts/Capture-Widget.ps1` – desktop startup, ordinary-window coverage and fullscreen pause/resume checks
+- `docs/REFERENCE.md` – visual contract, source measurements and comparison limits
+- `docs/releases/` – portable use, release notes, notices and acceptance checklist with retained evidence links
 - `AGENTS.md` – instructions for coding agents
 
 ## Design reference
 
 - [Gaming Focused Desktop – r/desktops](https://www.reddit.com/r/desktops/s/z3bRaxvbXV)
 - Author's description: built as a native desktop widget; sources Steam, Epic and Xbox; supports manual executables and SteamGridDB artwork.
-- The **reference is the visual source of truth**. Mock artwork in the scaffold is deliberately temporary. Match the screenshot before adding enhancements.
+- The **reference is the visual source of truth**. Demo and derived artwork do not establish final visual acceptance.
 
-See [the implementation plan](docs/IMPLEMENTATION_PLAN.md) before changing behavior.
+Read the [visual contract](docs/REFERENCE.md) and [remaining acceptance checks](docs/releases/MANUAL_REGRESSION.md) before changing behavior.

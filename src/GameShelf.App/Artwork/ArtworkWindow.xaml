@@ -46,7 +46,7 @@
           <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <Viewbox Grid.Row="0" Stretch="Uniform">
-          <Border x:Name="PreviewFace" Width="294" Height="442" Background="#17191D" ClipToBounds="True">
+          <Border x:Name="PreviewFace" Width="294" Height="430" Background="#17191D" ClipToBounds="True">
             <Grid><Image x:Name="ArtworkPreview" Stretch="UniformToFill"/>
               <Border x:Name="SpineShade" Background="#BD101216" Visibility="Collapsed"/>
               <TextBlock x:Name="SpinePreviewTitle" Foreground="#F2F0E9" FontSize="19" FontWeight="Bold" TextTrimming="CharacterEllipsis" MaxWidth="360" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">

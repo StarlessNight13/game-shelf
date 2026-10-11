@@ -43,9 +43,12 @@ public static class ShelfDesktopCapture {
  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr window);
  [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
  public static IntPtr FindDialog(uint process) {
+  return FindWindow(process,"Game Shelf");
+ }
+ public static IntPtr FindWindow(uint process,string title) {
   IntPtr found=IntPtr.Zero;
   EnumWindows((w,p)=> { uint id; GetWindowThreadProcessId(w,out id); var t=new StringBuilder(256); GetWindowText(w,t,256);
-   if (id==process && t.ToString()=="Game Shelf") { found=w; return false; } return true;
+   if (id==process && t.ToString()==title) { found=w; return false; } return true;
   },IntPtr.Zero); return found;
  }
  public static IntPtr FindShelf(uint process) {
@@ -150,6 +153,9 @@ try {
     Save-Capture 'desktop-hover'
     $hover = $cases[0].Current.BoundingRectangle
     if ([Math]::Abs($hover.Width-294*$dpi/96) -gt 2) { throw 'Desktop hover did not expand the first cover.' }
+    if ([Math]::Abs($hover.Top-$idle.Top) -gt 1 -or [Math]::Abs($hover.Bottom-$idle.Bottom) -gt 1) {
+        throw 'Desktop hover changed the case height or vertical position.'
+    }
     Start-Sleep -Milliseconds 1000
     if ([Math]::Abs($cases[0].Current.BoundingRectangle.Width-$hover.Width) -gt 1) { throw 'Native region changes lost stationary hover.' }
     foreach ($case in $cases) {
@@ -180,6 +186,10 @@ try {
     [ShelfDesktopCapture]::SetCursorPos([int]($menuBounds.Left+$menuBounds.Width/2),[int]($menuBounds.Top+$menuBounds.Height/2)) | Out-Null
     Start-Sleep -Milliseconds 600
     if ([Math]::Abs($menu.Current.BoundingRectangle.Width-294*$dpi/96) -gt 2) { throw 'Native desktop menu hover did not expand.' }
+    $expandedMenu = $menu.Current.BoundingRectangle
+    if ([Math]::Abs($expandedMenu.Top-$idle.Top) -gt 1 -or [Math]::Abs($expandedMenu.Bottom-$idle.Bottom) -gt 1) {
+        throw 'Expanded desktop menu changed the case height or alignment.'
+    }
     Save-Capture 'desktop-menu-hover'
     [ShelfDesktopCapture]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
     Start-Sleep -Milliseconds 500
@@ -239,19 +249,37 @@ try {
     if ([ShelfDesktopCapture]::IsWindow($dialogHandle)) { throw 'The demo message did not close.' }
     [ShelfDesktopCapture]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
 
-    # Switch using the menu inside the actual shelf and verify the Explorer child is gone.
+    # Open Settings from the actual shelf, save Preview mode and verify the Explorer child is gone.
     $menuBounds = $menu.Current.BoundingRectangle
     [ShelfDesktopCapture]::SetCursorPos([int]($menuBounds.Left+$menuBounds.Width/2),[int]($menuBounds.Top+$menuBounds.Height/2)) | Out-Null
     Start-Sleep -Milliseconds 600
-    $previewCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Use preview'
-    $previewButtonCondition = New-Object System.Windows.Automation.AndCondition $previewCondition,$condition
-    $preview = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$previewButtonCondition)
-    if ($null -eq $preview) { throw 'The shelf menu has no Preview button.' }
-    $previewBounds = $preview.Current.BoundingRectangle
-    [ShelfDesktopCapture]::SetCursorPos([int]($previewBounds.Left+$previewBounds.Width/2),[int]($previewBounds.Top+$previewBounds.Height/2)) | Out-Null
+    $settingsCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Settings'
+    $settingsButtonCondition = New-Object System.Windows.Automation.AndCondition $settingsCondition,$condition
+    $settings = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$settingsButtonCondition)
+    if ($null -eq $settings) { throw 'The shelf menu has no Settings button.' }
+    $settingsBounds = $settings.Current.BoundingRectangle
+    [ShelfDesktopCapture]::SetCursorPos([int]($settingsBounds.Left+$settingsBounds.Width/2),[int]($settingsBounds.Top+$settingsBounds.Height/2)) | Out-Null
     [ShelfDesktopCapture]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
     [ShelfDesktopCapture]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 500
+    $settingsHandle = [IntPtr]::Zero
+    for ($i=0; $i -lt 40; $i++) {
+        Start-Sleep -Milliseconds 100
+        $settingsHandle = [ShelfDesktopCapture]::FindWindow($process.Id,'Game Shelf settings')
+        if ($settingsHandle -ne [IntPtr]::Zero) { break }
+    }
+    if ($settingsHandle -eq [IntPtr]::Zero) { throw 'Physical menu click did not open Settings.' }
+    $settingsRoot = [System.Windows.Automation.AutomationElement]::FromHandle($settingsHandle)
+    $desktopCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Open on the desktop'
+    $desktop = $settingsRoot.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$desktopCondition)
+    if ($null -eq $desktop) { throw 'Desktop setting is missing.' }
+    $toggle = [System.Windows.Automation.TogglePattern]$desktop.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { throw 'Desktop mode is not reflected in Settings.' }
+    $toggle.Toggle()
+    $saveCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Save'
+    $save = $settingsRoot.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$saveCondition)
+    if ($null -eq $save) { throw 'Settings Save button is missing.' }
+    ([System.Windows.Automation.InvokePattern]$save.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+    for ($i=0; $i -lt 40 -and [ShelfDesktopCapture]::IsWindow($handle); $i++) { Start-Sleep -Milliseconds 100 }
     if ([ShelfDesktopCapture]::IsWindow($handle)) { throw 'Runtime Preview switch left an Explorer child alive.' }
     $evidence = [ordered]@{
         Windows = [Environment]::OSVersion.Version.ToString(); Dpi = $dpi
@@ -262,7 +290,10 @@ try {
         CaseCount = $cases.Count; IdleWidth = $idle.Width; IdleHeight = $idle.Height
         DesktopIconCount = $iconCount
         HoverWidth = $hover.Width; HoverHeight = $hover.Height
-        Interaction = 'PASS: actual Explorer child, Show desktop toggle in both directions, stationary hover, full sweep, twelve alternating 20ms sweeps with exit collapse, native menu hover, normal-window occlusion, transparent padding, physical game action menu and explicit inert Play, physical shelf-menu Preview switch'
+        IdleTop = $idle.Top; HoverTop = $hover.Top
+        MenuHeight = $expandedMenu.Height; MenuTop = $expandedMenu.Top
+        VerticalBounds = 'PASS: idle/expanded cases and expanded menu share the same top and bottom'
+        Interaction = 'PASS: actual Explorer child, Show desktop toggle in both directions, stationary hover, full sweep, twelve alternating 20ms sweeps with exit collapse, native menu hover, normal-window occlusion, transparent padding, physical game action menu and explicit inert Play, physical shelf-menu Settings click and saved Preview switch'
         Capture = 'CopyFromScreen over a temporary neutral Explorer child; backdrop removed for input check'
     }
     $json = ($evidence | ConvertTo-Json).Replace("`r`n", "`n") + "`n"

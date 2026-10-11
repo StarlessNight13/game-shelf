@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using GameShelf.App.Artwork;
@@ -239,7 +240,22 @@ internal static class Program
         await WaitUntilAsync(() => !queue.IsRunning, "Cached retry did not finish.");
         Check(downloads == 2, "Cached retry duplicated downloads.");
         using (var reopened = new ArtworkConnection(keys, new SteamGridDbClient(http, keys.Read)))
+        {
             Check(reopened.HasKey && reopened.Status.StartsWith("Saved"), "Saved connection lost on recreation.");
+            await reopened.DownloadAsync(ImageUrl);
+            Check(reopened.State == ArtworkConnectionState.Saved, "An unauthenticated CDN image falsely validated the saved API key.");
+            await reopened.SearchAsync("Original discovered title");
+            Check(reopened.State == ArtworkConnectionState.Connected, "Successful authenticated API lookup did not mark the connection as working.");
+            var respond = handler.Respond;
+            handler.Respond = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
+            try
+            {
+                await ExpectAsync<ArtworkRequestException>(() => reopened.DownloadAsync(ImageUrl));
+                Check(reopened.State == ArtworkConnectionState.Connected && reopened.CanRequest,
+                    "A denied CDN image incorrectly rejected the authenticated API connection.");
+            }
+            finally { handler.Respond = respond; }
+        }
         // A manual cover committed while an automatic download was in flight must win the atomic commit.
         await cache.SaveAsync("race", ArtworkFace.Cover, bytes, ArtworkFit.Fit);
         Check(!await cache.SaveAutomaticAsync("race", CreateImage(600, 900, 5), new(1, ImageUrl, 600, 900, "author"), 12), "Automatic save overwrote manual cover.");
@@ -312,15 +328,56 @@ internal static class Program
         {
             ((PasswordBox)dialog.FindName("ApiKey")).Password = TestKey;
             ((Button)dialog.FindName("SaveKey")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await WaitUntilAsync(() => ((Button)dialog.FindName("SaveKey")).IsEnabled, "Settings key save did not finish.");
+            await WaitUntilAsync(() => ((Button)dialog.FindName("TestKey")).IsEnabled, "Settings key save did not finish.");
             Check(connection.CanRequest && ((PasswordBox)dialog.FindName("ApiKey")).Password.Length == 0, "Settings did not persist/test/clear key entry.");
+            Check(((TextBlock)dialog.FindName("SavedKeyMask")).IsVisible && !((Button)dialog.FindName("SaveKey")).IsEnabled,
+                "Stored key mask is missing or can be submitted as a replacement.");
+            Check(((TextBlock)dialog.FindName("ConnectionStatus")).Text == "Connected"
+                && ((SolidColorBrush)((TextBlock)dialog.FindName("ConnectionStatus")).Foreground).Color.G > 150,
+                "Successful API validation did not show a green Connected badge.");
             Check(!File.Exists(Path.Combine(root, "artwork-settings.json")), "Saving a credential wrote preferences or secret JSON.");
         }
         finally { dialog.Close(); }
         var reopened = new GameShelf.App.Settings.SettingsWindow(session, [], [], () => Task.CompletedTask, connection, artworkPage: true);
         reopened.Show();
-        try { Check(((TextBlock)reopened.FindName("ConnectionStatus")).Text.Contains("Connected"), "Settings reopen lost the shared connection status."); }
+        try
+        {
+            Check(((TextBlock)reopened.FindName("ConnectionStatus")).Text.Contains("Connected")
+                && ((TextBlock)reopened.FindName("SavedKeyMask")).IsVisible, "Settings reopen lost the saved mask or shared connection status.");
+            handler.Respond = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+            ((Button)reopened.FindName("TestKey")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitUntilAsync(() => ((Button)reopened.FindName("TestKey")).IsEnabled, "Failed Settings connection check did not finish.");
+            var color = ((SolidColorBrush)((TextBlock)reopened.FindName("ConnectionStatus")).Foreground).Color;
+            Check(connection.State == ArtworkConnectionState.Failed && ((TextBlock)reopened.FindName("ConnectionStatus")).Text == "Connection failed"
+                && color.R > color.G && ((TextBlock)reopened.FindName("SavedKeyMask")).IsVisible,
+                "Rejected saved key lost its mask or failed to show red connection status.");
+            ((Button)reopened.FindName("RemoveKey")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(keys.Read() is null && ((TextBlock)reopened.FindName("SavedKeyMask")).Visibility == Visibility.Collapsed,
+                "Removing the saved key left its mask visible.");
+        }
         finally { reopened.Close(); }
+
+        using var queue = new AutomaticArtworkQueue(new ArtworkCache(Path.Combine(root, "double-click-cache")), connection);
+        GameEntry[] games = [new("fixture-one", "Same title", "Fixture", "#000000"), new("fixture-two", "Same title", "Fixture", "#000000")];
+        queue.SetLibrary(games);
+        string? edited = null;
+        var editor = new GameShelf.App.Settings.SettingsWindow(session, games, [], () => Task.CompletedTask,
+            connection, queue, id => edited = id, artworkPage: true);
+        editor.Show(); editor.UpdateLayout();
+        try
+        {
+            var list = (ListBox)editor.FindName("ArtworkResults");
+            list.SelectedIndex = 1;
+            var row = (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(0);
+            list.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = Control.MouseDoubleClickEvent, Source = row });
+            Check(edited == ((ArtworkJobResult)row.Content).GameId, "Double-click artwork editing lost the clicked game's identity.");
+            edited = null;
+            list.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = Control.MouseDoubleClickEvent, Source = list });
+            Check(edited is null, "Double-clicking empty artwork list space opened the previous selection.");
+        }
+        finally { editor.Close(); }
     }
 
     private static async Task CheckCredentialsAsync()

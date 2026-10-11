@@ -9,6 +9,7 @@ using GameShelf.App.Hosting;
 using GameShelf.App.Controls;
 using GameShelf.App.Presentation;
 using GameShelf.Core.Catalog;
+using GameShelf.Core.Settings;
 using GameShelf.App.Artwork;
 
 namespace GameShelf.App.Views;
@@ -17,6 +18,10 @@ public partial class ShelfView : UserControl
 {
     public static readonly DependencyProperty MenuProperty = DependencyProperty.Register(
         nameof(Menu), typeof(ShelfMenu), typeof(ShelfView));
+    public static readonly DependencyProperty ItemScaleProperty = DependencyProperty.Register(
+        nameof(ItemScale), typeof(double), typeof(ShelfView), new PropertyMetadata(1.0, ItemScale_Changed),
+        value => value is double scale && double.IsFinite(scale)
+            && scale is >= UserSettings.MinimumShelfItemScale and <= UserSettings.MaximumShelfItemScale);
     private GameCase? _activeCase;
     private GameCase? _focusedCase;
     private Point? _lastPointer;
@@ -40,6 +45,16 @@ public partial class ShelfView : UserControl
     internal bool IsSuspended { get; private set; }
     internal bool IsPointerTracking => _pointerCheck.IsEnabled;
     public ShelfMenu? Menu { get => (ShelfMenu?)GetValue(MenuProperty); set => SetValue(MenuProperty, value); }
+    public double ItemScale { get => (double)GetValue(ItemScaleProperty); set => SetValue(ItemScaleProperty, value); }
+
+    private static void ItemScale_Changed(DependencyObject sender, DependencyPropertyChangedEventArgs e)
+    {
+        var shelf = (ShelfView)sender;
+        var scale = (double)e.NewValue;
+        shelf.ShelfRow.LayoutTransform = new ScaleTransform(scale, scale);
+        // Keep viewport padding and the scrollbar usable at every item size.
+        shelf.Height = ShelfMetrics.RowHeight * scale + ShelfMetrics.ViewHeight - ShelfMetrics.RowHeight;
+    }
 
     internal void SetSuspended(bool suspended)
     {

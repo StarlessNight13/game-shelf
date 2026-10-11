@@ -1,0 +1,16 @@
+{
+    "Windows":  "10.0.26200.0",
+    "Dpi":  96,
+    "ItemSizePercent":  75,
+    "Monitor":  "\\\\.\\DISPLAY1",
+    "WindowWidth":  780,
+    "WindowHeight":  374,
+    "CaseCount":  8,
+    "IdleWidth":  38,
+    "IdleHeight":  323,
+    "HoverWidth":  221,
+    "HoverHeight":  332,
+    "Interaction":  "PASS: stationary hover, full mouse sweep, last cover, exit collapse and keyboard focus",
+    "RapidHover":  "PASS: twelve alternating 20ms pointer sweeps; all cases collapsed after each exit",
+    "Menu":  "PASS: physical/stationary hover reveals exactly four quick actions; focus/Tab enters controls; focus exit restores spine"
+}

@@ -6,9 +6,6 @@
              AutomationProperties.Name="Shelf menu" AutomationProperties.AutomationId="ShelfMenu"
              AutomationProperties.HelpText="Hover or focus to show Game Shelf controls."
              GotKeyboardFocus="Menu_GotKeyboardFocus" LostKeyboardFocus="Menu_LostKeyboardFocus">
-  <UserControl.RenderTransform>
-    <TranslateTransform x:Name="Lift"/>
-  </UserControl.RenderTransform>
   <Grid>
     <Border Background="#17191D" BorderBrush="#B0121418" BorderThickness="1" CornerRadius="2">
       <Border.Effect>
@@ -20,15 +17,7 @@
           <ContentPresenter Content="{Binding MenuContent, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
         </Grid>
         <Grid x:Name="SpineFace" Width="48" HorizontalAlignment="Center" IsHitTestVisible="False">
-          <Border>
-            <Border.Background>
-              <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                <GradientStop Color="#303943" Offset="0"/>
-                <GradientStop Color="#202731" Offset="0.45"/>
-                <GradientStop Color="#151A21" Offset="1"/>
-              </LinearGradientBrush>
-            </Border.Background>
-          </Border>
+          <Border Background="#202731"/>
           <TextBlock Text="GAME SHELF" FontFamily="Segoe UI" FontSize="19" FontWeight="Bold"
                      Foreground="#F2F0E9" HorizontalAlignment="Center" VerticalAlignment="Center">
             <TextBlock.LayoutTransform><RotateTransform Angle="-90"/></TextBlock.LayoutTransform>
@@ -36,9 +25,6 @@
           <TextBlock Text="≡" Foreground="#B3BAC4" FontSize="24"
                      HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,14"/>
         </Grid>
-        <Border Width="2" HorizontalAlignment="Left" Background="#35FFFFFF" IsHitTestVisible="False"/>
-        <Border Width="2" HorizontalAlignment="Right" Background="#65000000" IsHitTestVisible="False"/>
-        <Border Height="1" VerticalAlignment="Top" Background="#28FFFFFF" IsHitTestVisible="False"/>
       </Grid>
     </Border>
     <Border BorderBrush="#F2F0E9" BorderThickness="1" CornerRadius="2" Margin="-3" IsHitTestVisible="False">

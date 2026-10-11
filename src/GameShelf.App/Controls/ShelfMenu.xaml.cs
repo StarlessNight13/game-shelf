@@ -107,9 +107,7 @@ public partial class ShelfMenu : UserControl
     {
         var progress = Math.Clamp(Expansion, 0, 1);
         Width = ShelfMetrics.SpineWidth + (ShelfMetrics.CoverWidth - ShelfMetrics.SpineWidth) * progress;
-        Height = ShelfMetrics.CaseHeight + (ShelfMetrics.CoverHeight - ShelfMetrics.CaseHeight) * progress;
-        if (Lift is null) return;
-        Lift.Y = -ShelfMetrics.CoverLift * progress;
+        Height = ShelfMetrics.CaseHeight;
         MenuFace.Opacity = progress;
         // Hidden content must neither capture clicks nor enter keyboard navigation.
         MenuFace.Visibility = progress > 0 ? Visibility.Visible : Visibility.Hidden;
