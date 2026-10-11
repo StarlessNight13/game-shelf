@@ -11,13 +11,13 @@
     <ScrollViewer x:Name="Viewport" HorizontalScrollBarVisibility="Auto"
                   VerticalScrollBarVisibility="Disabled" CanContentScroll="False"
                   Focusable="False" Padding="8,8,8,0">
-      <StackPanel x:Name="ShelfRow" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom" Height="{x:Static presentation:ShelfMetrics.RowHeight}">
+      <controls:LayoutMeasuredStackPanel x:Name="ShelfRow" DiagnosticRole="ShelfRow" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom" Height="{x:Static presentation:ShelfMetrics.RowHeight}">
         <ContentPresenter x:Name="MenuPresenter" VerticalAlignment="Bottom"
                           Content="{Binding Menu, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
         <ItemsControl x:Name="Cases" VerticalAlignment="Bottom">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom"/>
+              <controls:LayoutMeasuredStackPanel DiagnosticRole="CaseItems" Orientation="Horizontal" VerticalAlignment="Bottom"/>
             </ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
@@ -26,7 +26,7 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
-      </StackPanel>
+      </controls:LayoutMeasuredStackPanel>
     </ScrollViewer>
   </Grid>
 </UserControl>

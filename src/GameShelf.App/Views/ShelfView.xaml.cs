@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using System.ComponentModel;
 using GameShelf.App.Hosting;
 using GameShelf.App.Controls;
 using GameShelf.App.Presentation;
@@ -17,7 +18,8 @@ namespace GameShelf.App.Views;
 public partial class ShelfView : UserControl
 {
     public static readonly DependencyProperty MenuProperty = DependencyProperty.Register(
-        nameof(Menu), typeof(ShelfMenu), typeof(ShelfView));
+        nameof(Menu), typeof(ShelfMenu), typeof(ShelfView),
+        new PropertyMetadata(null, (sender, _) => ((ShelfView)sender).InvalidateInteractiveVisuals()));
     public static readonly DependencyProperty ItemScaleProperty = DependencyProperty.Register(
         nameof(ItemScale), typeof(double), typeof(ShelfView), new PropertyMetadata(1.0, ItemScale_Changed),
         value => value is double scale && double.IsFinite(scale)
@@ -32,10 +34,32 @@ public partial class ShelfView : UserControl
     private readonly DispatcherTimer _feedbackClear;
     private string? _launchGameId;
     private CaseLaunchState _launchState;
+    private GameCase[]? _interactiveCases;
+    private ScrollContentPresenter? _interactiveViewport;
+    private ScrollBar? _interactiveScrollbar;
+    private readonly HashSet<FrameworkElement> _interactiveVisuals = [];
+    private static readonly DependencyPropertyDescriptor ViewportTemplateDescriptor =
+        DependencyPropertyDescriptor.FromProperty(Control.TemplateProperty, typeof(ScrollViewer));
 
     public ShelfView()
     {
         InitializeComponent();
+        SizeChanged += InteractiveVisual_SizeChanged;
+        ShelfRow.SizeChanged += InteractiveVisual_SizeChanged;
+        MenuPresenter.SizeChanged += InteractiveVisual_SizeChanged;
+        Viewport.ScrollChanged += (_, _) => InvalidateInteractiveBounds();
+        Cases.ItemContainerGenerator.ItemsChanged += (_, _) => InvalidateInteractiveVisuals();
+        Cases.ItemContainerGenerator.StatusChanged += (_, _) => InvalidateInteractiveVisuals();
+        Loaded += (_, _) =>
+        {
+            ViewportTemplateDescriptor.AddValueChanged(Viewport, ViewportTemplate_Changed);
+            InvalidateInteractiveVisuals();
+        };
+        Unloaded += (_, _) =>
+        {
+            ViewportTemplateDescriptor.RemoveValueChanged(Viewport, ViewportTemplate_Changed);
+            InvalidateInteractiveVisuals();
+        };
         // Native mouse messages can be coalesced while animated geometry/input regions change.
         // Reconcile only while a pointer interaction is active; idle shelves do not poll.
         _pointerCheck = new(DispatcherPriority.Input, Dispatcher) { Interval = TimeSpan.FromMilliseconds(50) };
@@ -51,6 +75,7 @@ public partial class ShelfView : UserControl
     internal bool IsSuspended { get; private set; }
     internal bool IsPointerTracking => _pointerCheck.IsEnabled;
     internal bool IsWatchingOutsideClicks => _outsideClick?.IsActive == true;
+    internal event EventHandler? InteractiveBoundsInvalidated;
     public ShelfMenu? Menu { get => (ShelfMenu?)GetValue(MenuProperty); set => SetValue(MenuProperty, value); }
     public double ItemScale { get => (double)GetValue(ItemScaleProperty); set => SetValue(ItemScaleProperty, value); }
 
@@ -85,12 +110,14 @@ public partial class ShelfView : UserControl
         shelf.ShelfRow.LayoutTransform = new ScaleTransform(scale, scale);
         // Keep viewport padding and the scrollbar usable at every item size.
         shelf.Height = ShelfMetrics.RowHeight * scale + ShelfMetrics.ViewHeight - ShelfMetrics.RowHeight;
+        shelf.InvalidateInteractiveBounds();
     }
 
     internal void SetSuspended(bool suspended)
     {
         if (IsSuspended == suspended) return;
         IsSuspended = suspended;
+        InvalidateInteractiveBounds();
         IsHitTestVisible = !suspended;
         if (!suspended) { Menu?.SetSuspended(false); return; }
         ClearLaunchFeedback(false);
@@ -109,9 +136,13 @@ public partial class ShelfView : UserControl
     /// <summary>Visible face/scrollbar bounds in this view's DIPs, without transparent padding.</summary>
     public IReadOnlyList<Rect> GetInteractiveBounds()
     {
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        using var measurement = DesktopRegionDiagnostics.Measure(DesktopRegionDiagnostics.Operation.Bounds);
+#endif
         var bounds = new List<Rect>();
         if (IsSuspended) return bounds;
-        var presenter = FindDescendant<ScrollContentPresenter>(Viewport);
+        EnsureInteractiveVisuals();
+        var presenter = _interactiveViewport;
         if (presenter is null || !IsLoaded) return bounds;
         var viewport = presenter.TransformToAncestor(this).TransformBounds(new Rect(presenter.RenderSize));
         if (Menu is { IsVisible: true } menu)
@@ -120,18 +151,68 @@ public partial class ShelfView : UserControl
             menuBounds.Intersect(viewport);
             if (!menuBounds.IsEmpty && menuBounds.Width > 0 && menuBounds.Height > 0) bounds.Add(menuBounds);
         }
-        foreach (var item in Cases.Items)
+        foreach (var gameCase in _interactiveCases ?? [])
         {
-            var gameCase = FindDescendantCase(Cases.ItemContainerGenerator.ContainerFromItem(item));
-            if (gameCase is null) continue;
+            if (!gameCase.IsVisible) continue;
             var rect = gameCase.TransformToAncestor(this).TransformBounds(new Rect(gameCase.RenderSize));
             rect.Intersect(viewport);
             if (!rect.IsEmpty && rect.Width > 0 && rect.Height > 0) bounds.Add(rect);
         }
-        var scrollbar = FindDescendant<System.Windows.Controls.Primitives.ScrollBar>(Viewport, bar => bar.IsVisible);
+        var scrollbar = _interactiveScrollbar;
         if (scrollbar is { IsVisible: true, ActualHeight: > 0, ActualWidth: > 0 })
             bounds.Add(scrollbar.TransformToAncestor(this).TransformBounds(new Rect(scrollbar.RenderSize)));
         return bounds;
+    }
+
+    private void InvalidateInteractiveBounds() => InteractiveBoundsInvalidated?.Invoke(this, EventArgs.Empty);
+
+    private void InteractiveVisual_SizeChanged(object sender, SizeChangedEventArgs e) => InvalidateInteractiveBounds();
+    private void InteractiveVisual_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) => InvalidateInteractiveBounds();
+    private void ViewportTemplate_Changed(object? sender, EventArgs e) => InvalidateInteractiveVisuals();
+    private void InteractiveVisual_Unloaded(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceEquals(sender, e.OriginalSource)) InvalidateInteractiveVisuals();
+    }
+
+    private void InvalidateInteractiveVisuals()
+    {
+        foreach (var visual in _interactiveVisuals)
+        {
+            visual.SizeChanged -= InteractiveVisual_SizeChanged;
+            visual.IsVisibleChanged -= InteractiveVisual_IsVisibleChanged;
+            visual.Unloaded -= InteractiveVisual_Unloaded;
+        }
+        _interactiveVisuals.Clear();
+        _interactiveCases = null;
+        _interactiveViewport = null;
+        _interactiveScrollbar = null;
+        InvalidateInteractiveBounds();
+    }
+
+    private void EnsureInteractiveVisuals()
+    {
+        if (_interactiveCases is not null || !IsLoaded) return;
+        _interactiveViewport = FindDescendant<ScrollContentPresenter>(Viewport);
+        if (_interactiveViewport is null) return;
+        // Cache identities, never transforms: scrolling, centering and width animation
+        // require fresh TransformToAncestor results after each relevant layout.
+        _interactiveScrollbar = Viewport.Template.FindName("PART_HorizontalScrollBar", Viewport) as ScrollBar
+            ?? FindDescendant<ScrollBar>(Viewport, bar => bar.Orientation == Orientation.Horizontal);
+        _interactiveCases = Cases.Items.Cast<object>()
+            .Select(item => FindDescendantCase(Cases.ItemContainerGenerator.ContainerFromItem(item)))
+            .OfType<GameCase>().ToArray();
+        Track(_interactiveViewport);
+        Track(_interactiveScrollbar);
+        Track(Menu);
+        foreach (var gameCase in _interactiveCases) Track(gameCase);
+
+        void Track(FrameworkElement? visual)
+        {
+            if (visual is null || !_interactiveVisuals.Add(visual)) return;
+            visual.SizeChanged += InteractiveVisual_SizeChanged;
+            visual.IsVisibleChanged += InteractiveVisual_IsVisibleChanged;
+            visual.Unloaded += InteractiveVisual_Unloaded;
+        }
     }
 
     private static T? FindDescendant<T>(DependencyObject element, Func<T, bool>? predicate = null) where T : DependencyObject
@@ -148,6 +229,7 @@ public partial class ShelfView : UserControl
     public void SetGames(IReadOnlyList<GameEntry> games, string? artworkDirectory = null,
         IReadOnlyDictionary<string, CachedGameArtwork>? cachedArtwork = null)
     {
+        InvalidateInteractiveVisuals();
         if (_actions is not null) _actions.IsOpen = false;
         Activate(null);
         _focusedCase = null;
@@ -168,6 +250,9 @@ public partial class ShelfView : UserControl
 
     private void UpdatePointer(Point pointer)
     {
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        using var measurement = PointerPathDiagnostics.Measure(PointerPathDiagnostics.Operation.UpdatePointer);
+#endif
         // Layout can generate MouseMove/enter events under a stationary pointer.
         // Only physical motion may transfer ownership to a neighboring case.
         if (_lastPointer is Point previous && (pointer - previous).Length < 0.5) return;
@@ -181,7 +266,11 @@ public partial class ShelfView : UserControl
             return;
         }
         Menu?.SetHovered(false);
-        var gameCase = FindCase(InputHitTest(pointer) as DependencyObject);
+        GameCase? gameCase;
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        using (PointerPathDiagnostics.Measure(PointerPathDiagnostics.Operation.HitTest))
+#endif
+            gameCase = FindCase(InputHitTest(pointer) as DependencyObject);
         if (gameCase is not null) Activate(gameCase);
         // A 2-DIP seam keeps the current case open; empty space clears it.
         else if (FindCaseNearSeam(pointer) is null)
@@ -193,6 +282,9 @@ public partial class ShelfView : UserControl
 
     private void ReconcilePointer()
     {
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        using var measurement = PointerPathDiagnostics.Measure(PointerPathDiagnostics.Operation.Reconcile);
+#endif
         if (IsSuspended) { _pointerCheck.Stop(); return; }
         if (_actionCase is not null) return;
         var source = PresentationSource.FromVisual(this) as HwndSource;
@@ -235,11 +327,23 @@ public partial class ShelfView : UserControl
 
     private GameCase? FindCaseNearSeam(Point pointer)
     {
-        foreach (var item in Cases.Items)
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        using var measurement = PointerPathDiagnostics.Measure(PointerPathDiagnostics.Operation.Seam);
+#endif
+        EnsureInteractiveVisuals();
+        if (_interactiveCases is null) return null;
+        // Flat, bottom-aligned cases occupy this panel. Reject space outside the
+        // row before transforming every face, preserving the same seam allowance.
+        // The row uses only axis-aligned item scaling; translating its corners
+        // avoids allocating a transform for this common rejection check.
+        var rowBounds = new Rect(Cases.TranslatePoint(new Point(), this),
+            Cases.TranslatePoint(new Point(Cases.ActualWidth, Cases.ActualHeight), this));
+        rowBounds.Inflate(2, 0);
+        if (!rowBounds.Contains(pointer)) return null;
+        // Share the invalidated identity cache used by native bounds. Always read
+        // current transforms: width animation, centering and scrolling move seams.
+        foreach (var gameCase in _interactiveCases)
         {
-            var container = Cases.ItemContainerGenerator.ContainerFromItem(item) as DependencyObject;
-            var gameCase = FindDescendantCase(container);
-            if (gameCase is null) continue;
             var bounds = gameCase.TransformToAncestor(this).TransformBounds(new Rect(gameCase.RenderSize));
             bounds.Inflate(2, 0);
             if (bounds.Contains(pointer)) return gameCase;
@@ -301,6 +405,9 @@ public partial class ShelfView : UserControl
 
     private void OpenActions(GameCase gameCase, GameEntry game)
     {
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        using var measurement = PointerPathDiagnostics.Measure(PointerPathDiagnostics.Operation.OpenActions);
+#endif
         if (IsSuspended) return;
         if (_actions is not null) _actions.IsOpen = false;
         _actionCase = gameCase;
@@ -362,6 +469,9 @@ public partial class ShelfView : UserControl
 
     private static GameCase? FindDescendantCase(DependencyObject? element)
     {
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        PointerPathDiagnostics.VisitDescendant();
+#endif
         if (element is GameCase gameCase) return gameCase;
         if (element is null) return null;
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)

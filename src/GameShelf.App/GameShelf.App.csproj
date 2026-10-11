@@ -10,6 +10,10 @@
     <Version>0.1.0-preview.1</Version>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(GameShelfPerformanceDiagnostics)' == 'true'">
+    <DefineConstants>$(DefineConstants);GAMESHELF_PERFORMANCE_DIAGNOSTICS</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <!-- The desktop shelf is layered and transparent; Fluent must not install a window backdrop. -->
     <RuntimeHostConfigurationOption Include="Switch.System.Windows.Appearance.DisableFluentThemeWindowBackdrop" Value="true" />

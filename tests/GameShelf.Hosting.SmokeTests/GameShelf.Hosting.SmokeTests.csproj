@@ -6,6 +6,9 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ApplicationManifest>../../src/GameShelf.App/app.manifest</ApplicationManifest>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(GameShelfPerformanceDiagnostics)' == 'true'">
+    <DefineConstants>$(DefineConstants);GAMESHELF_PERFORMANCE_DIAGNOSTICS</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/GameShelf.App/GameShelf.App.csproj" />
   </ItemGroup>

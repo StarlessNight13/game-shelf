@@ -56,6 +56,22 @@ public partial class GameCase : Button
         base.OnKeyDown(e);
     }
 
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var startedAt = AnimationLayoutDiagnostics.BeginOperation();
+        try { return base.MeasureOverride(availableSize); }
+        finally { AnimationLayoutDiagnostics.RecordCaseMeasure(startedAt); }
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        var startedAt = AnimationLayoutDiagnostics.BeginOperation();
+        try { return base.ArrangeOverride(finalSize); }
+        finally { AnimationLayoutDiagnostics.RecordCaseArrange(startedAt); }
+    }
+#endif
+
     public override void OnApplyTemplate()
     {
         base.OnApplyTemplate();
@@ -189,6 +205,9 @@ public partial class GameCase : Button
 
     private void UpdateGeometry()
     {
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        AnimationLayoutDiagnostics.RecordCaseGeometryUpdate();
+#endif
         var progress = Math.Clamp(Expansion, 0, 1);
         Width = ShelfMetrics.SpineWidth + (ShelfMetrics.CoverWidth - ShelfMetrics.SpineWidth) * progress;
         if (_coverFace is not null) _coverFace.Opacity = progress;

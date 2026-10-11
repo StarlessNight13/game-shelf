@@ -1,6 +1,6 @@
 # Game Shelf — Performance and Animation Optimization Plan
 
-Status: **Phase 1 implementation started; performance acceptance pending.** Phase 0's repeatable profiling baseline and full measurement exit gate are still open. This file is a temporary execution plan for implementation agents. **The last phase MUST remove this file from the repository after verified completion.** Do not delete it early.
+Status: **Phase 4 pointer candidate has targeted Windows 11 validation at 96 DPI; independent review and broader acceptance pending.** Phase 3's region candidate has targeted Windows 11 validation at 96 DPI. Phase 2 retains its profile-backed no-layout-rewrite decision. Phase 0's full profiling baseline and Phase 1's performance acceptance remain open, so overall performance acceptance is pending. This file is a temporary execution plan for implementation agents. **The last phase MUST remove this file from the repository after verified completion.** Do not delete it early.
 
 ## Objective
 
@@ -113,6 +113,8 @@ Phase 0 defines the *exact* repeatable process. Subsequent phases run it unchang
 
 **Exit gate:** either an evidence-backed optimized implementation with pixel-aligned proportions and continuous input correctness, **or an explicitly recorded no-change decision** based on profiling. Smooth 240 ms transitions, full tests, no distorted faces or jumping shelf.
 
+**Profile decision (2026-10-11):** The current Windows 11 profile did not justify a layout/render rewrite. See the Phase 2 results in `docs/releases/MANUAL_REGRESSION.md`. This conditional no-change decision does not close the still-pending Phase 0 or Phase 1 acceptance gates.
+
 ## Phase 3 — Desktop input-region computation
 
 **Goal:** Reduce expensive layout-to-native-region work while retaining precise desktop click-through.
@@ -129,6 +131,8 @@ Phase 0 defines the *exact* repeatable process. Subsequent phases run it unchang
 
 **Exit gate:** region update work is measurably lower (or experiment reverted), no stale/corrupt hit regions at any tested scale, icons/desktop remain clickable, no GDI handle growth, all Hosting smoke tests and actual Windows desktop/widget capture checks pass.
 
+**Candidate results (2026-10-11):** Opt-in Explorer-hosted comparisons at 8/50/200 inert entries show 52–54% fewer hover region computations and 83–93% less bounds time; unrelated layout computations fall from 60 to zero. Windows restore/Release build and all seven suites, native invalidation/GDI checks at four item sizes, primary/secondary desktop captures at 96 DPI, preview/widget captures and a physical icon click during expansion pass. The native Apply timing tradeoff and pending Windows 10, higher/mixed DPI, negative-origin monitors, frame pacing, lifecycle and earlier-phase gates are recorded in `docs/releases/MANUAL_REGRESSION.md`. This does not close full performance/release acceptance.
+
 ## Phase 4 — Pointer path, visual tree, and visual effects
 
 **Goal:** Reduce work in frequent input callbacks and inexpensive per-case rendering.
@@ -143,6 +147,8 @@ Phase 0 defines the *exact* repeatable process. Subsequent phases run it unchang
 5. Include rapid pointer sweeps and leave/re-enter actions. If reductions are noise-level, keep the original code and document the no-change decision.
 
 **Exit gate:** interactions feel at least as responsive, no hover/focus/click regressions, there is a verified reduction in hot-path work (or a documented revert), and Windows capture checks + smoke tests pass.
+
+**Candidate (2026-10-11):** Seam lookup reuses Phase 3's invalidated case identities and rejects points outside the current case row before transforming individual faces. Per-face transforms and the 2-DIP seam allowance stay current during animation/scrolling. Opt-in 8/50/200-case pointer/context-menu probes, shadow comparisons in both variant orders and new four-size lifecycle checks are implemented. Windows Release restore/build, all seven suites, four-size physical preview interaction, actual Explorer capture and fullscreen widget checks pass; all baseline/current comparison PNGs are byte-identical. Current shadows are retained after the profile. Measurement tradeoffs and pending acceptance are recorded in `docs/releases/MANUAL_REGRESSION.md`. Phase 4 remains open pending independent review, GPU/presentation profiling and the broader OS/display matrix; no Phase 5 work is included.
 
 ## Phase 5 — Artwork refresh and memory allocation improvements
 

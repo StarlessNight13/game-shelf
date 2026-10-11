@@ -11,7 +11,7 @@ using GameShelf.Core.Catalog;
 
 namespace GameShelf.Hosting.SmokeTests;
 
-internal static class Program
+internal static partial class Program
 {
     [DllImport("user32.dll")] private static extern int GetWindowRgn(nint window, nint region);
     [DllImport("gdi32.dll")] private static extern bool PtInRegion(nint region, int x, int y);
@@ -19,10 +19,14 @@ internal static class Program
     [DllImport("user32.dll")] private static extern bool DestroyWindow(nint window);
     [DllImport("user32.dll")] private static extern bool PostMessage(nint window, uint message, nint wParam, nint lParam);
     [DllImport("user32.dll")] private static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);
+    [DllImport("user32.dll")] private static extern uint GetGuiResources(nint process, uint flags);
 
     [STAThread]
     private static int Main(string[] args)
     {
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        if (args.Contains("--measure-desktop-regions", StringComparer.Ordinal)) return MeasureDesktopRegions(args);
+#endif
         var result = 1;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml") });
@@ -32,6 +36,7 @@ internal static class Program
             try
             {
                 await CheckRegionsAsync();
+                await CheckRegionInvalidationAsync();
                 await CheckDraggingAsync();
                 await CheckActivityAsync();
                 await CheckFallbackAsync();

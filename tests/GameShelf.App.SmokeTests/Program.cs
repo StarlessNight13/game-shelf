@@ -1,4 +1,9 @@
 using System.IO;
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+#endif
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -15,11 +20,21 @@ using GameShelf.Core.Discovery;
 
 namespace GameShelf.App.SmokeTests;
 
-internal static class Program
+internal static partial class Program
 {
     [STAThread]
     private static int Main(string[] args)
     {
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        if (args.Contains("--measure-context-menu"))
+            return MeasureContextMenu(args);
+        if (args.Contains("--measure-pointer-path"))
+            return MeasurePointerPath(args);
+        if (args.Contains("--measure-shadow-effects"))
+            return MeasureShadowEffects(args);
+        if (args.Contains("--measure-animation-layout"))
+            return MeasureAnimationLayout(args);
+#endif
         var result = 1;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml") });
@@ -62,6 +77,8 @@ internal static class Program
                 await CheckShelfMenuAsync(shelf, window, cases);
                 await CheckItemSizesAsync(shelf, window, cases);
                 await CheckLaunchFeedbackAsync(shelf, window, cases);
+                await CheckPointerPathAsync(shelf, window, games);
+                cases = Descendants<GameCase>(shelf).ToArray();
                 window.UpdateLayout();
 
                 var first = cases[0];
@@ -149,6 +166,202 @@ internal static class Program
         app.Run(window);
         return result;
     }
+
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+    private static int MeasureAnimationLayout(string[] args)
+    {
+        var result = 1;
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml") });
+        var shelf = new ShelfView { IsHitTestVisible = false };
+        var menu = new ShelfMenu { MenuContent = CreateBenchmarkMenuContent() };
+        shelf.Menu = menu;
+        var window = new Window
+        {
+            Title = "Game Shelf animation layout benchmark",
+            Width = 1040,
+            Height = 544,
+            Background = new SolidColorBrush(Color.FromRgb(32, 37, 44)),
+            Content = shelf
+        };
+
+        window.Loaded += async (_, _) =>
+        {
+            try
+            {
+                var report = await CollectAnimationLayoutMeasurementsAsync(shelf, menu, window);
+                var outputPath = GetOption(args, "--output") ?? Path.Combine("artifacts", "performance", "phase2", "animation-layout.json");
+                var fullPath = Path.GetFullPath(outputPath);
+                Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+                await File.WriteAllTextAsync(fullPath, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+                Console.WriteLine($"Animation layout measurements saved to {fullPath}");
+                result = 0;
+            }
+            catch (Exception exception)
+            {
+                Console.Error.WriteLine(exception);
+            }
+            finally
+            {
+                window.Close();
+                app.Shutdown(result);
+            }
+        };
+
+        app.Run(window);
+        return result;
+    }
+
+    private static async Task<AnimationLayoutReport> CollectAnimationLayoutMeasurementsAsync(
+        ShelfView shelf, ShelfMenu menu, Window window)
+    {
+        var results = new List<AnimationLayoutSample>();
+        var process = Process.GetCurrentProcess();
+        var counts = new[] { 8, 50, 200 };
+        const int repetitions = 3;
+        const int cyclesPerRepetition = 10;
+
+        foreach (var count in counts)
+        {
+            Keyboard.ClearFocus();
+            menu.Dismiss();
+            shelf.SetGames(await CreateBenchmarkGamesAsync(count));
+            await Task.Delay(300);
+            window.UpdateLayout();
+
+            var cases = Descendants<GameCase>(shelf).ToArray();
+            Require(cases.Length == count, $"Expected {count} inert benchmark cases, got {cases.Length}.");
+            var target = cases[count / 2];
+
+            // Warm both animation directions before collecting three repeated runs.
+            for (var warmup = 0; warmup < 2; warmup++)
+            {
+                target.SetExpanded(true);
+                await UntilAsync(() => target.Expansion == 1);
+                target.SetExpanded(false);
+                await UntilAsync(() => target.Expansion == 0);
+                menu.SetHovered(true);
+                await UntilAsync(() => menu.Expansion == 1);
+                menu.SetHovered(false);
+                await UntilAsync(() => menu.Expansion == 0);
+            }
+
+            for (var repetition = 1; repetition <= repetitions; repetition++)
+            {
+                results.Add(await MeasureAnimationScenarioAsync(
+                    process, count, repetition, cyclesPerRepetition, "case-width",
+                    () => target.SetExpanded(true), () => target.SetExpanded(false), () => target.Expansion));
+                results.Add(await MeasureAnimationScenarioAsync(
+                    process, count, repetition, cyclesPerRepetition, "menu-width",
+                    () => menu.SetHovered(true), () => menu.SetHovered(false), () => menu.Expansion));
+            }
+        }
+
+        var dpi = VisualTreeHelper.GetDpi(window);
+        return new AnimationLayoutReport(
+            DateTimeOffset.UtcNow,
+            Environment.OSVersion.VersionString,
+            RuntimeInformation.FrameworkDescription,
+            Environment.ProcessorCount,
+            Environment.GetEnvironmentVariable("PROCESSOR_IDENTIFIER") ?? "Unavailable",
+            SystemParameters.PrimaryScreenWidth,
+            SystemParameters.PrimaryScreenHeight,
+            dpi.PixelsPerInchX,
+            RenderCapability.Tier >> 16,
+            "Interactive WPF preview window; ShelfView with the production GameCase/ShelfMenu controls. No Explorer host, synthetic entries are inert, and pointer polling is disabled.",
+            cyclesPerRepetition,
+            results);
+    }
+
+    private static async Task<AnimationLayoutSample> MeasureAnimationScenarioAsync(
+        Process process, int catalogSize, int repetition, int cycles, string scenario,
+        Action expand, Action collapse, Func<double> expansion)
+    {
+        AnimationLayoutDiagnostics.Begin();
+        process.Refresh();
+        var cpuBefore = process.TotalProcessorTime;
+        var stopwatch = Stopwatch.StartNew();
+        AnimationLayoutMeasurement layout;
+        try
+        {
+            for (var cycle = 0; cycle < cycles; cycle++)
+            {
+                expand();
+                await UntilAsync(() => expansion() == 1);
+                collapse();
+                await UntilAsync(() => expansion() == 0);
+            }
+        }
+        finally
+        {
+            stopwatch.Stop();
+            layout = AnimationLayoutDiagnostics.End();
+        }
+
+        process.Refresh();
+        var cpuMilliseconds = (process.TotalProcessorTime - cpuBefore).TotalMilliseconds;
+        var wholeSystemCpuPercent = stopwatch.Elapsed.TotalMilliseconds <= 0
+            ? 0
+            : cpuMilliseconds / stopwatch.Elapsed.TotalMilliseconds * 100 / Environment.ProcessorCount;
+        return new AnimationLayoutSample(
+            catalogSize, repetition, cycles, scenario,
+            stopwatch.Elapsed.TotalMilliseconds, cpuMilliseconds, wholeSystemCpuPercent, layout);
+    }
+
+    private static async Task<IReadOnlyList<GameEntry>> CreateBenchmarkGamesAsync(int count)
+    {
+        if (count == 8) return await new DemoGameLibrarySource().ScanAsync();
+
+        return Enumerable.Range(1, count).Select(index => new GameEntry(
+            $"perf-demo-{index:D3}",
+            $"Synthetic Demo {index:D3}",
+            "Performance fixture",
+            index % 2 == 0 ? "#314659" : "#493A51",
+            IsDemo: true)).ToArray();
+    }
+
+    private static FrameworkElement CreateBenchmarkMenuContent()
+    {
+        var content = new StackPanel { Margin = new Thickness(18, 12, 18, 12) };
+        content.Children.Add(new TextBlock { Text = "GAME SHELF · DEMO", FontSize = 12, Margin = new Thickness(0, 0, 0, 10) });
+        foreach (var label in new[] { "Refresh library", "Add game (.exe)…", "Settings", "Exit Game Shelf" })
+            content.Children.Add(new Button { Content = label, Height = 32, Margin = new Thickness(0, 0, 0, 6), HorizontalContentAlignment = HorizontalAlignment.Left });
+        content.Children.Add(new TextBlock { Text = "PREVIEW MODE · NO LAUNCHING", FontSize = 10, TextWrapping = TextWrapping.Wrap });
+        return content;
+    }
+
+    private static string? GetOption(string[] args, string option)
+    {
+        var index = Array.IndexOf(args, option);
+        if (index < 0) return null;
+        if (index + 1 >= args.Length) throw new ArgumentException($"Missing value after {option}.");
+        return args[index + 1];
+    }
+
+    private sealed record AnimationLayoutReport(
+        DateTimeOffset CapturedUtc,
+        string WindowsVersion,
+        string Runtime,
+        int LogicalProcessorCount,
+        string Processor,
+        double PrimaryScreenWidthDip,
+        double PrimaryScreenHeightDip,
+        double Dpi,
+        int WpfRenderTier,
+        string ScenarioNotes,
+        int CyclesPerRepetition,
+        IReadOnlyList<AnimationLayoutSample> Samples);
+
+    private sealed record AnimationLayoutSample(
+        int CatalogSize,
+        int Repetition,
+        int Cycles,
+        string Scenario,
+        double WallMilliseconds,
+        double ProcessCpuMilliseconds,
+        double WholeSystemCpuPercent,
+        AnimationLayoutMeasurement Layout);
+#endif
 
     private static async Task CheckItemSizesAsync(ShelfView shelf, Window window, GameCase[] cases)
     {

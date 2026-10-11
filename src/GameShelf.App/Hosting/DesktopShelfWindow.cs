@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using GameShelf.App.Presentation;
 using GameShelf.App.Views;
 
@@ -9,8 +10,12 @@ namespace GameShelf.App.Hosting;
 
 internal sealed class DesktopShelfWindow : Window
 {
-    private Rect[] _previousRegion = [];
+    private Rect[] _previousFaces = [];
+    private Rect[] _previousExclusions = [];
     private Rect[] _iconBounds = [];
+    private Rect _regionWindowBounds = Rect.Empty;
+    private bool _regionDirty = true;
+    private DispatcherOperation? _pendingRegionUpdate;
     private HwndSource? _source;
     private bool _closing;
 
@@ -31,7 +36,9 @@ internal sealed class DesktopShelfWindow : Window
         Height = shelf.Height + 8; // Drawing gutter for the existing case shadows/focus ring.
         shelf.VerticalAlignment = VerticalAlignment.Top;
         Content = shelf;
-        LayoutUpdated += UpdateInputRegion;
+        shelf.InteractiveBoundsInvalidated += InvalidateInputRegion;
+        SizeChanged += InvalidateInputRegion;
+        LayoutUpdated += OnLayoutUpdated;
         ContentRendered += (_, _) => SetIconBounds(_iconBounds);
     }
 
@@ -52,7 +59,7 @@ internal sealed class DesktopShelfWindow : Window
     internal void SetIconBounds(Rect[] bounds)
     {
         _iconBounds = bounds;
-        _previousRegion = [];
+        _regionDirty = true;
         UpdateInputRegion(this, EventArgs.Empty);
     }
 
@@ -63,7 +70,10 @@ internal sealed class DesktopShelfWindow : Window
         {
             Hide();
             ApplyRegion([]);
-            _previousRegion = [];
+            _previousFaces = _previousExclusions = [];
+            _regionDirty = true;
+            _pendingRegionUpdate?.Abort();
+            _pendingRegionUpdate = null;
         }
         else
         {
@@ -73,39 +83,77 @@ internal sealed class DesktopShelfWindow : Window
         }
     }
 
+    private void OnLayoutUpdated(object? sender, EventArgs e)
+    {
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        using var measurement = DesktopRegionDiagnostics.Measure(DesktopRegionDiagnostics.Operation.LayoutUpdated);
+#endif
+        UpdateInputRegion(sender, e);
+    }
+
     private void UpdateInputRegion(object? sender, EventArgs e)
     {
-        if (_closing || Shelf.IsSuspended || Handle == 0 || !DesktopNative.IsWindow(Handle)) return;
+        if (!_regionDirty || _closing || Shelf.IsSuspended || Handle == 0 || !DesktopNative.IsWindow(Handle)) return;
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        using var measurement = DesktopRegionDiagnostics.Measure(DesktopRegionDiagnostics.Operation.Update);
+#endif
         var scale = VisualTreeHelper.GetDpi(this);
         if (!DesktopNative.GetWindowRect(Handle, out var windowRect)) return;
-        var decoratedFaces = Shelf.GetInteractiveBounds().Select(rect =>
+        _regionWindowBounds = windowRect.ToRect();
+        _regionDirty = false;
+        var bounds = Shelf.GetInteractiveBounds();
+        var faces = new Rect[bounds.Count];
+        for (var index = 0; index < bounds.Count; index++)
         {
+            var rect = bounds[index];
             // Keep the existing focus ring and 10-DIP blur/3-DIP shadow intact.
             // Layered-window pixels with zero alpha still pass input to Explorer.
             rect.Inflate(8, 8);
-            return rect;
-        });
-        var faces = decoratedFaces.Select(rect => new Rect(
-            Math.Floor(rect.Left * scale.DpiScaleX), Math.Floor(rect.Top * scale.DpiScaleY),
-            Math.Ceiling(rect.Right * scale.DpiScaleX) - Math.Floor(rect.Left * scale.DpiScaleX),
-            Math.Ceiling(rect.Bottom * scale.DpiScaleY) - Math.Floor(rect.Top * scale.DpiScaleY))).ToArray();
-        var exclusions = _iconBounds.Select(rect => new Rect(rect.X - windowRect.Left, rect.Y - windowRect.Top, rect.Width, rect.Height)).ToArray();
-        var signature = faces.Concat(exclusions).ToArray();
-        if (_previousRegion.SequenceEqual(signature)) return;
+            var left = Math.Floor(rect.Left * scale.DpiScaleX);
+            var top = Math.Floor(rect.Top * scale.DpiScaleY);
+            faces[index] = new Rect(left, top,
+                Math.Ceiling(rect.Right * scale.DpiScaleX) - left,
+                Math.Ceiling(rect.Bottom * scale.DpiScaleY) - top);
+        }
+        var exclusions = new Rect[_iconBounds.Length];
+        for (var index = 0; index < exclusions.Length; index++)
+        {
+            var rect = _iconBounds[index];
+            exclusions[index] = new Rect(rect.X - windowRect.Left, rect.Y - windowRect.Top, rect.Width, rect.Height);
+        }
+        if (_previousFaces.AsSpan().SequenceEqual(faces) && _previousExclusions.AsSpan().SequenceEqual(exclusions)) return;
         try
         {
             ApplyRegion(faces, exclusions);
-            _previousRegion = signature;
+            _previousFaces = faces;
+            _previousExclusions = exclusions;
         }
         catch (Win32Exception)
         {
+            _regionDirty = true;
             if (RegionFailed is null) throw;
             RegionFailed?.Invoke(this, EventArgs.Empty);
         }
     }
 
+    private void InvalidateInputRegion(object? sender, EventArgs e) => _regionDirty = true;
+
+    private void ScheduleInputRegionUpdate()
+    {
+        _regionDirty = true;
+        if (_pendingRegionUpdate is { Status: DispatcherOperationStatus.Pending }) return;
+        _pendingRegionUpdate = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            _pendingRegionUpdate = null;
+            UpdateInputRegion(this, EventArgs.Empty);
+        });
+    }
+
     private void ApplyRegion(Rect[] faces, Rect[]? exclusions = null)
     {
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        using var measurement = DesktopRegionDiagnostics.Measure(DesktopRegionDiagnostics.Operation.Apply);
+#endif
         var region = DesktopNative.CreateRectRgn(0, 0, 0, 0);
         if (region == 0) throw new Win32Exception("Could not create the shelf input region.");
         try
@@ -129,9 +177,18 @@ internal sealed class DesktopShelfWindow : Window
     private nint WindowMessage(nint window, int message, nint wParam, nint lParam, ref bool handled)
     {
         if (message == 0x0047 && !_closing) // WM_WINDOWPOSCHANGED: screen-relative icon exclusions move with the child.
-            Dispatcher.BeginInvoke(() => UpdateInputRegion(this, EventArgs.Empty));
+        {
+            // SetWindowRgn also sends this message without moving/resizing the child.
+            // Only a changed physical window rectangle invalidates those exclusions.
+            if (!DesktopNative.GetWindowRect(Handle, out var bounds) || bounds.ToRect() != _regionWindowBounds)
+                ScheduleInputRegionUpdate();
+        }
         if (message == 0x0082 && !_closing) SurfaceLost?.Invoke(this, EventArgs.Empty); // WM_NCDESTROY
-        if (message is 0x02E0 or 0x02E3) DesktopDpiChanged?.Invoke(this, EventArgs.Empty);
+        if (message is 0x02E0 or 0x02E3)
+        {
+            ScheduleInputRegionUpdate();
+            DesktopDpiChanged?.Invoke(this, EventArgs.Empty);
+        }
         return 0;
     }
 
@@ -139,7 +196,11 @@ internal sealed class DesktopShelfWindow : Window
     {
         if (_closing) return;
         _closing = true;
-        LayoutUpdated -= UpdateInputRegion;
+        _pendingRegionUpdate?.Abort();
+        _pendingRegionUpdate = null;
+        Shelf.InteractiveBoundsInvalidated -= InvalidateInputRegion;
+        SizeChanged -= InvalidateInputRegion;
+        LayoutUpdated -= OnLayoutUpdated;
         if (_source is { IsDisposed: false }) _source.RemoveHook(WindowMessage);
         // Destroy only our HWND; no detach/DPI reset is needed for a window being closed.
         Close();

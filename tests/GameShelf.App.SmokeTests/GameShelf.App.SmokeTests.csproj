@@ -5,6 +5,9 @@
     <UseWPF>true</UseWPF>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(GameShelfPerformanceDiagnostics)' == 'true'">
+    <DefineConstants>$(DefineConstants);GAMESHELF_PERFORMANCE_DIAGNOSTICS</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/GameShelf.App/GameShelf.App.csproj" />
   </ItemGroup>

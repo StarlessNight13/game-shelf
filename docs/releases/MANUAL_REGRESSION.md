@@ -9,7 +9,7 @@ Minimum matrix: Windows 10 x64 and Windows 11 x64, each at actual 100%, 125% and
 | PKG-01 | Verify trusted archive hash, extract whole folder under a user path containing spaces; no admin prompt, installer, service or unwanted startup entry. Corrupt archive fails verification. | Automated candidate integrity checks; actual clean-machine security prompts pending |
 | PKG-02 | On a fresh offline machine without .NET, run the executable from another current directory. Eight demo spines appear; no framework-install prompt/network request. Exit fully. | Bundled runtime observed on existing Windows 11 host; fresh machine pending |
 | VIS-01 | Capture idle, first/last hover, pointer sweep and keyboard focus at each actual DPI. Compare with the Reddit reference and [recorded measurements](../REFERENCE.md) using permitted art, honoring the user's flat-face/fixed-height preference. Packed spines, width expansion, constant height/alignment, exterior shadows, crop and desktop placement meet documented tolerances. | Placeholder/owned fixture screenshots; final visual comparison pending |
-| HOST-01 | Attach on each monitor, keep normal apps above shelf, click empty desktop/icons/taskbar, Win+D twice, move taskbar where supported; controller stays accessible. | Existing Windows 11 100% attachment evidence; matrix pending |
+| HOST-01 | Attach on each monitor, keep normal apps above shelf, click empty desktop/icons/taskbar, Win+D twice, move taskbar where supported; controller stays accessible. | Windows 11 100% attachment plus Phase 3 native/physical icon-input checks below; full matrix pending |
 | HOST-02 | Restart Explorer through Windows; tray/shelf recover or preview visibly reports failure within bounded attempts. Repeat sleep/resume, display removal/reconnect, primary-monitor change and mixed-DPI move. Exit leaves no owned child/notification icon. | Actual restart/power/topology changes pending |
 | HOST-03 | Fresh/default startup creates only the Explorer widget, without flashing/activating its preview owner. Normal windows cover it and receive input; minimizing exposes it. Visible fullscreen on its monitor hides the child, closes popups/capture and cancels pointer/animation work. Restore, minimize, close and leave fullscreen; resume without activation or placement changes. Fullscreen behind another foreground window still pauses. Repeat startup during fullscreen and duplicate activation. Check exclusive graphics, virtual desktops and actual monitor/DPI matrix. | Windows 11 100% native events/WPF checks and physical owned-window captures; real exclusive games, Windows 10 and matrix pending |
 | LIB-01 | Empty library stays empty; real Steam/Epic/supported GDK libraries agree with launcher installations. One unavailable source preserves others; Refresh/Cancel preserve the prior snapshot. Repeated refresh does not duplicate games. | Fixtures and local Steam coverage; real Epic/GDK/matrix pending |
@@ -90,6 +90,119 @@ Initial source revision: `a2c025f`; the Phase 1 edits are an uncommitted working
 The existing widget capture's single 10-second process sample recorded desktop-idle CPU at 0 ms in 10,027 ms before and 0 ms in 10,025 ms after. Fullscreen-paused CPU was 46.875 ms in 10,023 ms before and 46.875 ms in 10,017 ms after: 0.468% of one core in each run, or about 0.029% of 16 logical processors. Working set was 162,607,104 bytes idle and 168,071,168 bytes paused before; 162,598,912 bytes idle and 165,875,712 bytes paused after. These are single diagnostic samples, not a repeated benchmark; the capture does not record private bytes and these idle/paused readings do not measure animation performance. No CPU or memory improvement is claimed.
 
 The implementation now sets invariant case/menu height once, applies case/menu z-order only when the required layer changes, avoids per-frame visual-parent lookup by retaining the case's current item container, and changes menu visibility/hit testing only when those states cross their thresholds. `UpdateGeometry` call frequency and elapsed time, row Measure/Arrange counts and timing, animation frame pacing, managed allocation and interaction CPU have not been measured. Phase 0's repeatable benchmark/profiling exit gate and Phase 1's performance acceptance remain **pending**; Windows 10 and higher/mixed-DPI checks also remain pending.
+
+## Performance optimization — Phase 2 profile (2026-10-11)
+
+Profiled the current working tree based on `a2c025f` on the same Windows 11 Pro `10.0.26200` host: .NET SDK `10.0.401` / runtime `10.0.12`, Ryzen 7 5800X, Radeon RX 6600, 16 logical processors, 1920 × 1080 at 96 DPI, WPF render tier 2. The diagnostic WPF preview host used the production `ShelfView`, `GameCase` and `ShelfMenu`, with the normal 1040 × 544 test window. It warmed both transition directions, then ran three repetitions of ten open/close cycles at each catalog size. Eight entries came from the inert demo source; 50/200 were synthetic entries marked demo with no launch target. The pointer timer was inactive. Counters/timers compile only with `GameShelfPerformanceDiagnostics=true`; ordinary builds omit them. Raw JSON is local and ignored at `artifacts/performance/phase2/animation-layout.json`.
+
+| Inert entries | Case width: case-panel Arrange calls / median time (range) | Menu width: shelf-row Arrange calls / median time (range) |
+| ---: | ---: | ---: |
+| 8 | 432 / 99.51 ms (97.74–129.87) | 432 / 10.79 ms (10.76–11.39) |
+| 50 | 238 / 83.84 ms (83.37–88.99) | 239 / 6.49 ms (6.40–6.52) |
+| 200 | 242 / 97.23 ms (93.12–106.54) | 243 / 6.52 ms (6.36–6.62) |
+
+The case-panel Arrange totals cover 20 transitions over median wall runs of 5.27–5.59 seconds, about 1.5–1.9% of elapsed time. Menu expansion's shelf-row Arrange totals are about 0.12–0.20% of elapsed time. These panel timings include their child layout and must not be added to per-control timings. Median process CPU normalized across 16 logical processors was 2.37%, 2.03% and 2.35% for case expansion at 8/50/200 entries, and 2.00%, 1.71% and 1.98% for menu expansion. This is an interaction-only preview-host sample, not idle CPU or a before/after improvement. The measured layout share did not support the complexity and input-coordinate risk of a transform/clipping prototype, so the existing width animation is retained.
+
+The test host measured WPF Measure/Arrange and animation-property callback counts, not compositor presentation or actual displayed frame pacing. Pointer-driven 50/200-case operation, 50%/75%/150% item sizes, higher/mixed Windows DPI, other displays and Windows 10 remain unmeasured. To repeat the local profile on an interactive Windows desktop:
+
+```powershell
+dotnet build tests/GameShelf.App.SmokeTests/GameShelf.App.SmokeTests.csproj -c Release -p:GameShelfPerformanceDiagnostics=true
+dotnet tests/GameShelf.App.SmokeTests/bin/Release/net10.0-windows/GameShelf.App.SmokeTests.dll --measure-animation-layout --output artifacts/performance/phase2/animation-layout.json
+```
+
+After the probe-only panel wrapper change, `scripts/Test-Windows.ps1` passed Release restore/build with zero warnings/errors and all seven smoke suites. `Capture-Preview.ps1 -CheckRapidHover -CheckInteraction -IsolateDesktop` passed on the actual Windows desktop at 100% scaling: idle 50 × 430 and hover 294 × 430, unchanged top/bottom, stationary hover, full sweep, first/last cases, twelve rapid alternating sweeps, collapse and keyboard focus. `Capture-Desktop.ps1` passed on the actual Explorer child, including the 430-unit menu/case alignment, outside-click delivery, normal-window occlusion, transparent padding and inert demo actions. Phase 1 and Phase 2 screenshots were visually compared; no geometry or alignment change was observed. These placeholder captures are not final artwork acceptance.
+
+This is a Phase 2 conditional no-change decision only. Phase 0's complete repeatable baseline, Phase 1's performance acceptance, actual monitor frame pacing, other DPI/OS configurations and full release acceptance remain open.
+
+## Performance optimization — Phase 3 region computation (2026-10-11)
+
+Compared the incoming working tree based on `e800b50` (including the existing Phase 2 diagnostics) with the uncommitted Phase 3 candidate on Windows 11 Pro `10.0.26200`, SDK `10.0.401` / runtime `10.0.12`, Ryzen 7 5800X, Radeon RX 6600, 16 logical processors, two 1920 × 1080 Windows displays (primary at origin 0/0; secondary at 1920/0), primary at 96 DPI, render tier 2. Both probes use the production `DesktopShelfWindow` actually parented to Explorer, inert synthetic entries, identical menu content and 100% item size. Each catalog size has three repetitions of ten case and menu open/close cycles, a two-second idle probe, 60 unrelated-window layout updates, and ten resize/scroll/one-pixel-move cycles. Warm-up exercises both animation directions; pointer polling is disabled in this diagnostic fixture. Raw reports, logs and captures are local and ignored under `artifacts/performance/phase3/`.
+
+The shelf caches case, viewport and horizontal-scrollbar identities, with fresh transforms on every bounds computation. Size/visibility, items/generator, menu, scroll, item scale, template and load/unload changes invalidate the appropriate state. Dirty geometry still updates synchronously on `LayoutUpdated`; native position/DPI notifications queue at most one dispatcher operation, above input priority, with cancellation on suspend/release. Unchanged physical window bounds suppress the duplicate position messages caused by `SetWindowRgn`. Pixel rounding, viewport clipping, 8-DIP shadow/focus padding, separate icon exclusions, GDI ownership and preview fallback are retained. Ordinary builds omit the counters; no polling or animation throttle was added.
+
+The table reports median calls and elapsed milliseconds per ten open/close cycles; bounds-time ranges cover all three repetitions. Update includes bounds and native Apply, so timings must **not** be added.
+
+| Entries | Transition | Expensive Update / bounds calls, before → after | Bounds ms, median (range), before → after | Entire Update ms, before → after |
+| ---: | --- | ---: | --- | ---: |
+| 8 | Case | 671 → 308 | 26.34 (24.80–30.77) → 4.53 (3.74–5.00) | 159.11 → 130.92 |
+| 8 | Menu | 678 → 314 | 30.93 (30.52–31.35) → 5.21 (5.18–5.22) | 185.27 → 149.04 |
+| 50 | Case | 419 → 197 | 67.37 (66.19–75.03) → 6.69 (6.43–6.75) | 153.99 → 93.90 |
+| 50 | Menu | 427 → 199 | 79.08 (78.32–98.39) → 11.00 (10.94–12.40) | 176.29 → 110.96 |
+| 200 | Case | 411 → 197 | 292.10 (268.80–298.36) → 20.50 (20.37–21.45) | 379.24 → 105.81 |
+| 200 | Menu | 423 → 200 | 318.50 (306.82–330.92) → 35.13 (34.88–38.99) | 403.47 → 132.93 |
+
+Unrelated layout still generates exactly 60 `LayoutUpdated` callbacks per probe; expensive Update/bounds calls fall from 60 to 0, with zero native Apply calls in both builds. Median callback time at 8/50/200 entries falls from 5.18/14.95/57.95 ms to 0.04/0.04/0.05 ms. Every brief idle probe records zero layout/region calls, and median process CPU is zero at each catalog size; these are **not** the required three 60-second Phase 0 idle runs. Short unrelated-layout CPU readings are noisy and show no uniform process-CPU improvement.
+
+At 200 entries, median case-hover process CPU normalized across 16 logical processors is 2.493% → 2.194%, and menu-hover CPU is 2.181% → 1.714%. Managed allocations for those complete workloads are 30.64 → 21.15 MB and 20.05 → 9.86 MB respectively (decimal MB; includes rendering and the fixture). Native Apply frequency remains tied to changed physical geometry: menu median 200 → 200 calls; case median 193 → 197 as callback cadence varies. The 200-entry menu Apply time rises from 80.04 ms (79.24–80.48) to 94.22 ms (92.04–98.36), triggering the plan's 10% review threshold. Inspection found unchanged native region-combination/ownership logic and correct input coverage. The extra 14.18 ms per roughly 6.5-second workload is outweighed by a 270.54 ms reduction in total Update and lower process CPU/allocations; retain the candidate without claiming a native-call latency improvement. Native call counts are not presented frames.
+
+Private memory is not materially reduced: 200-entry hover snapshots span 266.4–270.1 MiB before and 269.5–276.6 MiB after; these are workload snapshots, not a steady-state leak study. The profile's GDI counts stay bounded at 41–43 before and 41–44 after. Dedicated native checks separately replace icon regions and suspend/resume twenty times at each of four item sizes without GDI growth beyond the two-object fixture tolerance.
+
+Reproduce the targeted comparison on an interactive Windows desktop:
+
+```powershell
+dotnet build tests/GameShelf.Hosting.SmokeTests/GameShelf.Hosting.SmokeTests.csproj -c Release -p:GameShelfPerformanceDiagnostics=true
+dotnet tests/GameShelf.Hosting.SmokeTests/bin/Release/net10.0-windows/GameShelf.Hosting.SmokeTests.dll --measure-desktop-regions --output artifacts/performance/phase3/regions.json
+```
+
+Validation: Windows `scripts/Test-Windows.ps1` passes before/after, with Release restore/build at zero warnings/errors and all seven suites. New Hosting regressions check independently derived visible-face corners and empty-space edges during contraction/reversal, replacement/reorder/remove/restore, menu replacement, overflow scroll/resize, viewport template reload, unload/reload and repeated suspension at 50%/75%/100%/150% item size. The separate Hosting `--desktop` run passes actual Explorer attachment, owned-child destruction/recovery, notification paths and disposal; it does not restart Explorer or change physical display settings.
+
+A separate physical icon probe passed at 96 DPI: the fixture temporarily overlapped an existing desktop icon with a visible case, verified Explorer `SysListView32` owned its input, observed the case at 81 px during expansion, and confirmed one single click selected the icon without opening it. The probe restored selection, shelf placement and pointer; its report is `artifacts/performance/phase3/after/desktop/icon-click-evidence.json`.
+
+`Capture-Preview.ps1 -CheckRapidHover -CheckInteraction -IsolateDesktop`, `Capture-Desktop.ps1` and `Capture-Widget.ps1` pass on the actual primary desktop at 96 DPI. Cases retain 50 × 430 idle / 294 × 430 expanded bounds, menu alignment, twelve rapid sweeps, keyboard/game actions, outside-click delivery and foreground-window occlusion. Fullscreen hides/stops the shelf and resumes it without activation or placement changes. First- and last-hover desktop PNGs are byte-identical to the baseline; visual inspection retains the measured reference proportions and flat/fixed-height preference. Baseline idle/menu images include small unrelated-window overlays, so those complete images are not pixel-identical comparisons. Placeholder artwork does not establish final visual acceptance. `Capture-Desktop.ps1 -MonitorIndex 1` also passes on the secondary display at 96 DPI (child left 2360/top 542, unchanged 50/294 × 430 case geometry and click-through/interaction checks).
+
+One exploratory combined capture timed out on direct demo activation; later combined runs and both final standard desktop captures passed that check. The timeout cause was not established. Independent agent review approved the source, tests and measured improvement with the recorded native Apply tradeoff.
+
+Final artwork/reference acceptance, Windows 10, actual higher/mixed DPI, negative-origin physical monitors, actual monitor presentation/frame pacing, shell restart/power lifecycle and the complete Phase 0/1 gates remain pending. The temporary plan is retained; the Phase 3 change included no later-phase implementation.
+
+## Performance optimization — Phase 4 pointer candidate (2026-10-11)
+
+Compared the incoming uncommitted Phase 2/3 working tree based on `e800b50` with the uncommitted Phase 4 candidate on the same Windows 11 `10.0.26200` host: SDK `10.0.401` / runtime `10.0.12`, Ryzen 7 5800X, Radeon RX 6600, 16 logical processors, 1920 × 1080 primary display at 96 DPI, render tier 2. Both pointer probes use a 1040 × 544 production `ShelfView` in a WPF preview window and inert 8/50/200-case fixtures. Each catalog gets 100 warm-up lookup pairs and three repetitions of 1,000 empty-row seam lookups, 1,000 visible-face seam lookups, 1,000 empty-row pointer updates and four physical 25-point sweeps at 20 ms. Native callbacks may coalesce, so sweep call counts vary. An additional unchanged-baseline run checks process-CPU variability. All reports, logs, intermediate experiments and screenshots stay ignored under `artifacts/performance/phase4/`.
+
+Seam lookup now shares the existing case-identity cache, with its item/generator, template and load/unload invalidation. It translates the current axis-aligned row corners to reject empty space before visiting every case; points inside the row still use fresh per-face transforms in catalog order. The 2-DIP allowance is in shelf coordinates at every item size. No polling or animation throttle was added. The existing 50 ms timer remains active during pointer interaction so it can detect a covering window or missing native leave notification; it stops on empty space, popup ownership or suspension as before.
+
+Median wall milliseconds per 1,000 calls, before → after:
+
+| Entries | Empty-row seam | Visible-face seam | Empty-row pointer update |
+| ---: | ---: | ---: | ---: |
+| 8 | 7.70 → 1.41 | 4.84 → 4.31 | 12.03 → 3.15 |
+| 50 | 17.50 → 0.60 | 3.94 → 3.73 | 16.44 → 1.25 |
+| 200 | 68.73 → 0.60 | 3.96 → 5.78 | 70.64 → 1.82 |
+
+Repeated descendant visits fall from 16,000/100,000/400,000 to zero for the 8/50/200 empty-row lookup workloads. Measured managed allocation for those lookup loops falls from 1.62/9.68/38.48 MB to zero (decimal MB; excludes report construction). The 200-case visible-face microbenchmark is slower by 1.82 ms per 1,000 lookups, triggering review of the plan's 10% threshold. The row rejection adds two coordinate translations; this synthetic workload deliberately calls the fallback inside faces that normal `InputHitTest` already resolves. Retain the small candidate for its empty-row savings, while recording the tradeoff and leaving independent review pending. An earlier cache-only trial showed no consistent large-catalog benefit; the retained version adds the row rejection without allocating its own transform.
+
+In the eight-case physical sweeps, median seam time falls from 0.807 ms for 51 calls to 0.158 ms for 52 calls, and total pointer-update time from 4.440 to 3.538 ms. These timings overlap and must not be added. At 50/200 cases the seam fallback is used only about twice per sweep workload, with noise-level aggregate savings. Median whole-system sweep CPU is 5.570% → 6.029%, 2.598% → 3.103% and 2.466% → 2.753% for 8/50/200 cases. The unchanged baseline rerun records 5.768%/3.018%/2.896%; first-sweep rendering and later repetitions vary widely. The apparent >10% CPU increases against the first baseline are within that unchanged-baseline variability and are not consistently repeated. No overall process-CPU improvement is claimed. Private-memory snapshots and handle counts do not establish a leak study; handles remain in the baseline's observed 1449–1457 range. Idle CPU, steady memory after long cycles, GPU time and presented frame pacing are not measured here.
+
+Shadow probes compare the current effect, a frozen shared effect with identical parameters, a 6-DIP blur and the existing hairline border without an exterior effect. Both opaque and transparent layered WPF windows run 8/200 inert cases, five open/close cycles per repetition and three repetitions. The layered probe is a normal window, not an Explorer-hosting acceptance check. Repeat both variant orders: with current first, eight-case CPU initially appears to improve from 4.554% to 2.574% (opaque) and 4.188% to 2.370% (layered) for shared effects. With current last, that advantage disappears. The table shows whole-system median CPU in the reversed-order runs:
+
+| Host / entries | Current | Frozen shared | Reduced blur | Border only |
+| --- | ---: | ---: | ---: | ---: |
+| Opaque / 8 | 2.569% | 2.528% | 2.458% | 3.842% |
+| Opaque / 200 | 2.372% | 2.359% | 2.461% | 3.457% |
+| Layered / 8 | 2.123% | 2.257% | 2.109% | 3.930% |
+| Layered / 200 | 2.143% | 2.166% | 2.344% | 3.573% |
+
+All 8/200 case effects are already frozen; only the menu's effect is unfrozen. Startup/order sensitivity and the inconsistent shared/reduced-radius results do not justify production changes. Border-only worsens CPU in these reversed runs and changes the appearance. Retain the 10-DIP blur, 3-DIP depth, 0.32 opacity and current layered-window rendering. These measurements do not isolate GPU cost or compare presented frames; no shadow or bitmap caching is added.
+
+`Capture-Preview.ps1 -CheckRapidHover -CheckInteraction -IsolateDesktop` and `Capture-Desktop.ps1` pass before/after on the actual Windows primary desktop at 96 DPI. All compared preview PNGs (idle, hover, last cover, keyboard focus, post-sweep idle) and desktop PNGs (idle, hover, last cover, menu, occlusion) are byte-identical. Measured spines remain 50 × 430 and covers 294 × 430, with fixed top/bottom and menu alignment. Comparing the retained source frame and captures preserves the measured packed-spine proportions and the user's flat/fixed-height preference; placeholder palette, typography, cover/spine art and shorter demo-row extent still differ from the source and do not establish VIS-01 acceptance. Physical sweep, leave/re-entry, keyboard focus, right-click/Play, direct inert demo activation, outside-click delivery, empty-space click-through and runtime preview switching pass. `Capture-Widget.ps1` also passes current default desktop startup, ordinary-window coverage and fullscreen hide/resume without activation or movement.
+
+Additional physical preview captures pass at 50%/75%/150% item size with `-CheckMenu -CheckInteraction -CheckRapidHover -IsolateDesktop`. Rounded native spine/cover bounds are 25/147 × 215, 38/221 × 323 and 75/441 × 645 pixels respectively; expanded menus have matching height. Stationary hover, full/rapid sweeps, first/last cover, leave/re-entry, keyboard focus and menu Tab navigation pass at each size. These are item-size changes at 96 DPI, not higher Windows scaling or additional Explorer-hosted size captures.
+
+The current context-menu probe runs three repetitions of ten direct production `OpenActions` calls plus actual WPF menu-item focus navigation and close at 8/50/200 inert entries. Median construction/opening time for ten calls is 116.70/99.70/101.58 ms respectively, with ranges 91.19–158.55/72.33–106.64/99.73–123.85 ms. Wall medians are 2.42/2.31/2.41 seconds, including explicit 30 ms waits and asynchronous popup-close/hook cleanup. Native key delivery and full navigation latency are not isolated by these timings. Repeatedly injecting only a context-menu KeyUp was an unreliable benchmark fixture; the retained probe invokes the production handler directly, while existing smoke/capture checks cover normal input behavior. All 90 recorded cycles retain popup ownership without pointer polling, release the outside-click hook and invoke no game. The context-menu path was not optimized and has no claimed before/after gain.
+
+Independent review, steady resource/leak and GPU/presentation profiling, actual Windows 10/higher/mixed-DPI/Explorer size-matrix checks and the earlier Phase 0/1 acceptance gates remain pending. Phase 4 is a candidate, not final performance or visual acceptance; the temporary plan is retained.
+
+Reproduce the opt-in probes on an interactive Windows desktop; ordinary builds omit their counters and benchmark entry points:
+
+```powershell
+dotnet build tests/GameShelf.App.SmokeTests/GameShelf.App.SmokeTests.csproj -c Release -p:GameShelfPerformanceDiagnostics=true
+dotnet tests/GameShelf.App.SmokeTests/bin/Release/net10.0-windows/GameShelf.App.SmokeTests.dll --measure-pointer-path --output artifacts/performance/phase4/pointer.json
+dotnet tests/GameShelf.App.SmokeTests/bin/Release/net10.0-windows/GameShelf.App.SmokeTests.dll --measure-context-menu --output artifacts/performance/phase4/context-menu.json
+dotnet tests/GameShelf.App.SmokeTests/bin/Release/net10.0-windows/GameShelf.App.SmokeTests.dll --measure-shadow-effects --output artifacts/performance/phase4/shadows-opaque.json
+dotnet tests/GameShelf.App.SmokeTests/bin/Release/net10.0-windows/GameShelf.App.SmokeTests.dll --measure-shadow-effects --layered --output artifacts/performance/phase4/shadows-layered.json
+# Repeat both effect hosts with --reverse-variants to check order/startup effects.
+```
+
+Windows `scripts/Test-Windows.ps1` passes before/after, including Release restore/build with zero warnings/errors and all seven suites. New WPF checks compare seam ownership against independently sampled current face bounds in catalog order at 50%/75%/100%/150% item size, including partial expansion/reversal, reorder/remove/restore, a 50-case overflow library, scrolling, viewport template replacement and unload/reload. Mapping invalidation does not start idle pointer polling. The first test attempt incorrectly used visual z-order as catalog order; correcting that oracle made the same production candidate pass. Existing keyboard, launch-feedback, context-menu, suspension and native-region checks also pass.
 
 ## Retained Windows evidence
 

@@ -41,6 +41,22 @@ public partial class ShelfMenu : UserControl
         UpdateGeometry();
     }
 
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var startedAt = AnimationLayoutDiagnostics.BeginOperation();
+        try { return base.MeasureOverride(availableSize); }
+        finally { AnimationLayoutDiagnostics.RecordMenuMeasure(startedAt); }
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        var startedAt = AnimationLayoutDiagnostics.BeginOperation();
+        try { return base.ArrangeOverride(finalSize); }
+        finally { AnimationLayoutDiagnostics.RecordMenuArrange(startedAt); }
+    }
+#endif
+
     public object? MenuContent { get => GetValue(MenuContentProperty); set => SetValue(MenuContentProperty, value); }
     public double Expansion { get => (double)GetValue(ExpansionProperty); set => SetValue(ExpansionProperty, value); }
 
@@ -108,6 +124,9 @@ public partial class ShelfMenu : UserControl
 
     private void UpdateGeometry()
     {
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        AnimationLayoutDiagnostics.RecordMenuGeometryUpdate();
+#endif
         var progress = Math.Clamp(Expansion, 0, 1);
         Width = ShelfMetrics.SpineWidth + (ShelfMetrics.CoverWidth - ShelfMetrics.SpineWidth) * progress;
         MenuFace.Opacity = progress;
