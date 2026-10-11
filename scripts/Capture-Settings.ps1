@@ -42,6 +42,8 @@ public static class SettingsCapture {
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 $data = Join-Path ([IO.Path]::GetTempPath()) ('GameShelf-settings-capture-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $data | Out-Null
+# This helper starts in Preview, then verifies saved Desktop mode on later restarts.
+[IO.File]::WriteAllText((Join-Path $data 'settings.json'), '{"version":1,"desktopMode":false}')
 $options = New-Object Diagnostics.ProcessStartInfo
 $options.FileName = (Resolve-Path $ApplicationPath).ProviderPath
 $options.UseShellExecute = $false
@@ -59,11 +61,45 @@ function Element($Root, [string]$Name) {
     if ($null -eq $element) { throw "Control unavailable: $Name" }; return $element
 }
 function Invoke($Root, [string]$Name) {
+    if ($Name -in @('Settings','Use desktop')) {
+        $menu = Element $Root 'Shelf menu'
+        $menu.SetFocus()
+        Start-Sleep -Milliseconds 400
+    }
     ([Windows.Automation.InvokePattern](Element $Root $Name).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke()
 }
 function Set-Checked($Root, [string]$Name, [bool]$Value) {
-    $pattern = [Windows.Automation.TogglePattern](Element $Root $Name).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+    $nameCondition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty),$Name
+    $typeCondition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty),([Windows.Automation.ControlType]::CheckBox)
+    $condition = New-Object Windows.Automation.AndCondition $nameCondition,$typeCondition
+    $checkbox = $Root.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+    if ($null -eq $checkbox) { throw "Checkbox unavailable: $Name" }
+    $pattern = [Windows.Automation.TogglePattern]$checkbox.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
     if (($pattern.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) -ne $Value) { $pattern.Toggle() }
+}
+function Reveal-Row($Row) {
+    $pattern = $null
+    if ($Row.TryGetCurrentPattern([Windows.Automation.VirtualizedItemPattern]::Pattern,[ref]$pattern)) {
+        ([Windows.Automation.VirtualizedItemPattern]$pattern).Realize()
+    }
+    $pattern = $null
+    if ($Row.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern,[ref]$pattern)) {
+        ([Windows.Automation.ScrollItemPattern]$pattern).ScrollIntoView()
+    }
+    Start-Sleep -Milliseconds 100
+}
+function Case-Rows($List) {
+    # Fluent rows are virtualized. The item-container pattern enumerates logical
+    # entries, including those whose controls have not yet been realized.
+    $container = [Windows.Automation.ItemContainerPattern]$List.GetCurrentPattern([Windows.Automation.ItemContainerPattern]::Pattern)
+    $previous = $null
+    for ($i=0; $i -lt 10000; $i++) {
+        $row = $container.FindItemByProperty($previous,$null,$null)
+        if ($null -eq $row) { return }
+        Write-Output $row
+        $previous = $row
+    }
+    throw 'Case enumeration exceeded its bound.'
 }
 function Capture([IntPtr]$Window, [string]$Name) {
     $ownerId = [uint32]0; [SettingsCapture]::GetWindowThreadProcessId($Window,[ref]$ownerId) | Out-Null
@@ -138,18 +174,30 @@ try {
     $dialogHandle = [SettingsCapture]::Find($process.Id,'Game Shelf settings')
     $dialog = [Windows.Automation.AutomationElement]::FromHandle($dialogHandle)
     Capture $dialogHandle 'settings-dialog'
+    $originalDialog = New-Object SettingsCapture+RECT
+    [SettingsCapture]::GetWindowRect($dialogHandle,[ref]$originalDialog) | Out-Null
+    $dialogScale = [SettingsCapture]::GetDpiForWindow($dialogHandle)/96.0
+    [SettingsCapture]::SetWindowPos($dialogHandle,[IntPtr]::Zero,0,0,[int](500*$dialogScale),[int](550*$dialogScale),0x16) | Out-Null
+    Start-Sleep -Milliseconds 250
+    foreach ($footer in @('Save','Cancel',('Reset settings'+[char]0x2026))) {
+        if ((Element $dialog $footer).Current.IsOffscreen) { throw "Minimum-size Settings hides $footer" }
+    }
+    Capture $dialogHandle 'settings-minimum'
+    [SettingsCapture]::SetWindowPos($dialogHandle,[IntPtr]::Zero,0,0,$originalDialog.Right-$originalDialog.Left,$originalDialog.Bottom-$originalDialog.Top,0x16) | Out-Null
+    Start-Sleep -Milliseconds 250
     ([Windows.Automation.RangeValuePattern](Element $dialog 'Horizontal position').GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)).SetValue(0.25)
     ([Windows.Automation.RangeValuePattern](Element $dialog 'Bottom offset').GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)).SetValue(40)
     Set-Checked $dialog ('HOLLOW KNIGHT ' + [char]0xb7 + ' STEAM') $false
     $list = Element $dialog 'Case order and visibility'
     $itemCondition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty),([Windows.Automation.ControlType]::ListItem)
-    $items = $list.FindAll([Windows.Automation.TreeScope]::Children,$itemCondition)
+    $items = @(Case-Rows $list)
+    Reveal-Row $items[$items.Count-1]
     ([Windows.Automation.SelectionItemPattern]$items[$items.Count-1].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
     Invoke $dialog 'Move up'
     Invoke $dialog 'Save'
     Wait-For { [SettingsCapture]::Find($process.Id,'Game Shelf settings') -eq [IntPtr]::Zero } 'Settings did not save.'
     $expected = @('demo-02','demo-03','demo-04','demo-05','demo-06','demo-08','demo-07')
-    if (((Case-Ids $main) -join ',') -ne ($expected -join ',')) { throw 'Saved order/visibility did not apply to the shelf.' }
+    Wait-For { ((Case-Ids $main) -join ',') -eq ($expected -join ',') } 'Saved order/visibility did not apply to the shelf.'
     [SettingsCapture]::SetCursorPos(200,200) | Out-Null
     Capture $main 'managed-shelf'
     $savedBounds = New-Object SettingsCapture+RECT
@@ -176,8 +224,12 @@ try {
     Write-Output 'PASS: physical tray menu click hid desktop controls.'
     $duplicate = [Diagnostics.Process]::Start($options)
     if (!$duplicate.WaitForExit(5000)) { throw 'Duplicate instance did not exit.' }
-    Wait-For { [SettingsCapture]::IsWindowVisible($main) } 'Duplicate launch did not restore controls.'
-    Write-Output 'PASS: duplicate launch exited and restored hidden controls.'
+    $child = [SettingsCapture]::Find($process.Id,'Game Shelf - Desktop',$true)
+    $desktopRoot = [Windows.Automation.AutomationElement]::FromHandle($child)
+    $shelfMenu = Element $desktopRoot 'Shelf menu'
+    Wait-For { $shelfMenu.Current.BoundingRectangle.Width -gt 250 } 'Duplicate launch did not reveal the shelf menu.'
+    if ([SettingsCapture]::IsWindowVisible($main)) { throw 'Duplicate launch restored an external toolbar owner.' }
+    Write-Output 'PASS: duplicate launch exited and revealed the desktop shelf menu.'
     $menu = Open-TrayMenu; Click-Menu $menu 'Hide desktop controls'
     $menu = Open-TrayMenu; Click-Menu $menu 'Refresh library'
     Start-Sleep -Milliseconds 1500
@@ -200,17 +252,43 @@ try {
     $menu = Open-TrayMenu; Click-Menu $menu ('Settings' + [char]0x2026)
     Wait-For { [SettingsCapture]::Find($process.Id,'Game Shelf settings') -ne [IntPtr]::Zero } 'Tray settings did not open.'
     $dialog = [Windows.Automation.AutomationElement]::FromHandle([SettingsCapture]::Find($process.Id,'Game Shelf settings'))
-    Invoke $dialog 'Cancel'
+    $visibilityList = Element $dialog 'Case order and visibility'
+    $checkboxCondition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty),([Windows.Automation.ControlType]::CheckBox)
+    foreach ($row in @(Case-Rows $visibilityList)) {
+        Reveal-Row $row
+        $checkbox = $row.FindFirst([Windows.Automation.TreeScope]::Descendants,$checkboxCondition)
+        if ($null -eq $checkbox) { throw 'Realized case row has no visibility checkbox.' }
+        $toggle = [Windows.Automation.TogglePattern]$checkbox.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+        if ($toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) { $toggle.Toggle() }
+    }
+    Invoke $dialog 'Save'
+    Wait-For { [SettingsCapture]::Find($process.Id,'Game Shelf settings') -eq [IntPtr]::Zero } 'Empty shelf preferences did not save.'
+    if ((Case-Ids $main).Count -ne 0) { throw 'Hiding all games left a visible case.' }
+    $root = [Windows.Automation.AutomationElement]::FromHandle($main)
+    (Element $root 'Shelf menu').SetFocus()
+    Start-Sleep -Milliseconds 500
+    foreach ($name in @('Settings','Add .exe','Game library')) {
+        $item = Element $root $name
+        if (!$item.Current.IsEnabled -or $item.Current.IsOffscreen) { throw "Empty shelf lost its controls: $name" }
+    }
+    Capture $main 'empty-shelf-menu'
+    Write-Output 'PASS: empty shelf retains usable menu controls.'
     $observedDpi = [SettingsCapture]::GetDpiForWindow($main)
-    $menu = Open-TrayMenu; Click-Menu $menu 'Exit'
-    if (!$process.WaitForExit(5000)) { throw 'Tray exit did not fully stop the process.' }
+    $exit = Element $root 'Exit Game Shelf'
+    $exitBounds = $exit.Current.BoundingRectangle
+    [SettingsCapture]::SetCursorPos([int]($exitBounds.Left+$exitBounds.Width/2),[int]($exitBounds.Top+$exitBounds.Height/2)) | Out-Null
+    [SettingsCapture]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    [SettingsCapture]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+    if (!$process.WaitForExit(5000)) { throw 'Shelf menu exit did not fully stop the process.' }
     $evidence = [ordered]@{ Windows = [Environment]::OSVersion.Version.ToString(); Dpi = $observedDpi
-        Settings = 'PASS: actual dialog saves order/hidden cases, chosen monitor and position; fresh process restores them'
+        Settings = 'PASS: actual Fluent dialog retains footer actions at minimum size; virtualized rows save order/hidden cases, chosen monitor and position; fresh process restores them'
         Tray = 'PASS: native callback opens actual menu; physical clicks hide, refresh, preview, settings and exit'
-        Instance = 'PASS: duplicate process exits and restores hidden controller'
+        Instance = 'PASS: duplicate process exits and reveals the desktop shelf menu while the independent owner stays hidden'
+        EmptyShelf = 'PASS: hiding every case retains library/add/settings controls; physical shelf-menu exit stops the app'
         LogonMode = 'PASS: --logon restores the saved desktop preference and hides controls after successful attachment'
         Limitations = 'No reboot/logon or actual Explorer restart performed; tray icon click itself is not exercised; startup checkbox is never enabled' }
-    $evidence | ConvertTo-Json | Set-Content (Join-Path $OutputDirectory 'settings-evidence.json') -Encoding UTF8
+    $json = ($evidence | ConvertTo-Json).Replace("`r`n", "`n") + "`n"
+    [IO.File]::WriteAllText((Join-Path $OutputDirectory 'settings-evidence.json'),$json,[Text.UTF8Encoding]::new($false))
     $evidence | ConvertTo-Json
 } finally {
     Stop-Owned

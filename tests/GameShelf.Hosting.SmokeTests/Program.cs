@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Input;
 using System.Windows.Media;
 using GameShelf.App.Controls;
 using GameShelf.App.Hosting;
@@ -23,15 +25,18 @@ internal static class Program
     {
         var result = 1;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml") });
         var controller = new Window { Title = "Game Shelf hosting checks", Width = 300, Height = 120, Left = 20, Top = 20 };
         controller.Loaded += async (_, _) =>
         {
             try
             {
                 await CheckRegionsAsync();
+                await CheckDraggingAsync();
+                await CheckActivityAsync();
                 await CheckFallbackAsync();
                 if (args.Contains("--desktop", StringComparer.Ordinal)) await CheckExplorerAsync(controller);
-                Console.WriteLine("PASS: native case/scrollbar regions, icon exclusions, fallback and disposal."
+                Console.WriteLine("PASS: native regions, icon exclusions, bounded dragging, fullscreen events/suspension, fallback and disposal."
                     + (args.Contains("--desktop", StringComparer.Ordinal) ? " Real Explorer hosting/recovery also passed." : " Real Explorer checks require --desktop."));
                 result = 0;
             }
@@ -42,11 +47,139 @@ internal static class Program
         return result;
     }
 
+    private static async Task CheckActivityAsync()
+    {
+        var monitor = DesktopNative.GetMonitors().First();
+        Require(FullscreenActivityMonitor.CoversMonitor(monitor.Bounds, monitor.Bounds), "Exact fullscreen bounds were missed.");
+        Require(!FullscreenActivityMonitor.CoversMonitor(new Rect(monitor.Bounds.Left, monitor.Bounds.Top,
+            monitor.Bounds.Width - 5, monitor.Bounds.Height), monitor.Bounds), "A partial window was treated as fullscreen.");
+        Require(!FullscreenActivityMonitor.CoversMonitor(Rect.Empty, monitor.Bounds), "An empty frame was treated as fullscreen.");
+        if (monitor.WorkArea != monitor.Bounds)
+            Require(!FullscreenActivityMonitor.CoversMonitor(monitor.WorkArea, monitor.Bounds), "Maximized work area was treated as fullscreen.");
+        Require(FullscreenActivityMonitor.CoversMonitor(new Rect(-1920, -200, 1920, 1080), new Rect(-1920, -200, 1920, 1080)),
+            "Negative monitor origins failed.");
+        var fixture = new Window { Style = null, Title = "Owned fullscreen activity fixture", WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.NoResize, ShowActivated = false, ShowInTaskbar = false,
+            Left = monitor.WorkArea.Left + 40, Top = monitor.WorkArea.Top + 40, Width = 320, Height = 240 };
+        var transitions = new List<bool>();
+        using var observer = new FullscreenActivityMonitor(monitor, transitions.Add, ignoredProcess: 0);
+        var handle = new WindowInteropHelper(fixture).EnsureHandle();
+        try
+        {
+            fixture.Show(); await Task.Delay(250);
+            Require(!observer.IsPaused && !observer.HasPendingCheck, "A normal window paused the shelf or left a polling timer.");
+            DesktopNative.SetWindowPos(handle, 0, (int)monitor.Bounds.Left, (int)monitor.Bounds.Top,
+                (int)monitor.Bounds.Width, (int)monitor.Bounds.Height, DesktopNative.PositionFlags);
+            await UntilAsync(() => observer.IsPaused, 3000);
+            await Task.Delay(250);
+            Require(!observer.HasPendingCheck && transitions.SequenceEqual(new[] { true }), "Fullscreen generated duplicate transitions or idle checks.");
+            fixture.WindowState = WindowState.Minimized;
+            await UntilAsync(() => !observer.IsPaused, 3000);
+            fixture.WindowState = WindowState.Normal;
+            await UntilAsync(() => observer.IsPaused, 3000);
+            fixture.Hide();
+            await UntilAsync(() => !observer.IsPaused, 3000);
+            fixture.Show();
+            await UntilAsync(() => observer.IsPaused, 3000);
+            fixture.Close();
+            await UntilAsync(() => !observer.IsPaused, 3000);
+            observer.Dispose(); observer.Dispose();
+            Require(!observer.HasPendingCheck && transitions.SequenceEqual(new[] { true, false, true, false, true, false }),
+                "Minimize/restore/hide/destroy did not suspend and resume exactly once.");
+        }
+        finally { fixture.Close(); }
+
+        var shelf = await CreateShelfAsync();
+        var child = new DesktopShelfWindow(shelf) { Left = monitor.WorkArea.Left + 40, Top = monitor.WorkArea.Top + 40 };
+        child.CreateHandle();
+        try
+        {
+            child.Show(); child.UpdateLayout();
+            var face = Descendants<GameCase>(shelf).First();
+            face.SetExpanded(true);
+            await Task.Delay(100);
+            DesktopNative.GetWindowRect(child.Handle, out var before);
+            var foreground = DesktopNative.GetForegroundWindow();
+            child.SetSuspended(true);
+            Require(!DesktopNative.IsWindowVisible(child.Handle) && !shelf.IsPointerTracking && !face.HasAnimatedProperties,
+                "Suspension did not hide the native child and stop rendering/input work.");
+            Require(!InRegion(child, new Point(30, 60)), "Suspended child retained a native input region.");
+            child.SetSuspended(false);
+            DesktopNative.GetWindowRect(child.Handle, out var after);
+            Require(DesktopNative.IsWindowVisible(child.Handle) && before.ToRect() == after.ToRect()
+                && DesktopNative.GetForegroundWindow() == foreground, "Resume changed placement or foreground activation.");
+        }
+        finally { child.Release(); }
+    }
+
     private static async Task<ShelfView> CreateShelfAsync()
     {
         var shelf = new ShelfView { IsHitTestVisible = false }; // Native-region checks drive expansion explicitly.
         shelf.SetGames(await new DemoGameLibrarySource().ScanAsync());
         return shelf;
+    }
+
+    private static async Task CheckDraggingAsync()
+    {
+        foreach (var scale in new[] { 1.0, 1.25, 1.5 })
+        {
+            var work = new Rect(-1920, -200, 1920, 1040);
+            var size = new Size(1040 * scale, 486 * scale);
+            foreach (var point in new[] { new Point(-9000, -9000), new Point(9000, 9000), new Point(-9000, 9000), new Point(9000, -9000) })
+                Require(work.Contains(ShelfPlacement.Clamp(work, new Rect(point, size))), "A scaled shelf escapes a negative-origin monitor edge.");
+            Require(ShelfPlacement.Clamp(work, new Rect(-9000, -9000, 4000, 2000)) == work,
+                "Oversized shelf must be bounded to the available work area.");
+        }
+        var limit = DesktopNative.GetMonitors().First().WorkArea;
+        var parent = new Window { Style = null, Left = limit.Left + 30, Top = limit.Top + 30, Width = 400, Height = 300, ShowInTaskbar = false };
+        parent.Show();
+        try
+        {
+            foreach (var childMode in new[] { false, true })
+            {
+                var grip = new TextBlock { Text = "Owned drag fixture", Background = Brushes.Black };
+                var window = new Window { Style = null, Content = grip, WindowStyle = WindowStyle.None,
+                    ResizeMode = ResizeMode.NoResize, Width = 360, Height = 200, Left = limit.Left + 70, Top = limit.Top + 70, ShowInTaskbar = false };
+                using var drag = new ShelfDragController(grip, () => limit);
+                var handle = new WindowInteropHelper(window).EnsureHandle();
+                if (childMode)
+                {
+                    DesktopNative.SetStyle(handle, (DesktopNative.GetStyle(handle) & ~DesktopNative.WsPopup) | DesktopNative.WsChild);
+                    DesktopNative.SetParent(handle, new WindowInteropHelper(parent).Handle);
+                }
+                try
+                {
+                    window.Show(); window.UpdateLayout(); await Task.Delay(100);
+                    DesktopNative.GetWindowRect(handle, out var before);
+                    Require(!drag.BeginDrag(new(0, 0)), "Locked shelf accepted a drag.");
+                    drag.Move(new(9000, 9000));
+                    Require(DesktopNative.GetWindowRect(handle, out var locked) && locked.ToRect() == before.ToRect(), "Locked shelf moved.");
+                    drag.IsEnabled = true;
+                    Require(drag.BeginDrag(new(0, 0)), "Explicitly enabled shelf cannot capture a drag.");
+                    drag.Move(new(-9000, -9000));
+                    Require(DesktopNative.GetWindowRect(handle, out var topLeft) && topLeft.Left == limit.Left && topLeft.Top == limit.Top,
+                        "Drag did not stop at the left/top work-area edges.");
+                    drag.Move(new(9000, 9000));
+                    Require(DesktopNative.GetWindowRect(handle, out var bottomRight) && bottomRight.Right == limit.Right && bottomRight.Bottom == limit.Bottom,
+                        "Drag did not stop at the right/bottom work-area edges.");
+                    drag.Move(new(8992, 8989));
+                    Require(DesktopNative.GetWindowRect(handle, out var reversed) && reversed.Left == bottomRight.Left - 8 && reversed.Top == bottomRight.Top - 11,
+                        "Reversing from an edge has a dead zone.");
+                    drag.IsEnabled = false;
+                    Require(!grip.IsMouseCaptured, "Locking the shelf retained mouse capture.");
+                    drag.Move(new(-9000, -9000));
+                    Require(DesktopNative.GetWindowRect(handle, out var stopped) && stopped.ToRect() == reversed.ToRect(), "A finished drag still moves the shelf.");
+                    drag.IsEnabled = true;
+                    Require(drag.BeginDrag(new(0, 0)), "Shelf cannot begin a second drag.");
+                    Mouse.Capture(null);
+                    drag.Move(new(-9000, -9000));
+                    Require(DesktopNative.GetWindowRect(handle, out var uncaptured) && uncaptured.ToRect() == stopped.ToRect(),
+                        "Losing mouse capture left a drag active.");
+                }
+                finally { window.Close(); }
+            }
+        }
+        finally { parent.Close(); }
     }
 
     private static async Task CheckRegionsAsync()
@@ -73,6 +206,12 @@ internal static class Program
             child.SetIconBounds([icon]);
             Require(!InRegion(child, new Point(first.Left + 15, first.Top + 25)), "Desktop icon priority was not carved out of the region.");
             Require(InRegion(child, new Point(first.Left + 35, first.Top + 25)), "Icon exclusion hid unrelated case input.");
+            Require(DesktopNative.SetWindowPos(child.Handle, 0, rect.Left + 100, rect.Top, 0, 0, 0x0015), "Could not move the owned region fixture.");
+            await Task.Delay(100);
+            Require(InRegion(child, new Point(first.Left + 15, first.Top + 25)), "Moving the shelf retained an icon exclusion at its old screen location.");
+            Require(DesktopNative.SetWindowPos(child.Handle, 0, rect.Left, rect.Top, 0, 0, 0x0015), "Could not restore the owned region fixture.");
+            await Task.Delay(100);
+            Require(!InRegion(child, new Point(first.Left + 15, first.Top + 25)), "Moving back failed to restore desktop icon priority.");
             child.SetIconBounds([]);
 
             var gameCase = Descendants<GameCase>(shelf).First();
@@ -85,6 +224,22 @@ internal static class Program
             Require(shelf.GetInteractiveBounds().All(r => r.Left >= -1 && r.Right <= shelf.ActualWidth + 1),
                 "Overflow region extends outside the viewport.");
             Require(shelf.GetInteractiveBounds().Any(r => r.Height < 100), "Overflow scrollbar is not interactive.");
+            child.Width = 1040;
+            gameCase.SetExpanded(false);
+            var menu = new ShelfMenu { MenuContent = new Button { Content = "Menu action" } };
+            shelf.Menu = menu;
+            child.UpdateLayout();
+            await Task.Delay(350);
+            var menuFace = shelf.GetInteractiveBounds()[0];
+            Require(menuFace.Width == 50 && InRegion(child, Center(menuFace)), "Idle menu spine is missing from the native region.");
+            menu.SetHovered(true);
+            await Task.Delay(350);
+            menuFace = shelf.GetInteractiveBounds()[0];
+            Require(menuFace.Width == 294 && InRegion(child, new Point(menuFace.Right - 4, menuFace.Top + 20)),
+                "Expanded menu controls escaped the native region.");
+            child.SetIconBounds([new Rect(rect.Left + (menuFace.Left + 10) * scale,
+                rect.Top + (menuFace.Top + 20) * scale, 20 * scale, 20 * scale)]);
+            Require(!InRegion(child, new Point(menuFace.Left + 15, menuFace.Top + 25)), "Menu overrides desktop icon priority.");
         }
         finally { child.Release(); }
         Require(!DesktopNative.IsWindow(child.Handle), "Release left an orphan shelf HWND.");

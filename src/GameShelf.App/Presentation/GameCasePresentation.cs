@@ -22,9 +22,8 @@ public sealed class GameCasePresentation
     public GameEntry Game { get; }
     public string Title => Game.Title;
     public string Platform => Game.Platform;
-    public string InvocationHelp => Game.IsDemo
-        ? "Enter or Space shows the visual demo message. Demo cases never launch games."
-        : "Enter or Space requests a launch after checking the local installation. " + Game.Installation?.State;
+    public string InvocationHelp => "Click, Enter or Space opens game actions. Choose Play to check the local installation and launch."
+        + (Game.IsDemo ? " Demo cases never launch games." : " " + Game.Installation?.State);
     public string CoverLabel => Game.IsDemo ? "DEMO ART" : "PLACEHOLDER ART";
     public string SpineLabel => Game.IsDemo ? "DEMO" : "NO ART";
     public Brush Tint { get; }

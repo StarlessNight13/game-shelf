@@ -6,6 +6,7 @@ param(
     [string]$Configuration = 'Debug',
     [string]$DotnetPath = 'dotnet',
     [switch]$Desktop,
+    [switch]$Preview,
     [switch]$Installed,
     [switch]$Demo,
     [string]$DataDirectory,
@@ -20,6 +21,7 @@ try {
         throw 'Game Shelf requires Windows 10/11. Run Start-App.cmd on Windows.'
     }
     if ($Installed -and $Demo) { throw 'Choose either -Installed or -Demo.' }
+    if ($Desktop -and $Preview) { throw 'Choose either -Desktop or -Preview.' }
 
     # Reuse the user-local SDK used by the existing development/check helpers.
     if (!$PSBoundParameters.ContainsKey('DotnetPath')) {
@@ -35,8 +37,8 @@ try {
         throw 'The .NET 10 SDK is required (the runtime alone is insufficient). Install it, or select it with -DotnetPath.'
     }
 
-    $appArguments = @('--preview')
-    if ($Desktop) { $appArguments = @('--desktop') }
+    $appArguments = @('--desktop')
+    if ($Preview) { $appArguments = @('--preview') }
     if ($Installed) { $appArguments += '--installed' }
     if ($Demo) { $appArguments += '--demo' }
     if ($DataDirectory) {

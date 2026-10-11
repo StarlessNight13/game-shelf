@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Game artwork" Width="840" Height="700" MinWidth="700" MinHeight="620"
-        WindowStartupLocation="CenterOwner" Background="#20252C" Foreground="#E1E5EB">
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource ApplicationBackgroundBrush}" Foreground="{DynamicResource TextFillColorPrimaryBrush}">
   <Grid Margin="18">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
@@ -22,7 +22,7 @@
         <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" Text="Spines use separate local images; covers stay on the front face."/>
       </DockPanel>
     </StackPanel>
-    <Expander Grid.Row="1" Header="SteamGridDB API key" Foreground="#E1E5EB" Margin="0,0,0,10">
+    <Expander Grid.Row="1" Header="SteamGridDB API key" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,10">
       <StackPanel Margin="0,8,0,0">
         <DockPanel>
           <Button x:Name="ForgetKey" DockPanel.Dock="Right" Content="Remove key" Click="ForgetKey_Click" Padding="10,4" Margin="8,0,0,0"/>
@@ -57,7 +57,7 @@
           </Border>
         </Viewbox>
         <TextBlock Grid.Row="1" x:Name="Attribution" Text="No image selected" TextWrapping="Wrap" MaxHeight="60" TextTrimming="CharacterEllipsis" Margin="0,8,0,0"/>
-        <CheckBox Grid.Row="2" x:Name="FitImage" Content="Fit entire image" Foreground="#E1E5EB" Margin="0,10" Checked="Fit_Changed" Unchecked="Fit_Changed"/>
+        <CheckBox Grid.Row="2" x:Name="FitImage" Content="Fit entire image" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,10" Checked="Fit_Changed" Unchecked="Fit_Changed"/>
         <Button Grid.Row="3" x:Name="SaveFit" Content="Apply fit to saved image" Click="SaveFit_Click" Padding="10,4" Margin="0,0,0,8"/>
         <Button Grid.Row="4" x:Name="UseButton" Content="Use selected cover" Click="Use_Click" Padding="10,4" IsEnabled="False"/>
       </Grid>

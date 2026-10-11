@@ -39,6 +39,12 @@ internal static class DesktopNative
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern int GetClassName(nint window, StringBuilder name, int length);
     [DllImport("user32.dll")] internal static extern bool IsWindow(nint window);
     [DllImport("user32.dll")] internal static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll")] internal static extern bool IsIconic(nint window);
+    [DllImport("user32.dll")] internal static extern nint GetAncestor(nint window, uint flags);
+    [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] internal static extern int GetFrameBounds(nint window, uint attribute, out NativeRect bounds, int size);
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] internal static extern int GetCloaked(nint window, uint attribute, out int cloaked, int size);
+    [DllImport("shell32.dll")] internal static extern int SHQueryUserNotificationState(out int state);
     [DllImport("user32.dll")] internal static extern nint GetParent(nint window);
     [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint window, out uint process);
     [DllImport("user32.dll")] internal static extern nint GetWindowDpiAwarenessContext(nint window);
@@ -53,6 +59,8 @@ internal static class DesktopNative
     [DllImport("user32.dll", SetLastError = true)] internal static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll", SetLastError = true)] internal static extern bool GetWindowRect(nint window, out NativeRect rect);
     [DllImport("user32.dll")] internal static extern bool ScreenToClient(nint window, ref NativePoint point);
+    [DllImport("user32.dll")] internal static extern bool GetCursorPos(out NativePoint point);
+    [DllImport("user32.dll")] internal static extern nint WindowFromPoint(NativePoint point);
     [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorCallback callback, nint parameter);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern uint RegisterWindowMessage(string message);

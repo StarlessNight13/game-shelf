@@ -1,0 +1,16 @@
+{
+    "Windows":  "10.0.26200.0",
+    "Dpi":  96,
+    "Monitor":  "\\\\.\\DISPLAY1",
+    "WindowWidth":  1040,
+    "WindowHeight":  486,
+    "CaseCount":  8,
+    "IdleWidth":  50,
+    "IdleHeight":  430,
+    "HoverWidth":  294,
+    "HoverHeight":  442,
+    "Interaction":  "PASS: stationary hover, full mouse sweep, last cover, exit collapse and keyboard focus",
+    "RapidHover":  "PASS: twelve alternating 20ms pointer sweeps; all cases collapsed after each exit",
+    "Artwork":  "PASS: actual Artwork control opens the picker and cached preview; no search/download requested",
+    "Menu":  "PASS: physical/stationary hover reveals all controls; monitor dropdown stays open outside the shelf; focus/Tab enters controls; focus exit restores spine"
+}

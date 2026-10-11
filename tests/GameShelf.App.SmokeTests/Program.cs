@@ -1,8 +1,10 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.Animation;
 using GameShelf.App.Artwork;
 using GameShelf.App.Controls;
 using GameShelf.App.Discovery;
@@ -19,10 +21,11 @@ internal static class Program
     {
         var result = 1;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml") });
         // These checks drive animation/focus explicitly. A runner's stationary pointer
         // must not open cases as layout moves underneath it; physical input is checked
         // separately by the actual desktop capture helpers.
-        var shelf = new ShelfView { IsHitTestVisible = false };
+        var shelf = new ShelfView { IsHitTestVisible = false, CanEditGames = true };
         var window = new Window
         {
             Title = "Game Shelf visual checks", Width = 1040, Height = 544,
@@ -55,14 +58,14 @@ internal static class Program
                 await Task.Delay(100);
                 var cases = Descendants<GameCase>(shelf).ToArray();
                 Require(cases.Length == games.Count, "Shelf dropped demo entries.");
+                await CheckShelfMenuAsync(shelf, window, cases);
+                window.UpdateLayout();
 
                 var first = cases[0];
                 var restWidth = first.ActualWidth;
                 var restHeight = first.ActualHeight;
                 first.SetExpanded(true);
-                await Task.Delay(70);
-                var beforeReverse = first.Expansion;
-                Require(beforeReverse is > 0 and < 1, "Opening never rendered an intermediate state.");
+                var beforeReverse = HoldPartialClock(first, GameCase.ExpansionProperty);
                 first.SetExpanded(false);
                 Require(Math.Abs(first.Expansion - beforeReverse) < 0.02, $"Reversal snapped from {beforeReverse:F4} to {first.Expansion:F4}.");
                 await UntilAsync(() => Math.Abs(first.ActualWidth - restWidth) < 0.01 && Math.Abs(first.ActualHeight - restHeight) < 0.01);
@@ -104,8 +107,22 @@ internal static class Program
                 var invoked = false;
                 shelf.CaseInvoked += (_, game) => invoked = game.IsDemo && game.LaunchTarget is null;
                 cases[^1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Require(invoked, "Preview invocation bypassed the inert demo entry.");
-                Console.WriteLine("PASS: WPF animation reversal, focus, adjacency, overflow and offline artwork.");
+                var actions = cases[^1].ContextMenu!;
+                Require(actions.IsOpen && !invoked, "Opening game actions must not launch a game.");
+                await Task.Delay(350);
+                Require(cases[^1].Expansion == 1, "Moving focus into game actions collapsed the popup's cover.");
+                var items = actions.Items.OfType<MenuItem>().ToArray();
+                Require(items.Select(item => item.Header).Contains("Edit metadata…") && items.Select(item => item.Header).Contains("Remove from shelf"), "Expected game actions are missing.");
+                Require(!items.Single(item => Equals(item.Header, "Move right")).IsEnabled, "Last case may not move beyond the shelf.");
+                GameActionRequest? requested = null;
+                shelf.GameActionRequested += (_, request) => requested = request;
+                items.Single(item => Equals(item.Header, "Edit metadata…")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Require(requested?.Game.Id == games[^1].Id && requested.Action == GameAction.EditMetadata && !invoked, "Metadata action lost identity or invoked Play.");
+                items.Single(item => Equals(item.Header, "Play")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Require(invoked, "Explicit Play bypassed the inert demo entry.");
+                actions.IsOpen = false;
+                await CheckSuspensionAsync(shelf, cases);
+                Console.WriteLine("PASS: game actions, shelf menu, fullscreen UI suspension, WPF animation reversal, adjacency, overflow and offline artwork.");
                 result = 0;
             }
             catch (Exception exception)
@@ -120,6 +137,88 @@ internal static class Program
         };
         app.Run(window);
         return result;
+    }
+
+    private static async Task CheckSuspensionAsync(ShelfView shelf, GameCase[] cases)
+    {
+        var menu = shelf.Menu!;
+        cases[0].RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            { RoutedEvent = Mouse.PreviewMouseDownEvent });
+        Require(shelf.IsPointerTracking, "Mouse interaction did not start pointer reconciliation.");
+        cases[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(cases[0].ContextMenu!.IsOpen && !shelf.IsPointerTracking, "Game popup should pin its cover without polling.");
+        cases[0].SetExpanded(true);
+        HoldPartialClock(cases[0], GameCase.ExpansionProperty);
+        menu.SetHovered(true);
+        HoldPartialClock(menu, ShelfMenu.ExpansionProperty);
+        shelf.SetSuspended(true);
+        Require(shelf.IsSuspended && !shelf.IsPointerTracking && !shelf.IsHitTestVisible
+            && shelf.GetInteractiveBounds().Count == 0, "Suspended shelf retains input or its pointer timer.");
+        Require(!cases[0].ContextMenu.IsOpen && menu.Expansion == 0 && !menu.HasAnimatedProperties
+            && cases.All(c => c.Expansion == 0 && !c.HasAnimatedProperties), "Suspension retained a popup or an animation clock.");
+        menu.SetHovered(true);
+        cases[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(350);
+        Require(menu.Expansion == 0 && cases.All(c => c.Expansion == 0) && !cases[0].ContextMenu.IsOpen
+            && !shelf.IsPointerTracking, "A suspended shelf reacted to stale input or animation completion.");
+        shelf.SetSuspended(false);
+        Require(!shelf.IsSuspended && !shelf.IsPointerTracking && shelf.IsHitTestVisible, "Resume started an idle pointer loop.");
+        // Keep physical pointer activity out of the remaining deterministic fixture.
+        shelf.IsHitTestVisible = false;
+        menu.SetHovered(true);
+        await UntilAsync(() => menu.Expansion == 1);
+        menu.SetHovered(false);
+        await UntilAsync(() => menu.Expansion == 0);
+        cases[0].RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            { RoutedEvent = Mouse.PreviewMouseDownEvent });
+        Require(shelf.IsPointerTracking, "Resumed shelf cannot track input.");
+        shelf.SetSuspended(true);
+        Require(!shelf.IsPointerTracking, "Suspension left an active pointer timer running.");
+        shelf.SetSuspended(false);
+        shelf.IsHitTestVisible = false;
+    }
+
+    private static async Task CheckShelfMenuAsync(ShelfView shelf, Window window, GameCase[] cases)
+    {
+        var action = new Button { Content = "Menu action" };
+        var picker = new ComboBox { ItemsSource = new[] { "Demo", "Installed" }, SelectedIndex = 0 };
+        var content = new StackPanel();
+        content.Children.Add(action);
+        content.Children.Add(picker);
+        var menu = new ShelfMenu { MenuContent = content };
+        shelf.Menu = menu;
+        window.UpdateLayout();
+        Require(menu.ActualWidth == 50 && menu.ActualHeight == 430, "Menu is not a packed case spine.");
+        Require(!action.IsVisible && !action.Focus(), "Hidden menu actions can receive keyboard focus.");
+        menu.SetHovered(true);
+        var intermediate = HoldPartialClock(menu, ShelfMenu.ExpansionProperty);
+        menu.SetHovered(false);
+        Require(Math.Abs(menu.Expansion - intermediate) < 0.02, "Menu reversal snapped.");
+        await UntilAsync(() => menu.Expansion == 0);
+        menu.SetHovered(true);
+        await UntilAsync(() => menu.Expansion == 1);
+        window.UpdateLayout();
+        Require(menu.ActualWidth == 294 && menu.ActualHeight == 442, "Menu does not match cover proportions.");
+        var menuRight = menu.TransformToAncestor(shelf).Transform(new Point(menu.ActualWidth, 0)).X;
+        var caseLeft = cases[0].TransformToAncestor(shelf).Transform(new Point()).X;
+        Require(Math.Abs(caseLeft - menuRight - 2) < 0.1 && cases.All(c => c.Expansion == 0),
+            "Menu expansion overlaps cases or changes their packed layout.");
+        window.Activate();
+        Require(action.Focus(), "Visible menu action cannot be focused.");
+        menu.SetHovered(false);
+        await Task.Delay(300);
+        Require(menu.Expansion == 1, "Menu collapsed while using its keyboard controls.");
+        picker.IsDropDownOpen = true;
+        Keyboard.ClearFocus();
+        await Task.Delay(300);
+        Require(menu.Expansion == 1, "Menu collapsed with a selector popup open.");
+        picker.IsDropDownOpen = false;
+        cases[0].Focus();
+        await UntilAsync(() => menu.Expansion == 0);
+        Require(!action.IsVisible, "Closed menu leaves actions visible.");
+        Keyboard.ClearFocus();
+        cases[0].SetExpanded(false);
+        await UntilAsync(() => cases[0].Expansion == 0);
     }
 
     private static async Task CheckLibraryControllerAsync()
@@ -233,6 +332,17 @@ internal static class Program
             if (child is T typed) yield return typed;
             foreach (var nested in Descendants<T>(child)) yield return nested;
         }
+    }
+
+    private static double HoldPartialClock(FrameworkElement control, DependencyProperty property)
+    {
+        Require(control.HasAnimatedProperties, "Opening did not install an animation clock.");
+        // Busy/headless runners may resume a 70 ms delay after the 240 ms transition
+        // has finished. Inject a held partial clock to verify replacement/continuity
+        // deterministically; actual frame timing is checked by desktop captures.
+        control.SetValue(property, 0.5);
+        control.BeginAnimation(property, new DoubleAnimation(0.5, 0.5, TimeSpan.FromSeconds(5)));
+        return (double)control.GetValue(property);
     }
 
     private static void Require(bool condition, string message)

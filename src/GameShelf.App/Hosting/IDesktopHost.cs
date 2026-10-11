@@ -14,6 +14,8 @@ public interface IDesktopHost : IDisposable
 {
     DesktopHostMode Mode { get; }
     string Status { get; }
+    bool IsSuspended { get; }
+    bool IsAttaching { get; }
     IReadOnlyList<DesktopMonitor> Monitors { get; }
     event EventHandler? StateChanged;
     Task SetModeAsync(DesktopHostMode mode, string? monitorDevice = null);

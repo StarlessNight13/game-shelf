@@ -3,6 +3,7 @@ using System.Windows;
 using GameShelf.App.Hosting;
 using GameShelf.Core.Catalog;
 using GameShelf.Core.Settings;
+using GameShelf.App.Controls;
 
 namespace GameShelf.App.Settings;
 
@@ -33,6 +34,7 @@ public partial class SettingsWindow : Window
         var current = _session.Current;
         Installed.IsChecked = current.InstalledLibrary;
         Desktop.IsChecked = current.DesktopMode;
+        Dragging.IsChecked = current.EnableShelfDragging;
         Horizontal.Value = current.HorizontalPosition;
         Bottom.Value = current.BottomOffset;
         var choices = _monitors.Select(monitor => new MonitorChoice(monitor.DeviceName, monitor.ToString())).ToList();
@@ -81,6 +83,7 @@ public partial class SettingsWindow : Window
             await _session.SaveAsync(_session.Current with
             {
                 InstalledLibrary = Installed.IsChecked == true, DesktopMode = Desktop.IsChecked == true,
+                EnableShelfDragging = Dragging.IsChecked == true,
                 MonitorDevice = monitor, HorizontalPosition = Horizontal.Value, BottomOffset = Bottom.Value,
                 LaunchAtLogon = _startupReadable ? Startup.IsChecked == true : _session.Current.LaunchAtLogon,
                 GameOrder = _rows.Select(row => row.Id).ToArray(), HiddenGames = _rows.Where(row => !row.Visible).Select(row => row.Id).ToArray()
@@ -96,8 +99,8 @@ public partial class SettingsWindow : Window
 
     private async void Reset_Click(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show(this, "Reset order, visibility and shelf preferences? Existing settings files will be preserved. Artwork, manual entries and Windows startup registration are kept.",
-            "Reset Game Shelf settings", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+        if (!FluentDialog.Show(this, "Reset order, visibility, metadata and shelf preferences? Existing settings files will be preserved. Artwork, manual entries and Windows startup registration are kept.",
+            "Reset Game Shelf settings", "Reset", cancellable: true)) return;
         _saving = true; Save.IsEnabled = Reset.IsEnabled = false;
         try { await _session.ResetAsync(); Populate(); await _applied(); }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -110,6 +113,7 @@ public partial class SettingsWindow : Window
         public string Id { get; } = id;
         public string Label { get; } = label;
         public bool Visible { get; set; } = visible;
+        public override string ToString() => Label;
     }
     private sealed record MonitorChoice(string DeviceName, string Label)
     { public override string ToString() => Label; }

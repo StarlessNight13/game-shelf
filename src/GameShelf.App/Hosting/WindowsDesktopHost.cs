@@ -20,6 +20,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
     private readonly uint _taskbarCreated;
     private nint _eventHook;
     private DesktopShelfWindow? _desktop;
+    private FullscreenActivityMonitor? _activity;
     private ExplorerDesktopSurface? _surface;
     private string? _monitorDevice;
     private int _generation;
@@ -51,6 +52,8 @@ public sealed class WindowsDesktopHost : IDesktopHost
 
     public DesktopHostMode Mode { get; private set; }
     public string Status { get; private set; } = "Preview mode";
+    public bool IsSuspended { get; private set; }
+    public bool IsAttaching => _requestedDesktop && Mode == DesktopHostMode.Preview;
     public IReadOnlyList<DesktopMonitor> Monitors { get; private set; }
     public event EventHandler? StateChanged;
     internal nint NotificationHandle => _notifications.Handle;
@@ -125,12 +128,13 @@ public sealed class WindowsDesktopHost : IDesktopHost
             _desktop = child;
             _surface = surface;
             HookShell(surface.ProcessId);
-            child.Show();
+            _activity = new(monitor, ActivityChanged);
+            if (!IsSuspended) child.Show();
             child.UpdateLayout();
             Position(child, surface, monitor); // Re-read DPI after moving to the target monitor.
             child.SetIconBounds(icons);
             Mode = DesktopHostMode.Desktop;
-            SetStatus($"Desktop mode on {monitor.DeviceName}");
+            SetStatus(IsSuspended ? "Desktop paused while a fullscreen app is visible" : $"Desktop mode on {monitor.DeviceName}");
             child = null; // Host now owns it.
         }
         finally { child?.Release(); }
@@ -191,10 +195,33 @@ public sealed class WindowsDesktopHost : IDesktopHost
 
     private nint NotificationMessage(nint window, int message, nint wParam, nint lParam, ref bool handled)
     {
+        if (message is 0x007E or 0x001A or 0x0218) _activity?.CheckNow();
         if (_taskbarCreated != 0 && message == _taskbarCreated) ScheduleRefresh("Explorer restarted", true);
         if (message is 0x007E or 0x001A) ScheduleRefresh("Display or work area changed", true);
         if (message == 0x0218 && wParam.ToInt64() is 7 or 18) ScheduleRefresh("Windows resumed", true);
         return 0;
+    }
+
+    private void ActivityChanged(bool paused)
+    {
+        if (_disposed || _desktop is not { } child) return;
+        IsSuspended = paused;
+        if (paused)
+        {
+            _refresh.Stop();
+            child.SetSuspended(true);
+        }
+        else if (_rebuild || _surface is not { IsAlive: true } || !DesktopNative.IsWindow(child.Handle))
+        {
+            ScheduleRefresh("Desktop returned after fullscreen", true);
+        }
+        else
+        {
+            child.SetSuspended(false);
+            if (_pendingRefresh) ScheduleRefresh("Desktop returned after fullscreen", false);
+        }
+        if (Mode == DesktopHostMode.Desktop)
+            SetStatus(paused ? "Desktop paused while a fullscreen app is visible" : $"Desktop mode on {_monitorDevice}");
     }
 
     private void Child_SurfaceLost(object? sender, EventArgs e) => ScheduleRefresh("Desktop shelf surface was lost", true);
@@ -220,13 +247,13 @@ public sealed class WindowsDesktopHost : IDesktopHost
         _pendingRefresh = true;
         _refreshReason = reason;
         // One trailing update, with no timer running while the desktop is idle.
-        if (!_refresh.IsEnabled) _refresh.Start();
+        if (!IsSuspended && !_refresh.IsEnabled) _refresh.Start();
     }
 
     private async void RefreshDesktop(object? sender, EventArgs e)
     {
         _refresh.Stop();
-        if (_disposed || !_requestedDesktop || _refreshing) return;
+        if (_disposed || !_requestedDesktop || _refreshing || IsSuspended) return;
         _refreshing = true;
         _pendingRefresh = false;
         var generation = _generation;
@@ -264,7 +291,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
         finally
         {
             _refreshing = false;
-            if ((_rebuild || _pendingRefresh) && _requestedDesktop && !_disposed) _refresh.Start();
+            if ((_rebuild || _pendingRefresh) && _requestedDesktop && !_disposed && !IsSuspended) _refresh.Start();
         }
     }
 
@@ -283,11 +310,15 @@ public sealed class WindowsDesktopHost : IDesktopHost
 
     private void ReleaseDesktop()
     {
+        _activity?.Dispose();
+        _activity = null;
+        IsSuspended = false;
         UnhookShell();
         var child = _desktop;
         _desktop = null;
         _surface = null;
         if (child is null) return;
+        child.Shelf.SetSuspended(false);
         child.SurfaceLost -= Child_SurfaceLost;
         child.DesktopDpiChanged -= Child_DpiChanged;
         child.RegionFailed -= Child_RegionFailed;

@@ -17,6 +17,7 @@ internal sealed class DesktopShelfWindow : Window
     internal DesktopShelfWindow(ShelfView shelf)
     {
         Shelf = shelf;
+        Style = null; // This transparent physical shelf has its own window surface.
         Title = "Game Shelf - Desktop";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -55,9 +56,26 @@ internal sealed class DesktopShelfWindow : Window
         UpdateInputRegion(this, EventArgs.Empty);
     }
 
+    internal void SetSuspended(bool suspended)
+    {
+        Shelf.SetSuspended(suspended);
+        if (suspended)
+        {
+            Hide();
+            ApplyRegion([]);
+            _previousRegion = [];
+        }
+        else
+        {
+            Show(); // ShowActivated is false; retain the existing physical placement.
+            UpdateLayout();
+            SetIconBounds(_iconBounds);
+        }
+    }
+
     private void UpdateInputRegion(object? sender, EventArgs e)
     {
-        if (_closing || Handle == 0 || !DesktopNative.IsWindow(Handle)) return;
+        if (_closing || Shelf.IsSuspended || Handle == 0 || !DesktopNative.IsWindow(Handle)) return;
         var scale = VisualTreeHelper.GetDpi(this);
         if (!DesktopNative.GetWindowRect(Handle, out var windowRect)) return;
         var decoratedFaces = Shelf.GetInteractiveBounds().Select(rect =>
@@ -110,6 +128,8 @@ internal sealed class DesktopShelfWindow : Window
 
     private nint WindowMessage(nint window, int message, nint wParam, nint lParam, ref bool handled)
     {
+        if (message == 0x0047 && !_closing) // WM_WINDOWPOSCHANGED: screen-relative icon exclusions move with the child.
+            Dispatcher.BeginInvoke(() => UpdateInputRegion(this, EventArgs.Empty));
         if (message == 0x0082 && !_closing) SurfaceLost?.Invoke(this, EventArgs.Empty); // WM_NCDESTROY
         if (message is 0x02E0 or 0x02E3) DesktopDpiChanged?.Invoke(this, EventArgs.Empty);
         return 0;
