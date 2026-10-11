@@ -7,7 +7,8 @@ using GameShelf.Core.Artwork;
 
 namespace GameShelf.App.Artwork;
 
-public sealed record ArtworkSelection(string Blob, ArtworkFit Fit, string Source, string? ImageUrl = null, int? GridId = null, string? Author = null);
+public sealed record ArtworkSelection(string Blob, ArtworkFit Fit, string Source, string? ImageUrl = null, int? GridId = null, string? Author = null,
+    ArtworkOrigin Origin = ArtworkOrigin.Manual, int? GameId = null);
 public sealed record CachedArtworkFace(BitmapSource Image, ArtworkSelection Selection);
 public sealed record CachedGameArtwork(CachedArtworkFace? Cover, CachedArtworkFace? Spine, bool HasError = false);
 
@@ -34,21 +35,60 @@ public sealed class ArtworkCache(string root)
     }, cancellationToken);
 
     public Task SaveAsync(string gameId, ArtworkFace face, byte[] bytes, ArtworkFit fit,
-        ArtworkCandidate? candidate = null, CancellationToken cancellationToken = default) => Task.Run(async () =>
+        ArtworkCandidate? candidate = null, CancellationToken cancellationToken = default, int? matchedGameId = null) => Task.Run(async () =>
     {
         ArtworkImage.Decode(bytes); // Fully decode before any persisted selection changes.
-        if (!Enum.IsDefined(face) || !Enum.IsDefined(fit)) throw new InvalidDataException();
+        if (!Enum.IsDefined(face) || !Enum.IsDefined(fit) || matchedGameId is <= 0) throw new InvalidDataException();
         if (candidate is not null && (!SteamGridDbClient.IsImageUrl(candidate.ImageUrl) || candidate.Id <= 0 || candidate.Author.Length > 200)) throw new InvalidDataException();
         var directory = DirectoryFor(gameId);
         Directory.CreateDirectory(directory);
         using var writeLock = await AcquireWriteLockAsync(directory, cancellationToken);
         var selections = await ReadSelectionsAsync(directory, cancellationToken);
         var blob = Hash(bytes) + ".image";
-        var selection = new ArtworkSelection(blob, fit, candidate is null ? "Local image" : "SteamGridDB", candidate?.ImageUrl.AbsoluteUri, candidate?.Id, candidate?.Author);
+        var selection = new ArtworkSelection(blob, fit, candidate is null ? "Local image" : "SteamGridDB", candidate?.ImageUrl.AbsoluteUri,
+            candidate?.Id, candidate?.Author, GameId: matchedGameId);
         await WriteAtomicAsync(Path.Combine(directory, blob), bytes, cancellationToken);
         var updated = face == ArtworkFace.Cover ? selections with { Cover = selection } : selections with { Spine = selection };
+        if (face == ArtworkFace.Cover && (selections.Spine is null || selections.Spine.Origin == ArtworkOrigin.Derived))
+            updated = updated with { Spine = selection with { Origin = ArtworkOrigin.Derived, Fit = ArtworkFit.CenterCrop } };
         await WriteAtomicAsync(Path.Combine(directory, "selection.json"), JsonSerializer.SerializeToUtf8Bytes(updated), cancellationToken);
         Cleanup(directory, updated);
+    }, cancellationToken);
+
+    /// <summary>Recheck under the write lock so an automatic job can never overwrite a manual choice.</summary>
+    public Task<bool> SaveAutomaticAsync(string gameId, byte[] bytes, ArtworkCandidate candidate, int matchedGameId,
+        CancellationToken cancellationToken = default) => Task.Run(async () =>
+    {
+        ArtworkImage.Decode(bytes);
+        if (!SteamGridDbClient.IsImageUrl(candidate.ImageUrl) || candidate.Id <= 0 || candidate.Author.Length > 200 || matchedGameId <= 0)
+            throw new InvalidDataException();
+        var directory = DirectoryFor(gameId); Directory.CreateDirectory(directory);
+        using var writeLock = await AcquireWriteLockAsync(directory, cancellationToken);
+        var selections = await ReadSelectionsAsync(directory, cancellationToken);
+        if (selections.Cover is not null) return false; // Includes unreadable faces: preserve their metadata and blob.
+        var blob = Hash(bytes) + ".image";
+        var cover = new ArtworkSelection(blob, ArtworkFit.CenterCrop, "SteamGridDB", candidate.ImageUrl.AbsoluteUri,
+            candidate.Id, candidate.Author, ArtworkOrigin.Automatic, matchedGameId);
+        await WriteAtomicAsync(Path.Combine(directory, blob), bytes, cancellationToken);
+        var updated = selections with { Cover = cover, Spine = selections.Spine ?? cover with { Origin = ArtworkOrigin.Derived } };
+        await WriteAtomicAsync(Path.Combine(directory, "selection.json"), JsonSerializer.SerializeToUtf8Bytes(updated), cancellationToken);
+        Cleanup(directory, updated);
+        return true;
+    }, cancellationToken);
+
+    public Task<bool> DeriveSpineAsync(string gameId, CancellationToken cancellationToken = default) => Task.Run(async () =>
+    {
+        var directory = DirectoryFor(gameId);
+        if (!Directory.Exists(directory)) return false;
+        using var writeLock = await AcquireWriteLockAsync(directory, cancellationToken);
+        var selections = await ReadSelectionsAsync(directory, cancellationToken);
+        if (selections.Cover is null || selections.Spine is not null && selections.Spine.Origin != ArtworkOrigin.Derived) return false;
+        if (await LoadFaceAsync(directory, selections.Cover, cancellationToken) is null) throw new InvalidDataException();
+        var derived = selections.Cover with { Origin = ArtworkOrigin.Derived, Fit = ArtworkFit.CenterCrop };
+        if (derived == selections.Spine) return false;
+        var updated = selections with { Spine = derived };
+        await WriteAtomicAsync(Path.Combine(directory, "selection.json"), JsonSerializer.SerializeToUtf8Bytes(updated), cancellationToken);
+        Cleanup(directory, updated); return true;
     }, cancellationToken);
 
     public Task ResetAsync(string gameId, ArtworkFace face, CancellationToken cancellationToken = default) => Task.Run(async () =>
@@ -104,6 +144,7 @@ public sealed class ArtworkCache(string root)
             if (selection is null) continue;
             if (selection.Blob is not { Length: 70 } || !selection.Blob.EndsWith(".image", StringComparison.Ordinal)
                 || selection.Blob[..64].Any(c => !char.IsAsciiHexDigitLower(c)) || !Enum.IsDefined(selection.Fit)
+                || !Enum.IsDefined(selection.Origin) || selection.GameId is <= 0
                 || selection.Source is not ("Local image" or "SteamGridDB") || selection.Author?.Length > 200
                 || (selection.ImageUrl is not null && (!Uri.TryCreate(selection.ImageUrl, UriKind.Absolute, out var url) || !SteamGridDbClient.IsImageUrl(url))))
                 throw new InvalidDataException();
@@ -123,7 +164,7 @@ public sealed class ArtworkCache(string root)
         catch (Exception e) when (IsStorageError(e)) { return null; }
     }
 
-    private static bool IsStorageError(Exception e) => e is IOException or UnauthorizedAccessException or JsonException
+    private static bool IsStorageError(Exception e) => e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException
         or ArgumentException or NotSupportedException or ArtworkRequestException;
 
     private static async Task<FileStream> AcquireWriteLockAsync(string directory, CancellationToken cancellationToken)

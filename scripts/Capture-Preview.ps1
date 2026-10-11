@@ -291,6 +291,16 @@ try {
         }
         $evidence.Interaction = 'PASS: stationary hover, full mouse sweep, last cover, exit collapse and keyboard focus'
     }
+    function Settings-Control($Dialog, [string]$Name) {
+        $c = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),$Name
+        $item = $Dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$c)
+        if ($null -eq $item) { throw "Settings control missing: $Name" }; return $item
+    }
+    function Settings-Category($Dialog, [string]$Name) {
+        $nav = Settings-Control $Dialog 'Settings categories'
+        ([System.Windows.Automation.SelectionItemPattern](Settings-Control $nav $Name).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+        Start-Sleep -Milliseconds 200
+    }
     if ($CheckLibrary) {
         Open-ShelfMenu | Out-Null
         function Find-NamedControl([string]$Name) {
@@ -298,7 +308,7 @@ try {
             return $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$nameCondition)
         }
         $expectedNames = @($cases | ForEach-Object { $_.Current.Name })
-        $refreshButton = Find-NamedControl 'Refresh'
+        $refreshButton = Find-NamedControl 'Refresh library'
         ([System.Windows.Automation.InvokePattern]$refreshButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
         Start-Sleep -Milliseconds 250
         for ($i=0; $i -lt 160 -and !$refreshButton.Current.IsEnabled; $i++) { Start-Sleep -Milliseconds 250 }
@@ -306,18 +316,19 @@ try {
         $refreshedCases = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition) | Where-Object { $_.Current.BoundingRectangle.Height -gt 100 } | Sort-Object { $_.Current.BoundingRectangle.Left })
         $refreshedNames = @($refreshedCases | ForEach-Object { $_.Current.Name })
         if (($expectedNames -join '|') -ne ($refreshedNames -join '|')) { throw 'Refresh changed stable fixture ordering.' }
-        $sources = Find-NamedControl 'Sources'
+        $sources = Find-NamedControl 'Settings'
         ([System.Windows.Automation.InvokePattern]$sources.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
         $dialogHandle = [IntPtr]::Zero
         for ($i=0; $i -lt 40; $i++) {
             Start-Sleep -Milliseconds 100
-            $dialogHandle = [PreviewDesktop]::FindOwnedWindow($process.Id,'Library sources')
+            $dialogHandle = [PreviewDesktop]::FindOwnedWindow($process.Id,'Game Shelf settings')
             if ($dialogHandle -ne [IntPtr]::Zero) { break }
         }
         $ownerProcess = [uint32]0
         [PreviewDesktop]::GetWindowThreadProcessId($dialogHandle,[ref]$ownerProcess) | Out-Null
         if ($dialogHandle -eq [IntPtr]::Zero -or $ownerProcess -ne $process.Id) { throw 'Provider details dialog was not found.' }
         $dialog = [System.Windows.Automation.AutomationElement]::FromHandle($dialogHandle)
+        Settings-Category $dialog 'Library & sources'
         $description = @($dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' '
         if ($description -notlike '*STEAM: 4 entries*' -or $description -notlike '*EPIC: 4 entries*' -or $description -notlike '*Epic manifest was skipped*' -or $description -notlike '*Xbox/Store discovery covers*') {
             throw 'Provider details omitted fixture counts, partial failure or Xbox coverage.'
@@ -334,22 +345,21 @@ try {
         # Close only the verified owned dialog; do not send a keystroke to another foreground app.
         [PreviewDesktop]::SendMessage($dialogHandle,0x0010,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null
         Start-Sleep -Milliseconds 300
-        $evidence.Library = 'PASS: actual Refresh preserves ordering; Sources reports partial Epic failure and limited Xbox coverage'
+        $evidence.Library = 'PASS: actual Refresh preserves ordering; Settings Library & sources reports partial Epic failure and limited Xbox coverage'
     }
     if ($CheckArtwork) {
         Open-ShelfMenu | Out-Null
-        $artworkCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Artwork'
-        $artwork = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$artworkCondition)
-        if ($null -eq $artwork -or !$artwork.Current.IsEnabled) { throw 'Artwork control is unavailable.' }
-        ([System.Windows.Automation.InvokePattern]$artwork.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
-        $dialog = $null
-        $windowCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Game artwork'
-        for ($i=0; $i -lt 40; $i++) {
-            Start-Sleep -Milliseconds 100
-            $dialog = $root.FindFirst([System.Windows.Automation.TreeScope]::Children,$windowCondition)
-            if ($null -ne $dialog) { break }
-        }
-        if ($null -eq $dialog) { throw 'Artwork picker was not found.' }
+        $settings = Find-Control 'Settings'
+        ([System.Windows.Automation.InvokePattern]$settings.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+        Start-Sleep -Milliseconds 300
+        $settingsHandle = [PreviewDesktop]::FindOwnedWindow($process.Id,'Game Shelf settings')
+        $settingsDialog = [System.Windows.Automation.AutomationElement]::FromHandle($settingsHandle)
+        Settings-Category $settingsDialog 'Artwork'
+        ([System.Windows.Automation.InvokePattern](Settings-Control $settingsDialog ('Edit game artwork'+[char]0x2026)).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+        Start-Sleep -Milliseconds 400
+        $dialogHandle = [PreviewDesktop]::FindOwnedWindow($process.Id,'Game artwork')
+        if ($dialogHandle -eq [IntPtr]::Zero) { throw 'Artwork picker was not found.' }
+        $dialog = [System.Windows.Automation.AutomationElement]::FromHandle($dialogHandle)
         $dialogHandle = [IntPtr]$dialog.Current.NativeWindowHandle
         $dialogBounds = New-Object PreviewDesktop+RECT
         if ([PreviewDesktop]::DwmGetWindowAttribute($dialogHandle,9,[ref]$dialogBounds,16) -ne 0) { throw 'Could not read artwork picker bounds.' }
@@ -360,8 +370,16 @@ try {
         $gameCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Artwork game'
         if ($null -eq $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$gameCondition)) { throw 'Artwork game selector missing.' }
         Save-Capture 'artwork-picker' $dialogBounds $dialogHandle
+        $keyCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'SteamGridDB API key'
+        if ($null -ne $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$keyCondition)) { throw 'Per-game editor still contains credential entry.' }
+        $face = Settings-Control $dialog 'Artwork face'
+        $face.SetFocus()
+        [PreviewDesktop]::SendKey(35,$false); [PreviewDesktop]::SendKey(35,$true)
+        Start-Sleep -Milliseconds 500
+        Save-Capture 'artwork-spine' $dialogBounds $dialogHandle
         ([System.Windows.Automation.WindowPattern]$dialog.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)).Close()
-        $evidence.Artwork = 'PASS: actual Artwork control opens the picker and cached preview; no search/download requested'
+        ([System.Windows.Automation.WindowPattern]$settingsDialog.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)).Close()
+        $evidence.Artwork = 'PASS: Settings opens the per-game editor; cover and derived spine previews work without credential entry or network requests'
     }
     if ($CheckMenu) {
         # Clear the case's keyboard ownership before checking pointer-only menu behavior.
@@ -375,22 +393,14 @@ try {
         Save-Capture 'menu-hover'
         Start-Sleep -Milliseconds 1200
         if ([Math]::Abs($menu.Current.BoundingRectangle.Width-294*$dpi/96) -gt 2) { throw 'Stationary menu hover collapsed.' }
-        foreach ($name in @('Refresh','Add .exe','Artwork','Sources','Settings','Use desktop','Exit Game Shelf','Game library','Shelf monitor')) {
+        foreach ($name in @('Refresh library',('Add game (.exe)'+[char]0x2026),'Settings','Exit Game Shelf')) {
             $control = Find-Control $name
             if ($null -eq $control -or $control.Current.IsOffscreen -or $control.Current.BoundingRectangle.Height -lt 1) { throw "Menu item is hidden or clipped: $name" }
         }
-        $picker = Find-Control 'Shelf monitor'
-        $bounds = $picker.Current.BoundingRectangle
-        [PreviewDesktop]::SetCursorPos([int]($bounds.Right-12),[int]($bounds.Top+$bounds.Height/2)) | Out-Null
-        [PreviewDesktop]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-        [PreviewDesktop]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-        Start-Sleep -Milliseconds 300
-        $pattern = [System.Windows.Automation.ExpandCollapsePattern]$picker.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
-        if ($pattern.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) { throw 'Physical click did not open the monitor picker.' }
+        foreach ($removed in @('Game library','Shelf monitor','Sources','Use desktop','Artwork')) {
+            if ($null -ne (Find-Control $removed)) { throw "Infrequent control remains in quick menu: $removed" }
+        }
         [PreviewDesktop]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
-        Start-Sleep -Milliseconds 600
-        if ([Math]::Abs($menu.Current.BoundingRectangle.Width-294*$dpi/96) -gt 2) { throw 'Leaving the shelf closed the menu while its picker was open.' }
-        $pattern.Collapse()
         $cases[0].SetFocus()
         Start-Sleep -Milliseconds 500
         if ([Math]::Abs($menu.Current.BoundingRectangle.Width-50*$dpi/96) -gt 2) { throw 'Leaving the menu controls did not restore its spine.' }
@@ -401,8 +411,8 @@ try {
         [PreviewDesktop]::SendKey(9,$false)
         [PreviewDesktop]::SendKey(9,$true)
         Start-Sleep -Milliseconds 300
-        if (!(Find-Control 'Game library').Current.HasKeyboardFocus) { throw 'Tab did not enter the visible menu controls.' }
-        $evidence.Menu = 'PASS: physical/stationary hover reveals all controls; monitor dropdown stays open outside the shelf; focus/Tab enters controls; focus exit restores spine'
+        if (!(Find-Control 'Refresh library').Current.HasKeyboardFocus) { throw 'Tab did not enter the visible menu controls.' }
+        $evidence.Menu = 'PASS: physical/stationary hover reveals exactly four quick actions; focus/Tab enters controls; focus exit restores spine'
     }
     if ($CheckInvocation) {
         # Only inert demos or deliberately missing synthetic installations may use this check.
@@ -541,6 +551,10 @@ try {
         Click-Owned (Find-Control 'Settings')
         $settingsHandle = [PreviewDesktop]::FindOwnedWindow($process.Id,'Game Shelf settings')
         $settingsRoot = [System.Windows.Automation.AutomationElement]::FromHandle($settingsHandle)
+        # --preview is a session override; retain it explicitly when saving unrelated preferences.
+        $desktopToggle = [System.Windows.Automation.TogglePattern](Settings-Control $settingsRoot 'Open on the desktop').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        if ($desktopToggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On) { $desktopToggle.Toggle() }
+        Settings-Category $settingsRoot 'Library & sources'
         $visibleCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),('My Hollow Knight '+[char]0xb7+' STEAM')
         $checkboxType = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty),([System.Windows.Automation.ControlType]::CheckBox)
         $checkboxMatch = New-Object System.Windows.Automation.AndCondition $visibleCondition,$checkboxType
@@ -549,6 +563,10 @@ try {
         $saveCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Save'
         Click-Owned ($settingsRoot.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$saveCondition))
         Start-Sleep -Milliseconds 600
+        for ($i=0; $i -lt 80; $i++) {
+            if ($null -ne $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$idCondition)) { break }
+            Start-Sleep -Milliseconds 150
+        }
         if ($null -eq $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$idCondition)) { throw 'Settings did not restore the removed case.' }
         # Restart the isolated app, preserving only this capture's temporary data.
         [PreviewDesktop]::SendMessage($handle,0x0010,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null

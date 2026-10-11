@@ -39,30 +39,15 @@
       <TextBlock x:Name="WindowLabel" Text="GAME SHELF · DEMO" FontSize="12" FontWeight="SemiBold"
                  Margin="0,0,0,10" AutomationProperties.Name="Shelf movement handle"/>
       <StackPanel Grid.Row="1">
-        <TextBlock Text="LIBRARY" FontSize="9" Foreground="#9EA7B3" Margin="0,0,0,4"/>
-        <ComboBox x:Name="LibraryPicker" AutomationProperties.Name="Game library"
-                  SelectionChanged="Library_Changed" IsEnabled="False">
-          <ComboBoxItem Content="Demo preview"/>
-          <ComboBoxItem Content="Installed games"/>
-        </ComboBox>
-        <UniformGrid Columns="2">
-          <Button x:Name="RefreshButton" Content="Refresh" Click="Refresh_Click" Margin="0,0,4,6"/>
-          <Grid Margin="4,0,0,6">
-            <Button x:Name="AddButton" Content="Add .exe" Click="Add_Click" Margin="0"/>
-            <Button x:Name="CancelButton" Content="Cancel" Click="Cancel_Click" Visibility="Collapsed" Margin="0"/>
-          </Grid>
-          <Button x:Name="ArtworkButton" Content="Artwork" Click="Artwork_Click" IsEnabled="False" Margin="0,0,4,6"/>
-          <Button x:Name="DetailsButton" Content="Sources" Click="Sources_Click" Margin="4,0,0,6"/>
-        </UniformGrid>
-        <TextBlock Text="MONITOR" FontSize="9" Foreground="#9EA7B3" Margin="0,8,0,4"/>
-        <ComboBox x:Name="MonitorPicker" AutomationProperties.Name="Shelf monitor" SelectionChanged="Monitor_Changed"/>
+        <Button x:Name="RefreshButton" Content="Refresh library" Click="Refresh_Click"/>
+        <Button x:Name="AddButton" Content="Add game (.exe)…" Click="Add_Click"/>
+        <Button x:Name="CancelButton" Content="Cancel refresh" Click="Cancel_Click" Visibility="Collapsed"/>
         <Button x:Name="SettingsButton" Content="Settings" Click="Settings_Click"/>
-        <Button x:Name="ModeButton" Content="Use desktop" Click="Mode_Click" IsEnabled="False"/>
         <Button Content="Exit Game Shelf" Click="Close_Click" AutomationProperties.Name="Exit Game Shelf"/>
       </StackPanel>
       <Border Grid.Row="2" Height="1" Background="#44505F" Margin="0,8,0,10"/>
       <StackPanel Grid.Row="3">
-        <TextBlock x:Name="EmptyLibrary" Text="No games found. Add a local executable or check Sources."
+        <TextBlock x:Name="EmptyLibrary" Text="No games found. Add a local executable or open Settings."
                    Foreground="#B3BAC4" FontSize="10" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed"/>
         <TextBlock x:Name="HostStatus" Text="PREVIEW MODE · NO LAUNCHING"
                    Foreground="#9EA7B3" FontSize="10" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"/>

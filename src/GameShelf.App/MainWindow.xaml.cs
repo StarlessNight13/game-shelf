@@ -25,12 +25,14 @@ public partial class MainWindow : Window
     private IReadOnlyList<GameEntry> _games = [];
     private LibraryController? _library;
     private GameLibrarySnapshot? _displayedSnapshot;
+    private GameLibrarySnapshot? _artworkSnapshot;
     private WeakReference<ShelfView>? _desktopShelf;
     private IDesktopHost? _host;
-    private bool _updatingMonitors;
-    private bool _updatingLibrary;
+    private string? _monitorDevice;
+    private readonly ArtworkConnection _artworkConnection;
+    private readonly AutomaticArtworkQueue _automaticArtwork;
     private readonly ArtworkCache _artworkCache = new((Application.Current as App)?.ArtworkCacheDirectory ?? ArtworkCache.DefaultRoot);
-    private readonly WindowsArtworkKeyStore _artworkKeys = new();
+    private readonly WindowsArtworkKeyStore _artworkKeys = new(WindowsArtworkKeyStore.TargetForDataDirectory((Application.Current as App)?.DataDirectory));
     private readonly HttpClient _artworkHttp = SteamGridDbClient.CreateHttpClient();
     private IReadOnlyDictionary<string, CachedGameArtwork> _cachedArtwork = new Dictionary<string, CachedGameArtwork>();
     private CancellationTokenSource? _artworkLoad;
@@ -53,16 +55,21 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _artworkConnection = new(_artworkKeys, new SteamGridDbClient(_artworkHttp, _artworkKeys.Read));
+        _automaticArtwork = new(_artworkCache, _artworkConnection);
+        _artworkConnection.Changed += (_, _) => _automaticArtwork.SetEnabled(Preferences.AutomaticArtwork && _artworkConnection.CanRequest);
+        _automaticArtwork.ArtworkChanged += (_, _) => _ = ReloadArtworkAsync();
+        _automaticArtwork.SetEnabled(Preferences.AutomaticArtwork && _artworkConnection.CanRequest);
         Root.Children.Remove(MenuContent);
         Root.Children.Remove(Menu);
         Menu.MenuContent = MenuContent;
         Shelf.Menu = Menu;
-        _drag = new(WindowLabel, () => (MonitorPicker.SelectedItem as DesktopMonitor)?.WorkArea)
+        _drag = new(WindowLabel, () => _host?.Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice)?.WorkArea)
         { IsEnabled = Preferences.EnableShelfDragging };
         Closed += (_, _) => _drag.Dispose();
         Loaded += MainWindow_Loaded;
         Closing += (_, e) => { if (_settingsWindow?.IsSaving == true || _metadataWindow?.IsSaving == true || _savingGame) e.Cancel = true; };
-        Closed += (_, _) => { _closing = true; _launchLifetime.Cancel(); _settingsWindow?.Close(); _metadataWindow?.Close(); _artworkWindow?.Close(); _artworkLoad?.Cancel(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); _tray?.Dispose(); _windowSource?.RemoveHook(WindowMessage); };
+        Closed += (_, _) => { _closing = true; _launchLifetime.Cancel(); _settingsWindow?.Close(); _metadataWindow?.Close(); _artworkWindow?.Close(); _artworkLoad?.Cancel(); _automaticArtwork.Dispose(); _artworkConnection.Dispose(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); _tray?.Dispose(); _windowSource?.RemoveHook(WindowMessage); };
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -117,17 +124,14 @@ public partial class MainWindow : Window
                     _settingsStatus = "Preview fallback: the requested monitor does not exist";
                     invalidMonitor = true;
                 }
-                else MonitorPicker.SelectedIndex = options.MonitorIndex;
+                else _monitorDevice = _host.Monitors[options.MonitorIndex].DeviceName;
             }
             else if (Preferences.MonitorDevice is { } preferred)
             {
-                _updatingMonitors = true;
-                MonitorPicker.SelectedItem = _host.Monitors.FirstOrDefault(m => m.DeviceName == preferred) ?? _host.Monitors.FirstOrDefault();
-                _updatingMonitors = false;
+                _monitorDevice = _host.Monitors.FirstOrDefault(m => m.DeviceName == preferred)?.DeviceName ?? _host.Monitors.FirstOrDefault()?.DeviceName;
             }
             if (options?.StartOnDesktop == true && !invalidMonitor) await ChangeModeAsync(DesktopHostMode.Desktop);
             else Host_StateChanged(this, EventArgs.Empty);
-            ModeButton.IsEnabled = true;
             if (options?.LogonLaunch == true && _host.Mode == DesktopHostMode.Desktop && _settingsStatus is null) HideDesktopControls();
         }
         catch (Exception exception)
@@ -155,20 +159,16 @@ public partial class MainWindow : Window
         Shelf.Visibility = desktop ? Visibility.Collapsed : Visibility.Visible;
         Height = ShelfMetrics.ViewHeight + 8; // Preserve the case/menu shadow below the row.
         Title = desktop ? "Game Shelf - Desktop controls" : "Game Shelf - Preview";
-        ModeButton.Content = desktop ? "Use preview" : "Use desktop";
+        _automaticArtwork.SetSuspended(_host.IsSuspended || _host.IsAttaching || _initializing);
         UpdateStatus();
         UpdateEmptyState();
-        _updatingMonitors = true;
-        var selected = (MonitorPicker.SelectedItem as DesktopMonitor)?.DeviceName;
-        MonitorPicker.ItemsSource = _host.Monitors;
-        MonitorPicker.SelectedItem = _host.Monitors.FirstOrDefault(m => m.DeviceName == selected) ?? _host.Monitors.FirstOrDefault();
-        _updatingMonitors = false;
+        _monitorDevice = _host.Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice)?.DeviceName ?? _host.Monitors.FirstOrDefault()?.DeviceName;
         if (desktop) { Hide(); return; }
         if (waitingForDesktop) return;
         // Keep the independent controller reachable, including after monitor removal.
         var handle = new WindowInteropHelper(this).Handle;
         DesktopNative.GetWindowRect(handle, out var currentRect);
-        var monitor = (MonitorPicker.SelectedItem as DesktopMonitor)
+        var monitor = _host.Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice)
             ?? _host.Monitors.FirstOrDefault(m => m.WorkArea.Contains(new Point(currentRect.Left, currentRect.Top)))
             ?? _host.Monitors.FirstOrDefault();
         if (monitor is not null)
@@ -186,14 +186,7 @@ public partial class MainWindow : Window
     private async Task ChangeModeAsync(DesktopHostMode mode)
     {
         if (_host is null) return;
-        ModeButton.IsEnabled = false;
-        MonitorPicker.IsEnabled = false;
-        try { await _host.SetModeAsync(mode, (MonitorPicker.SelectedItem as DesktopMonitor)?.DeviceName); }
-        finally
-        {
-            ModeButton.IsEnabled = true;
-            MonitorPicker.IsEnabled = true;
-        }
+        await _host.SetModeAsync(mode, _monitorDevice);
     }
 
     private void MoveMenuTo(ShelfView destination)
@@ -205,20 +198,6 @@ public partial class MainWindow : Window
         Shelf.Menu = null;
         if (_desktopShelf?.TryGetTarget(out var previous) == true) previous.Menu = null;
         destination.Menu = Menu;
-    }
-
-    private async void Mode_Click(object sender, RoutedEventArgs e)
-    {
-        await ChangeModeAsync(_host?.Mode == DesktopHostMode.Desktop ? DesktopHostMode.Preview : DesktopHostMode.Desktop);
-        await SaveRuntimePreferencesAsync(mode: true);
-    }
-
-    private async void Monitor_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (_updatingMonitors || _host is null) return;
-        if (_host.Mode == DesktopHostMode.Desktop) await ChangeModeAsync(DesktopHostMode.Desktop);
-        else Host_StateChanged(this, EventArgs.Empty);
-        await SaveRuntimePreferencesAsync(monitor: true);
     }
 
     private void Library_StateChanged(object? sender, EventArgs e)
@@ -237,14 +216,14 @@ public partial class MainWindow : Window
                 desktopShelf.SetGames(_games, artwork, _cachedArtwork);
             _ = ReloadArtworkAsync();
         }
-        _updatingLibrary = true;
-        LibraryPicker.SelectedIndex = _library.UsesInstalledLibrary ? 1 : 0;
-        _updatingLibrary = false;
-        LibraryPicker.IsEnabled = !_library.IsRefreshing;
+        if (!ReferenceEquals(_artworkSnapshot, _library.Snapshot))
+        {
+            _artworkSnapshot = _library.Snapshot;
+            _automaticArtwork.SetLibrary(_library.Snapshot.Games);
+        }
         RefreshButton.IsEnabled = !_library.IsRefreshing;
         AddButton.IsEnabled = !_library.IsRefreshing;
         AddButton.Visibility = _library.IsRefreshing ? Visibility.Collapsed : Visibility.Visible;
-        ArtworkButton.IsEnabled = !_library.IsRefreshing && _library.Snapshot.Games.Count > 0;
         CancelButton.Visibility = _library.IsRefreshing ? Visibility.Visible : Visibility.Collapsed;
         WindowLabel.Text = _library.UsesInstalledLibrary ? "GAME SHELF" : "GAME SHELF · DEMO";
         UpdateStatus();
@@ -261,18 +240,9 @@ public partial class MainWindow : Window
     private void UpdateEmptyState()
     {
         EmptyLibrary.Text = _library?.Snapshot.Games.Count > 0 ? "All cases are hidden. Open Settings to show them."
-            : "No games found. Add a local executable or check Sources.";
+            : "No games found. Add a local executable or open Settings.";
         EmptyLibrary.Visibility = _library is { IsRefreshing: false } && _games.Count == 0
             ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private async void Library_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_updatingLibrary && _library is not null)
-        {
-            await _library.RefreshAsync(LibraryPicker.SelectedIndex == 1);
-            await SaveRuntimePreferencesAsync(library: true);
-        }
     }
 
     private async void Refresh_Click(object sender, RoutedEventArgs e)
@@ -326,11 +296,13 @@ public partial class MainWindow : Window
     }
 
     private void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings();
-    private void OpenSettings()
+    private void OpenSettings() => OpenSettings(false);
+    private void OpenSettings(bool artworkPage)
     {
         ShowControls();
         if (_settings is null || _initializing || _settingsWindow is not null || _artworkWindow is not null || _metadataWindow is not null || _launching) return;
-        _settingsWindow = new SettingsWindow(_settings, (_library?.Snapshot.Games ?? []).Select(Preferences.ApplyMetadata).ToArray(), _host?.Monitors ?? [], ApplyPreferencesAsync) { Owner = this };
+        _settingsWindow = new SettingsWindow(_settings, (_library?.Snapshot.Games ?? []).Select(Preferences.ApplyMetadata).ToArray(), _host?.Monitors ?? [], ApplyPreferencesAsync,
+            _artworkConnection, _automaticArtwork, id => OpenArtwork(id), DescribeSources(), artworkPage) { Owner = this };
         try { _settingsWindow.ShowDialog(); }
         finally { _settingsWindow = null; }
     }
@@ -342,9 +314,8 @@ public partial class MainWindow : Window
         _drag.IsEnabled = Preferences.EnableShelfDragging;
         if (_host is WindowsDesktopHost host)
         { host.HorizontalPosition = Preferences.HorizontalPosition; host.BottomOffset = Preferences.BottomOffset; }
-        _updatingMonitors = true;
-        MonitorPicker.SelectedItem = _host.Monitors.FirstOrDefault(m => m.DeviceName == Preferences.MonitorDevice) ?? _host.Monitors.FirstOrDefault();
-        _updatingMonitors = false;
+        _monitorDevice = _host.Monitors.FirstOrDefault(m => m.DeviceName == Preferences.MonitorDevice)?.DeviceName ?? _host.Monitors.FirstOrDefault()?.DeviceName;
+        _automaticArtwork.SetEnabled(Preferences.AutomaticArtwork && _artworkConnection.CanRequest);
         _displayedSnapshot = null;
         if (_library.UsesInstalledLibrary != Preferences.InstalledLibrary) await _library.RefreshAsync(Preferences.InstalledLibrary);
         else Library_StateChanged(this, EventArgs.Empty);
@@ -360,7 +331,7 @@ public partial class MainWindow : Window
             {
                 InstalledLibrary = library ? _library?.UsesInstalledLibrary == true : Preferences.InstalledLibrary,
                 DesktopMode = mode ? _host?.Mode == DesktopHostMode.Desktop : Preferences.DesktopMode,
-                MonitorDevice = monitor ? (MonitorPicker.SelectedItem as DesktopMonitor)?.DeviceName : Preferences.MonitorDevice
+                MonitorDevice = monitor ? _monitorDevice : Preferences.MonitorDevice
             }, updateStartup: false);
             _settingsStatus = null;
         }
@@ -369,15 +340,9 @@ public partial class MainWindow : Window
         UpdateStatus();
     }
 
-    private void Sources_Click(object sender, RoutedEventArgs e)
-    {
-        if (_library is null) return;
-        var descriptions = _library.Snapshot.Providers.Select(provider =>
-            $"{provider.SourceId.ToUpperInvariant()}: {provider.GameCount} entries\n" +
-            string.Join("\n", provider.Issues.GroupBy(i => i.Code).Select(group =>
-                $"• {group.First().Message}" + (group.Count() > 1 ? $" ({group.Count()})" : ""))));
-        FluentDialog.Show(this, string.Join("\n\n", descriptions), "Library sources");
-    }
+    private string DescribeSources() => _library is null ? "Library not loaded." : string.Join("\n\n", _library.Snapshot.Providers.Select(provider =>
+        $"{provider.SourceId.ToUpperInvariant()}: {provider.GameCount} entries\n" +
+        string.Join("\n", provider.Issues.GroupBy(issue => issue.Code).Select(group => group.First().Message + (group.Count() > 1 ? $" ({group.Count()})" : "")))));
 
     private async void Add_Click(object sender, RoutedEventArgs e)
     {
@@ -421,17 +386,21 @@ public partial class MainWindow : Window
         finally { _launching = false; }
     }
 
-    private void Artwork_Click(object sender, RoutedEventArgs e) => OpenArtwork();
-
     private void OpenArtwork(string? gameId = null)
     {
         var allGames = (_library?.Snapshot.Games ?? _games).Select(Preferences.ApplyMetadata).ToArray();
-        if (allGames.Length == 0 || _artworkWindow is not null || _settingsWindow is not null || _metadataWindow is not null) return;
-        _artworkWindow = new ArtworkWindow(allGames, _artworkCache,
-            new SteamGridDbClient(_artworkHttp, _artworkKeys.Read), _artworkKeys, gameId) { Owner = this };
+        if (allGames.Length == 0 || _artworkWindow is not null || _metadataWindow is not null) return;
+        _artworkWindow = new ArtworkWindow(allGames, _artworkCache, _artworkConnection, gameId) { Owner = (Window?)_settingsWindow ?? this };
         _artworkWindow.ArtworkChanged += (_, _) => _ = ReloadArtworkAsync();
+        var settingsRequested = false;
+        _artworkWindow.SettingsRequested += (_, _) => { settingsRequested = true; _artworkWindow.Close(); };
         try { _artworkWindow.ShowDialog(); }
         finally { _artworkWindow = null; }
+        if (settingsRequested)
+        {
+            if (_settingsWindow is not null) _settingsWindow.ShowCategory(3);
+            else OpenSettings(true);
+        }
     }
 
     private async void Shelf_GameActionRequested(object? sender, GameActionRequest request)
@@ -484,6 +453,7 @@ public partial class MainWindow : Window
 
     private async Task ReloadArtworkAsync()
     {
+        if (_closing) return;
         _artworkLoad?.Cancel();
         using var load = new CancellationTokenSource();
         _artworkLoad = load;

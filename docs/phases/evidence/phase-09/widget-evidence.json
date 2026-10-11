@@ -1,0 +1,39 @@
+{
+    "os":  "Microsoft Windows NT 10.0.26200.0",
+    "checks":  [
+                   "Fresh desktop startup never showed a foreground preview owner",
+                   "An ordinary window covers the widget and receives input",
+                   "An ordinary window leaves the widget beneath it",
+                   "Minimizing the ordinary window exposes the shelf",
+                   "Fullscreen remains paused when an ordinary window takes foreground",
+                   "Leaving fullscreen resumes without activating the shelf",
+                   "Duplicate activation cannot raise a paused widget",
+                   "Resume preserves widget placement",
+                   "Startup behind fullscreen stays paused without taking focus",
+                   "Fullscreen close resumes only the Explorer widget"
+               ],
+    "cpuSamples":  [
+                       {
+                           "state":  "desktop-idle",
+                           "durationMilliseconds":  10015,
+                           "cpuMilliseconds":  0,
+                           "percentOfOneCore":  0,
+                           "workingSetBytes":  161710080
+                       },
+                       {
+                           "state":  "fullscreen-paused",
+                           "durationMilliseconds":  10019,
+                           "cpuMilliseconds":  78.125,
+                           "percentOfOneCore":  0.78,
+                           "workingSetBytes":  164286464
+                       }
+                   ],
+    "shelfBounds":  {
+                        "left":  440,
+                        "top":  542,
+                        "right":  1480,
+                        "bottom":  1028
+                    },
+    "monitorBounds":  "{X=0,Y=0,Width=1920,Height=1080}",
+    "workArea":  "{X=0,Y=0,Width=1920,Height=1032}"
+}

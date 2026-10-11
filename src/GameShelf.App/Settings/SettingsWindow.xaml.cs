@@ -4,6 +4,8 @@ using GameShelf.App.Hosting;
 using GameShelf.Core.Catalog;
 using GameShelf.Core.Settings;
 using GameShelf.App.Controls;
+using GameShelf.App.Artwork;
+using System.Windows.Controls;
 
 namespace GameShelf.App.Settings;
 
@@ -16,17 +18,34 @@ public partial class SettingsWindow : Window
     private readonly IReadOnlyList<DesktopMonitor> _monitors;
     private bool _saving;
     private bool _startupReadable;
+    private readonly ArtworkConnection? _connection;
+    private readonly AutomaticArtworkQueue? _artworkQueue;
+    private readonly Action<string?>? _editArtwork;
+    private CancellationTokenSource? _keyWork;
     public bool IsSaving => _saving;
 
     public SettingsWindow(SettingsSession session, IReadOnlyList<GameEntry> games,
-        IReadOnlyList<DesktopMonitor> monitors, Func<Task> applied)
+        IReadOnlyList<DesktopMonitor> monitors, Func<Task> applied, ArtworkConnection? connection = null,
+        AutomaticArtworkQueue? artworkQueue = null, Action<string?>? editArtwork = null, string? sources = null, bool artworkPage = false)
     {
         InitializeComponent();
         _session = session; _applied = applied; _games = games; _monitors = monitors;
+        _connection = connection; _artworkQueue = artworkQueue; _editArtwork = editArtwork;
         _rows = [];
         Games.ItemsSource = _rows;
         Populate();
+        SourcesStatus.Text = sources ?? "Source details become available after refreshing the library.";
+        if (_connection is not null) _connection.Changed += ArtworkState_Changed;
+        if (_artworkQueue is not null) _artworkQueue.Changed += ArtworkState_Changed;
+        UpdateArtworkState();
+        ShowCategory(artworkPage ? 3 : 0);
         Closing += (_, e) => { if (_saving) e.Cancel = true; };
+        Closed += (_, _) =>
+        {
+            _keyWork?.Cancel(); ApiKey.Clear();
+            if (_connection is not null) _connection.Changed -= ArtworkState_Changed;
+            if (_artworkQueue is not null) _artworkQueue.Changed -= ArtworkState_Changed;
+        };
     }
 
     private void Populate()
@@ -35,6 +54,7 @@ public partial class SettingsWindow : Window
         Installed.IsChecked = current.InstalledLibrary;
         Desktop.IsChecked = current.DesktopMode;
         Dragging.IsChecked = current.EnableShelfDragging;
+        AutomaticArtwork.IsChecked = current.AutomaticArtwork;
         Horizontal.Value = current.HorizontalPosition;
         Bottom.Value = current.BottomOffset;
         var choices = _monitors.Select(monitor => new MonitorChoice(monitor.DeviceName, monitor.ToString())).ToList();
@@ -84,6 +104,7 @@ public partial class SettingsWindow : Window
             {
                 InstalledLibrary = Installed.IsChecked == true, DesktopMode = Desktop.IsChecked == true,
                 EnableShelfDragging = Dragging.IsChecked == true,
+                AutomaticArtwork = AutomaticArtwork.IsChecked == true,
                 MonitorDevice = monitor, HorizontalPosition = Horizontal.Value, BottomOffset = Bottom.Value,
                 LaunchAtLogon = _startupReadable ? Startup.IsChecked == true : _session.Current.LaunchAtLogon,
                 GameOrder = _rows.Select(row => row.Id).ToArray(), HiddenGames = _rows.Where(row => !row.Visible).Select(row => row.Id).ToArray()
@@ -117,4 +138,56 @@ public partial class SettingsWindow : Window
     }
     private sealed record MonitorChoice(string DeviceName, string Label)
     { public override string ToString() => Label; }
+
+    public void ShowCategory(int index)
+    {
+        Categories.SelectedIndex = index;
+        var pages = new[] { GeneralPage, LayoutPage, LibraryPage, ArtworkPage };
+        for (var i = 0; i < pages.Length; i++) pages[i].Visibility = i == index ? Visibility.Visible : Visibility.Collapsed;
+    }
+    private void Category_Changed(object sender, SelectionChangedEventArgs e)
+    { if (GeneralPage is not null && ArtworkPage is not null) ShowCategory(Categories.SelectedIndex); }
+    private void ArtworkState_Changed(object? sender, EventArgs e) => UpdateArtworkState();
+    private void UpdateArtworkState()
+    {
+        ConnectionStatus.Text = _connection?.Status ?? "Artwork connection unavailable in this diagnostic dialog.";
+        var idle = _keyWork is null && _connection?.IsTesting != true;
+        ApiKey.IsEnabled = SaveKey.IsEnabled = idle && _connection is not null;
+        TestKey.IsEnabled = RemoveKey.IsEnabled = idle && _connection?.HasKey == true;
+        ArtworkProgress.Text = _artworkQueue?.Status ?? "No automatic artwork job.";
+        var selected = (ArtworkResults.SelectedItem as ArtworkJobResult)?.GameId;
+        ArtworkResults.ItemsSource = _artworkQueue?.Results ?? [];
+        ArtworkResults.SelectedItem = ArtworkResults.Items.Cast<ArtworkJobResult>().FirstOrDefault(result => result.GameId == selected);
+        RetryArtwork.IsEnabled = _connection?.CanRequest == true && _session.Current.AutomaticArtwork;
+        CancelArtwork.IsEnabled = _artworkQueue?.IsRunning == true || _artworkQueue?.Results.Any(result => result.State == "Queued") == true;
+        EditArtwork.IsEnabled = _games.Count > 0 && _editArtwork is not null;
+    }
+    private async Task KeyActionAsync(bool save)
+    {
+        if (_keyWork is not null || _connection is null) return;
+        using var work = new CancellationTokenSource(); _keyWork = work;
+        var key = save ? ApiKey.Password : null; ApiKey.Clear();
+        string? failure = null;
+        UpdateArtworkState();
+        try
+        {
+            if (save) await _connection.SaveAsync(key!, work.Token);
+            else await _connection.TestAsync(work.Token);
+        }
+        catch (ArtworkRequestException e) { failure = e.Message; }
+        finally { _keyWork = null; if (IsLoaded) { UpdateArtworkState(); if (failure is not null) ConnectionStatus.Text = failure; } }
+    }
+    private async void SaveKey_Click(object sender, RoutedEventArgs e) => await KeyActionAsync(true);
+    private async void TestKey_Click(object sender, RoutedEventArgs e) => await KeyActionAsync(false);
+    private void RemoveKey_Click(object sender, RoutedEventArgs e)
+    {
+        try { _connection?.Remove(); ApiKey.Clear(); }
+        catch (ArtworkRequestException exception) { ConnectionStatus.Text = exception.Message; }
+    }
+    private void RetryArtwork_Click(object sender, RoutedEventArgs e) => _artworkQueue?.Retry();
+    private void CancelArtwork_Click(object sender, RoutedEventArgs e) => _artworkQueue?.Cancel();
+    private void ArtworkResult_Changed(object sender, SelectionChangedEventArgs e)
+        => ArtworkDetail.Text = (ArtworkResults.SelectedItem as ArtworkJobResult)?.Detail ?? "Select a result to review or edit its artwork.";
+    private void EditArtwork_Click(object sender, RoutedEventArgs e)
+        => _editArtwork?.Invoke((ArtworkResults.SelectedItem as ArtworkJobResult)?.GameId);
 }

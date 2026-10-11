@@ -7,12 +7,18 @@ using GameShelf.Core.Artwork;
 
 namespace GameShelf.App.Artwork;
 
-public sealed class ArtworkRequestException(string message) : Exception(message);
+public enum ArtworkFailure { Other, Authentication, RateLimit, NotFound }
+public sealed class ArtworkRequestException(string message, ArtworkFailure failure = ArtworkFailure.Other, DateTimeOffset? retryAfter = null) : Exception(message)
+{
+    public ArtworkFailure Failure { get; } = failure;
+    public DateTimeOffset? RetryAfter { get; } = retryAfter;
+}
 
 /// <summary>Explicit requests only. Production transport disables redirects and ambient credentials.</summary>
 public sealed class SteamGridDbClient(HttpClient http, Func<string?> readKey) : ISteamGridDbClient
 {
     private DateTimeOffset _retryAfter;
+    private readonly SemaphoreSlim _network = new(2, 2);
     public static HttpClient CreateHttpClient() => new(new HttpClientHandler
     {
         AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false,
@@ -23,6 +29,20 @@ public sealed class SteamGridDbClient(HttpClient http, Func<string?> readKey) : 
         && string.IsNullOrEmpty(url.UserInfo) && string.IsNullOrEmpty(url.Fragment)
         && url.Host.Equals("cdn2.steamgriddb.com", StringComparison.OrdinalIgnoreCase)
         && url.AbsolutePath.StartsWith("/", StringComparison.Ordinal);
+
+    public async Task<ArtworkGame?> FindSteamGameAsync(int appId, CancellationToken cancellationToken = default)
+    {
+        if (appId <= 0) throw new ArtworkRequestException("Invalid Steam identity.");
+        try
+        {
+            using var document = await GetJsonAsync($"games/steam/{appId}", cancellationToken);
+            var item = Data(document);
+            return new(PositiveId(item, "id"), Text(item, "name", 200));
+        }
+        catch (ArtworkRequestException e) when (e.Failure == ArtworkFailure.NotFound) { return null; }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException or KeyNotFoundException)
+        { throw new ArtworkRequestException("SteamGridDB returned unsupported identity data."); }
+    }
 
     public async Task<IReadOnlyList<ArtworkGame>> SearchAsync(string term, CancellationToken cancellationToken = default)
     {
@@ -47,12 +67,17 @@ public sealed class SteamGridDbClient(HttpClient http, Func<string?> readKey) : 
             var candidates = new List<ArtworkCandidate>();
             foreach (var item in Data(document).EnumerateArray().Take(50))
             {
+                if (new[] { "nsfw", "humor", "epilepsy" }.Any(flag => item.TryGetProperty(flag, out var value) && value.ValueKind == JsonValueKind.True)) continue;
+                if (item.TryGetProperty("tags", out var tags) && tags.EnumerateArray().Any(tag => tag.GetString() is "nsfw" or "humor" or "epilepsy")) continue;
+                if (item.TryGetProperty("mime", out var mime) && mime.GetString() is not ("image/png" or "image/jpeg")) continue;
+                if (item.TryGetProperty("type", out var type) && type.GetString() != "static") continue;
                 var width = PositiveId(item, "width");
                 var height = PositiveId(item, "height");
                 if (width >= height || width > 4096 || height > 4096) continue;
                 if (!Uri.TryCreate(Text(item, "url", 2048), UriKind.Absolute, out var url) || !IsImageUrl(url)) continue;
                 var author = item.TryGetProperty("author", out var authorData) ? Text(authorData, "name", 200) : "Unknown";
-                candidates.Add(new(PositiveId(item, "id"), url, width, height, author));
+                var score = item.TryGetProperty("score", out var rating) && rating.TryGetInt32(out var parsed) ? parsed : 0;
+                candidates.Add(new(PositiveId(item, "id"), url, width, height, author, score));
             }
             return candidates.DistinctBy(candidate => candidate.Id).ToArray();
         }
@@ -75,30 +100,38 @@ public sealed class SteamGridDbClient(HttpClient http, Func<string?> readKey) : 
 
     private async Task<byte[]> RequestAsync(Uri url, bool authenticated, int maximumBytes, CancellationToken cancellationToken)
     {
+        await _network.WaitAsync(cancellationToken);
+        try { return await SendAsync(url, authenticated, maximumBytes, cancellationToken); }
+        finally { _network.Release(); }
+    }
+
+    private async Task<byte[]> SendAsync(Uri url, bool authenticated, int maximumBytes, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
-        if (_retryAfter > DateTimeOffset.UtcNow) throw new ArtworkRequestException("SteamGridDB is rate limiting requests. Try again later.");
+        if (_retryAfter > DateTimeOffset.UtcNow) throw new ArtworkRequestException("SteamGridDB is rate limiting requests. Try again later.", ArtworkFailure.RateLimit, _retryAfter);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(20));
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         if (authenticated)
         {
             var key = readKey();
-            if (!WindowsArtworkKeyStore.IsValidKey(key)) throw new ArtworkRequestException("Save your SteamGridDB API key before searching.");
+            if (!WindowsArtworkKeyStore.IsValidKey(key)) throw new ArtworkRequestException("Configure SteamGridDB in Settings → Artwork.", ArtworkFailure.Authentication);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         }
         request.Headers.UserAgent.ParseAdd("GameShelf/0.4");
         try
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            deadline.Token.ThrowIfCancellationRequested();
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
             {
                 var delay = response.Headers.RetryAfter?.Delta ?? (response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow) ?? TimeSpan.FromSeconds(60);
                 _retryAfter = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(Math.Clamp(delay.TotalSeconds, 1, 3600));
-                throw new ArtworkRequestException("SteamGridDB is rate limiting requests. Try again later.");
+                throw new ArtworkRequestException("SteamGridDB is rate limiting requests. Try again later.", ArtworkFailure.RateLimit, _retryAfter);
             }
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                throw new ArtworkRequestException("SteamGridDB rejected the request. Check your API key and account access.");
-            if (response.StatusCode == HttpStatusCode.NotFound) throw new ArtworkRequestException("No matching SteamGridDB resource was found.");
+                throw new ArtworkRequestException("SteamGridDB rejected the request. Check the connection in Settings → Artwork.", ArtworkFailure.Authentication);
+            if (response.StatusCode == HttpStatusCode.NotFound) throw new ArtworkRequestException("No matching SteamGridDB resource was found.", ArtworkFailure.NotFound);
             if (!response.IsSuccessStatusCode) throw new ArtworkRequestException("SteamGridDB is unavailable. Cached artwork is unchanged.");
             var mime = response.Content.Headers.ContentType?.MediaType;
             if (authenticated ? mime != "application/json" : mime is not ("image/png" or "image/jpeg"))

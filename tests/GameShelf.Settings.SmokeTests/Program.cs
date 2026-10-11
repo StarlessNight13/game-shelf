@@ -270,6 +270,8 @@ internal static class Program
         {
             Check(((CheckBox)dialog.FindName("Dragging")).IsChecked == false, "Settings enabled dragging by default.");
             ((CheckBox)dialog.FindName("Dragging")).IsChecked = true;
+            Check(((CheckBox)dialog.FindName("AutomaticArtwork")).IsChecked == true, "Automatic artwork must default to enabled.");
+            ((CheckBox)dialog.FindName("AutomaticArtwork")).IsChecked = false;
             ((Slider)dialog.FindName("Bottom")).Value = 55;
             ((Button)dialog.FindName("Save")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         };
@@ -281,6 +283,7 @@ internal static class Program
         Check(saved == true && applied && session.Current.BottomOffset == 55 && session.Current.GameOrder.SequenceEqual(["demo-01"]), "Actual settings dialog failed to persist/apply.");
         Check((await new JsonSettingsStore(Path.Combine(root, "dialog.json")).LoadAsync()).Settings.EnableShelfDragging,
             "Actual movement checkbox did not survive restart.");
+        Check(!session.Current.AutomaticArtwork, "Automatic artwork preference was not saved.");
     }
 
     private sealed class FixtureStartup : ILogonStartup

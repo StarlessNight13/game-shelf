@@ -9,6 +9,7 @@ public sealed record UserSettings
     public bool InstalledLibrary { get; init; }
     public bool DesktopMode { get; init; } = true;
     public bool EnableShelfDragging { get; init; }
+    public bool AutomaticArtwork { get; init; } = true;
     public string? MonitorDevice { get; init; }
     public double HorizontalPosition { get; init; } = 0.5;
     public double BottomOffset { get; init; } = 12;
