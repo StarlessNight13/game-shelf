@@ -213,19 +213,19 @@ try {
 
     $point.X = $rect.Left+1; $point.Y = $rect.Top+1
     if ([ShelfDesktopCapture]::WindowFromPoint($point) -eq $handle) { throw 'Transparent padding captures desktop input.' }
-    # Real pointer click must reach the inert demo action without a global forwarding hook.
+    # Right-click opens actions without invoking the inert demo.
     $bounds = $cases[0].Current.BoundingRectangle
     [ShelfDesktopCapture]::SetCursorPos([int]($bounds.Left+$bounds.Width/2),[int]($bounds.Top+$bounds.Height/2)) | Out-Null
     Start-Sleep -Milliseconds 400
-    [ShelfDesktopCapture]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-    [ShelfDesktopCapture]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+    [ShelfDesktopCapture]::mouse_event(8,0,0,0,[UIntPtr]::Zero)
+    [ShelfDesktopCapture]::mouse_event(16,0,0,0,[UIntPtr]::Zero)
     Start-Sleep -Milliseconds 400
-    if ([ShelfDesktopCapture]::FindDialog($process.Id) -ne [IntPtr]::Zero) { throw 'Desktop case click launched before choosing Play.' }
+    if ([ShelfDesktopCapture]::FindDialog($process.Id) -ne [IntPtr]::Zero) { throw 'Desktop right-click launched before choosing Play.' }
     $playName = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Play'
     $ownedProcess = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ProcessIdProperty),([int]$process.Id)
     $playCondition = New-Object System.Windows.Automation.AndCondition $playName,$ownedProcess
     $play = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$playCondition)
-    if ($null -eq $play) { throw 'Desktop case click did not open game actions.' }
+    if ($null -eq $play) { throw 'Desktop right-click did not open game actions.' }
     $playBounds = $play.Current.BoundingRectangle
     [ShelfDesktopCapture]::SetCursorPos([int]($playBounds.Left+$playBounds.Width/2),[int]($playBounds.Top+$playBounds.Height/2)) | Out-Null
     [ShelfDesktopCapture]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
@@ -247,6 +247,30 @@ try {
     [ShelfDesktopCapture]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
     Start-Sleep -Milliseconds 300
     if ([ShelfDesktopCapture]::IsWindow($dialogHandle)) { throw 'The demo message did not close.' }
+
+    # Direct left-click uses the same validated launch path after the repeat guard expires.
+    Start-Sleep -Milliseconds 2200
+    $bounds = $cases[0].Current.BoundingRectangle
+    [ShelfDesktopCapture]::SetCursorPos([int]($bounds.Left+$bounds.Width/2),[int]($bounds.Top+$bounds.Height/2)) | Out-Null
+    Start-Sleep -Milliseconds 400
+    [ShelfDesktopCapture]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    [ShelfDesktopCapture]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+    $directDialogHandle = [IntPtr]::Zero
+    for ($i=0; $i -lt 40; $i++) {
+        Start-Sleep -Milliseconds 100
+        $directDialogHandle = [ShelfDesktopCapture]::FindDialog($process.Id)
+        if ($directDialogHandle -ne [IntPtr]::Zero) { break }
+    }
+    if ($directDialogHandle -eq [IntPtr]::Zero) { throw 'Desktop left-click did not play directly.' }
+    $directDialog = [System.Windows.Automation.AutomationElement]::FromHandle($directDialogHandle)
+    $directTexts = @($directDialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' '
+    if (!$directTexts.Contains('visual demo only')) { throw 'Direct click did not show the inert demo result.' }
+    if ($null -ne [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$playCondition)) {
+        throw 'Desktop left-click opened actions instead of playing directly.'
+    }
+    ([System.Windows.Automation.WindowPattern]$directDialog.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)).Close()
+    Start-Sleep -Milliseconds 300
+    if ([ShelfDesktopCapture]::IsWindow($directDialogHandle)) { throw 'The direct-play demo message did not close.' }
     [ShelfDesktopCapture]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
 
     # Open Settings from the actual shelf, save Preview mode and verify the Explorer child is gone.
@@ -293,7 +317,7 @@ try {
         IdleTop = $idle.Top; HoverTop = $hover.Top
         MenuHeight = $expandedMenu.Height; MenuTop = $expandedMenu.Top
         VerticalBounds = 'PASS: idle/expanded cases and expanded menu share the same top and bottom'
-        Interaction = 'PASS: actual Explorer child, Show desktop toggle in both directions, stationary hover, full sweep, twelve alternating 20ms sweeps with exit collapse, native menu hover, normal-window occlusion, transparent padding, physical game action menu and explicit inert Play, physical shelf-menu Settings click and saved Preview switch'
+        Interaction = 'PASS: actual Explorer child, Show desktop toggle in both directions, stationary hover, full sweep, twelve alternating 20ms sweeps with exit collapse, native menu hover, normal-window occlusion, transparent padding, physical right-click opens actions without invoking, menu Play and direct left-click reach the inert demo result, physical shelf-menu Settings click and saved Preview switch'
         Capture = 'CopyFromScreen over a temporary neutral Explorer child; backdrop removed for input check'
     }
     $json = ($evidence | ConvertTo-Json).Replace("`r`n", "`n") + "`n"

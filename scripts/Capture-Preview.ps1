@@ -201,8 +201,8 @@ try {
         [PreviewDesktop]::mouse_event($up,0,0,0,[UIntPtr]::Zero)
         Start-Sleep -Milliseconds 250
     }
-    function Open-GameActions($Case, [switch]$Right) {
-        Click-Owned $Case -Right:$Right
+    function Open-GameActions($Case) {
+        Click-Owned $Case -Right
         for ($i=0; $i -lt 40; $i++) {
             $play = Find-GameAction 'Play'
             if ($null -ne $play) { return $play }
@@ -448,7 +448,7 @@ try {
             $cases | Where-Object { $_.Current.AutomationId -eq 'steam:101' -and $_.Current.Name -eq 'AAA MISSING LAUNCH FIXTURE' } | Select-Object -First 1
         }
         if ($null -eq $invocationCase) { throw 'Only the expected inert demo or missing synthetic case may be invoked.' }
-        foreach ($inputMode in @('Click', 'Enter', 'Space')) {
+        foreach ($inputMode in @('Click', 'Enter', 'Space', 'Menu Play')) {
             # The launch guard retains an attempted ID for two seconds after completion.
             Start-Sleep -Milliseconds 2200
             [PreviewDesktop]::SetWindowPos($handle,[IntPtr](-1),0,0,0,0,0x43) | Out-Null
@@ -456,7 +456,11 @@ try {
             $invocationCase.SetFocus()
             Start-Sleep -Milliseconds 500
             if ([PreviewDesktop]::GetForegroundWindow() -ne $handle) { throw 'The owned preview must have keyboard focus.' }
-            if ($inputMode -eq 'Click') {
+            if ($inputMode -eq 'Menu Play') {
+                $play = Open-GameActions $invocationCase
+                if ([PreviewDesktop]::FindOwnedWindow($process.Id,$title) -ne [IntPtr]::Zero) { throw 'Right-click launched before choosing Play.' }
+                Click-Owned $play
+            } elseif ($inputMode -eq 'Click') {
                 $face = $invocationCase.Current.BoundingRectangle
                 $point = New-Object PreviewDesktop+POINT
                 $point.X = [int]($face.Left+$face.Width/2); $point.Y = [int]($face.Top+$face.Height/2)
@@ -472,11 +476,6 @@ try {
                 [PreviewDesktop]::SendKey($key,$false)
                 try { Start-Sleep -Milliseconds 50 } finally { [PreviewDesktop]::SendKey($key,$true) }
             }
-            for ($i=0; $i -lt 40 -and $null -eq (Find-GameAction 'Play'); $i++) { Start-Sleep -Milliseconds 100 }
-            $play = Find-GameAction 'Play'
-            if ($null -eq $play) { throw "$inputMode did not open game actions." }
-            if ([PreviewDesktop]::FindOwnedWindow($process.Id,$title) -ne [IntPtr]::Zero) { throw 'Opening actions launched before choosing Play.' }
-            Click-Owned $play
             $dialogHandle = [IntPtr]::Zero
             for ($i=0; $i -lt 100; $i++) {
                 Start-Sleep -Milliseconds 100
@@ -498,6 +497,7 @@ try {
                 }
                 throw "$inputMode did not produce the owned invocation dialog."
             }
+            if ($inputMode -ne 'Menu Play' -and $null -ne (Find-GameAction 'Play')) { throw "$inputMode opened actions instead of playing directly." }
             $dialog = [System.Windows.Automation.AutomationElement]::FromHandle($dialogHandle)
             $texts = @($dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' '
             if (!$texts.Contains($expected)) { throw "$inputMode did not show the expected inert or missing-target result." }
@@ -510,7 +510,7 @@ try {
             [PreviewDesktop]::SendMessage($dialogHandle,0x0010,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null
             Start-Sleep -Milliseconds 300
         }
-        $evidence.Invocation = "PASS: physical click, Enter and Space open actions without launching; explicit Play produces the $CheckInvocation result through the Fluent dialog"
+        $evidence.Invocation = "PASS: physical left-click, Enter and Space play directly; right-click opens actions without invoking; menu Play produces the same $CheckInvocation result through the Fluent dialog"
     }
     if ($CheckGameActions) {
         $idCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::AutomationIdProperty),'demo-01'
@@ -612,13 +612,13 @@ try {
         $firstCase = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$idCondition)
         if ($null -eq $firstCase -or $firstCase.Current.Name -ne 'My Hollow Knight') { throw 'Metadata title was lost on process restart.' }
         Save-Capture 'metadata-restarted'
-        Open-GameActions $firstCase -Right | Out-Null
+        Open-GameActions $firstCase | Out-Null
         Click-Owned (Find-GameAction ('Edit metadata'+[char]0x2026))
         $metadataRoot = [System.Windows.Automation.AutomationElement]::FromHandle([PreviewDesktop]::FindOwnedWindow($process.Id,'Edit game metadata'))
         $notes = [System.Windows.Automation.ValuePattern](Metadata-Control 'Game notes').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
         if ($notes.Current.Value -ne 'Local notes from the isolated demo check.') { throw 'Metadata notes were lost on process restart.' }
         ([System.Windows.Automation.WindowPattern]$metadataRoot.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)).Close()
-        $evidence.GameActions = 'PASS: physical left/right click opens expected actions without Play; Escape/exit collapses mouse focus; edit title/notes saves/applies; Move right persists; Remove hides while preserving metadata; Settings restores the case; fresh process/editor restore title and notes'
+        $evidence.GameActions = 'PASS: physical right-click opens expected actions without Play; Escape/exit collapses mouse focus; edit title/notes saves/applies; Move right persists; Remove hides while preserving metadata; Settings restores the case; fresh process/editor restore title and notes'
     }
     $json = ($evidence | ConvertTo-Json).Replace("`r`n", "`n") + "`n"
     [System.IO.File]::WriteAllText((Join-Path $OutputDirectory "$Prefix-evidence.json"), $json, [System.Text.UTF8Encoding]::new($false))

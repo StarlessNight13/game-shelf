@@ -105,11 +105,17 @@ internal static class Program
                 Require(visible.Top >= -1 && visible.Bottom <= viewport.ActualHeight + 1,
                     "Overflow viewport clips the expanded cover.");
 
-                var invoked = false;
-                shelf.CaseInvoked += (_, game) => invoked = game.IsDemo && game.LaunchTarget is null;
+                var invocations = new List<GameEntry>();
+                shelf.CaseInvoked += (_, game) => invocations.Add(game);
                 cases[^1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Require(invocations.Count == 1 && invocations[0].Id == games[^1].Id
+                    && invocations[0].IsDemo && invocations[0].LaunchTarget is null,
+                    "Direct activation did not invoke the selected inert demo exactly once.");
+                Require(cases[^1].ContextMenu?.IsOpen != true, "Direct activation opened game actions.");
+                invocations.Clear();
+                OpenContextMenu(cases[^1]);
                 var actions = cases[^1].ContextMenu!;
-                Require(actions.IsOpen && !invoked, "Opening game actions must not launch a game.");
+                Require(actions.IsOpen && invocations.Count == 0, "Opening game actions must not launch a game.");
                 await Task.Delay(350);
                 Require(cases[^1].Expansion == 1, "Moving focus into game actions collapsed the popup's cover.");
                 var items = actions.Items.OfType<MenuItem>().ToArray();
@@ -118,12 +124,12 @@ internal static class Program
                 GameActionRequest? requested = null;
                 shelf.GameActionRequested += (_, request) => requested = request;
                 items.Single(item => Equals(item.Header, "Edit metadata…")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                Require(requested?.Game.Id == games[^1].Id && requested.Action == GameAction.EditMetadata && !invoked, "Metadata action lost identity or invoked Play.");
+                Require(requested?.Game.Id == games[^1].Id && requested.Action == GameAction.EditMetadata && invocations.Count == 0, "Metadata action lost identity or invoked Play.");
                 items.Single(item => Equals(item.Header, "Play")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                Require(invoked, "Explicit Play bypassed the inert demo entry.");
+                Require(invocations.Count == 1 && invocations[0].Id == games[^1].Id, "Menu Play lost the selected game identity.");
                 actions.IsOpen = false;
                 await CheckSuspensionAsync(shelf, cases);
-                Console.WriteLine("PASS: game actions, shelf menu, fullscreen UI suspension, WPF animation reversal, adjacency, overflow and offline artwork.");
+                Console.WriteLine("PASS: direct play, context-menu actions, shelf menu, fullscreen UI suspension, WPF animation reversal, adjacency, overflow and offline artwork.");
                 result = 0;
             }
             catch (Exception exception)
@@ -209,7 +215,7 @@ internal static class Program
         cases[0].RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
             { RoutedEvent = Mouse.PreviewMouseDownEvent });
         Require(shelf.IsPointerTracking, "Mouse interaction did not start pointer reconciliation.");
-        cases[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        OpenContextMenu(cases[0]);
         Require(cases[0].ContextMenu!.IsOpen && !shelf.IsPointerTracking, "Game popup should pin its cover without polling.");
         cases[0].SetExpanded(true);
         HoldPartialClock(cases[0], GameCase.ExpansionProperty);
@@ -221,10 +227,14 @@ internal static class Program
         Require(!cases[0].ContextMenu.IsOpen && menu.Expansion == 0 && !menu.HasAnimatedProperties
             && cases.All(c => c.Expansion == 0 && !c.HasAnimatedProperties), "Suspension retained a popup or an animation clock.");
         menu.SetHovered(true);
+        var invocations = 0;
+        shelf.CaseInvoked += CountInvocation;
         cases[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        OpenContextMenu(cases[0]);
+        shelf.CaseInvoked -= CountInvocation;
         await Task.Delay(350);
         Require(menu.Expansion == 0 && cases.All(c => c.Expansion == 0) && !cases[0].ContextMenu.IsOpen
-            && !shelf.IsPointerTracking, "A suspended shelf reacted to stale input or animation completion.");
+            && !shelf.IsPointerTracking && invocations == 0, "A suspended shelf reacted to stale input or animation completion.");
         shelf.SetSuspended(false);
         Require(!shelf.IsSuspended && !shelf.IsPointerTracking && shelf.IsHitTestVisible, "Resume started an idle pointer loop.");
         // Keep physical pointer activity out of the remaining deterministic fixture.
@@ -240,6 +250,16 @@ internal static class Program
         Require(!shelf.IsPointerTracking, "Suspension left an active pointer timer running.");
         shelf.SetSuspended(false);
         shelf.IsHitTestVisible = false;
+
+        void CountInvocation(object? sender, GameEntry game) => invocations++;
+    }
+
+    private static void OpenContextMenu(GameCase gameCase)
+    {
+        // Process WPF's standard context-menu key through the input pipeline.
+        InputManager.Current.ProcessInput(new KeyEventArgs(Keyboard.PrimaryDevice,
+            PresentationSource.FromVisual(gameCase), Environment.TickCount, Key.Apps)
+        { RoutedEvent = Keyboard.KeyUpEvent, Source = gameCase });
     }
 
     private static async Task CheckShelfMenuAsync(ShelfView shelf, Window window, GameCase[] cases)

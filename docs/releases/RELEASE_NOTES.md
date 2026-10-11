@@ -14,6 +14,8 @@ Shelf layout now saves a 50–150% Item size preference with a reset to 100%. It
 
 Cases and the shelf menu now have flat faces without inset shading. Hover expands their width while keeping the same height and vertical position at every item size; the artwork editor matches those dimensions.
 
+Left-clicking a case or pressing Enter/Space now requests a launch directly. Right-click opens its actions menu; the context-menu key and Shift+F10 retain keyboard access. Menu Play uses the same validated launch path, and demos remain inert.
+
 ## Known release blockers
 
 - Exact reference appearance with permitted real cover/spine artwork is not accepted. The supplied screenshots show marked placeholders; source color/crop/shadows/easing, row extent and actual 125%/150% comparisons remain open.

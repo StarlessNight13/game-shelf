@@ -1,0 +1,18 @@
+{
+    "Windows":  "10.0.26200.0",
+    "Dpi":  96,
+    "ItemSizePercent":  100,
+    "Monitor":  "\\\\.\\DISPLAY1",
+    "WindowWidth":  1040,
+    "WindowHeight":  486,
+    "CaseCount":  1,
+    "IdleWidth":  50,
+    "IdleHeight":  430,
+    "HoverWidth":  294,
+    "HoverHeight":  430,
+    "IdleTop":  582,
+    "HoverTop":  582,
+    "VerticalBounds":  "PASS: idle and expanded case have the same top and bottom",
+    "Interaction":  "Not requested",
+    "Invocation":  "PASS: physical left-click, Enter and Space play directly; right-click opens actions without invoking; menu Play produces the same Missing result through the Fluent dialog"
+}

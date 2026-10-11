@@ -247,9 +247,10 @@ public partial class ShelfView : UserControl
 
     private void Case_Click(object sender, RoutedEventArgs e)
     {
+        if (IsSuspended) return;
         if (sender is GameCase { DataContext: GameCasePresentation item })
         {
-            OpenActions((GameCase)sender, item.Game);
+            CaseInvoked?.Invoke(this, item.Game);
         }
     }
 
