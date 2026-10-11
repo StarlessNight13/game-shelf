@@ -1,0 +1,38 @@
+{
+  "Windows": "10.0.26200.0",
+  "Dpi": 96,
+  "MotionEnabled": true,
+  "Records": [
+    {
+      "ItemSizePercent": 100,
+      "Width": 294,
+      "Height": 430,
+      "Angles": [
+        169.06788,
+        299.9764,
+        68.4614
+      ]
+    },
+    {
+      "ItemSizePercent": 50,
+      "Width": 147,
+      "Height": 215,
+      "Angles": [
+        162.4246,
+        286.06124,
+        52.12176
+      ]
+    },
+    {
+      "ItemSizePercent": 150,
+      "Width": 441,
+      "Height": 645,
+      "Angles": [
+        162.42023999999998,
+        295.754,
+        69.08724
+      ]
+    }
+  ],
+  "Source": "Actual CopyFromScreen of production shelf controls with controlled launch states; inert demos, no launcher dispatch"
+}

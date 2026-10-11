@@ -501,6 +501,8 @@ try {
             $dialog = [System.Windows.Automation.AutomationElement]::FromHandle($dialogHandle)
             $texts = @($dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' '
             if (!$texts.Contains($expected)) { throw "$inputMode did not show the expected inert or missing-target result." }
+            $feedbackLabel = if ($CheckInvocation -eq 'Demo') { 'Demo only' } else { 'Launch failed' }
+            if ($invocationCase.Current.ItemStatus -ne $feedbackLabel) { throw "$inputMode did not display the selected case's $feedbackLabel feedback." }
             if ($inputMode -eq 'Click') {
                 $dialogBounds = New-Object PreviewDesktop+RECT
                 if ([PreviewDesktop]::DwmGetWindowAttribute($dialogHandle,9,[ref]$dialogBounds,16) -ne 0) { throw 'Could not read invocation dialog bounds.' }
@@ -511,11 +513,15 @@ try {
             Start-Sleep -Milliseconds 300
         }
         $evidence.Invocation = "PASS: physical left-click, Enter and Space play directly; right-click opens actions without invoking; menu Play produces the same $CheckInvocation result through the Fluent dialog"
+        $evidence.LaunchFeedback = "PASS: each input displays '$feedbackLabel' on the selected case; demos and missing targets never show successful dispatch"
     }
     if ($CheckGameActions) {
         $idCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::AutomationIdProperty),'demo-01'
         $firstCase = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$idCondition)
         if ($null -eq $firstCase) { throw 'Game action checks require the isolated inert demo library.' }
+        # Let any terminal launch feedback finish before checking mouse-only popup collapse.
+        [PreviewDesktop]::SetCursorPos($rect.Right+10,$rect.Top) | Out-Null
+        Start-Sleep -Milliseconds 2500
         $play = Open-GameActions $firstCase
         foreach ($label in @('Play',('Edit metadata'+[char]0x2026),('Artwork'+[char]0x2026),'Move left','Move right','Remove from shelf')) {
             if ($null -eq (Find-GameAction $label)) { throw "Game action is missing: $label" }
@@ -527,6 +533,28 @@ try {
         [PreviewDesktop]::GetWindowRect($popupHandle,[ref]$popupBounds) | Out-Null
         [PreviewDesktop]::SetWindowPos($backdrop.Handle,$popupHandle,$popupBounds.Left,$popupBounds.Top,$popupBounds.Right-$popupBounds.Left,$popupBounds.Bottom-$popupBounds.Top,0x10) | Out-Null
         Save-Capture 'game-actions' $popupBounds $popupHandle -Popup
+        # An outside click must dismiss the menu and reach an ordinary owned window.
+        $outsideButton = New-Object System.Windows.Forms.Button
+        $outsideButton.Text = 'Outside click probe'
+        $outsideButton.Bounds = New-Object System.Drawing.Rectangle 4,4,150,32
+        $script:outsideClicks = 0
+        $outsideButton.Add_Click({ $script:outsideClicks++ })
+        $backdrop.Controls.Add($outsideButton)
+        [PreviewDesktop]::SetWindowPos($backdrop.Handle,[IntPtr](-1),$rect.Left,$rect.Top,$rect.Right-$rect.Left,$rect.Bottom-$rect.Top,0x10) | Out-Null
+        $outsidePoint = $outsideButton.PointToScreen((New-Object System.Drawing.Point 30,16))
+        [PreviewDesktop]::SetCursorPos($outsidePoint.X,$outsidePoint.Y) | Out-Null
+        [PreviewDesktop]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+        [PreviewDesktop]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+        for ($i=0; $i -lt 30; $i++) {
+            [System.Windows.Forms.Application]::DoEvents()
+            if ($null -eq (Find-GameAction 'Play') -and $script:outsideClicks -eq 1) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($null -ne (Find-GameAction 'Play') -or $script:outsideClicks -ne 1) { throw 'Outside click did not dismiss the menu and reach its target exactly once.' }
+        $backdrop.Controls.Remove($outsideButton); $outsideButton.Dispose()
+        [PreviewDesktop]::SetWindowPos($backdrop.Handle,$handle,$rect.Left,$rect.Top,$rect.Right-$rect.Left,$rect.Bottom-$rect.Top,0x10) | Out-Null
+        $evidence.OutsideClick = 'PASS: one physical outside click closes the game menu and reaches an owned ordinary button once'
+        Open-GameActions $firstCase | Out-Null
         # Dismiss a mouse-opened popup and verify it does not pin a focused cover open.
         [PreviewDesktop]::SendKey(0x1b,$false); [PreviewDesktop]::SendKey(0x1b,$true)
         Start-Sleep -Milliseconds 250

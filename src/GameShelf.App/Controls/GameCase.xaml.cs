@@ -12,17 +12,32 @@ public partial class GameCase : Button
     public static readonly DependencyProperty ExpansionProperty = DependencyProperty.Register(
         nameof(Expansion), typeof(double), typeof(GameCase),
         new PropertyMetadata(0.0, OnExpansionChanged));
+    public static readonly DependencyProperty LaunchStateProperty = DependencyProperty.Register(
+        nameof(LaunchState), typeof(CaseLaunchState), typeof(GameCase),
+        new PropertyMetadata(CaseLaunchState.None, (sender, _) => ((GameCase)sender).UpdateLaunchVisual()));
 
     private FrameworkElement? _coverFace;
     private FrameworkElement? _spineFace;
     private bool _expanded;
     private int _animationVersion;
+    private Border? _launchRing, _launchPanel, _launchSweep;
+    private FrameworkElement? _launchTrack;
+    private System.Windows.Shapes.Path? _launchSpinner;
+    private TextBlock? _launchText, _launchIcon;
 
     public GameCase()
     {
         InitializeComponent();
         Margin = new Thickness(0, 0, ShelfMetrics.Gap, 0);
         UpdateGeometry();
+        IsVisibleChanged += (_, _) => UpdateLaunchVisual();
+        Unloaded += (_, _) => StopLaunchAnimation();
+    }
+
+    public CaseLaunchState LaunchState
+    {
+        get => (CaseLaunchState)GetValue(LaunchStateProperty);
+        set => SetValue(LaunchStateProperty, value);
     }
 
     public double Expansion
@@ -43,7 +58,74 @@ public partial class GameCase : Button
         base.OnApplyTemplate();
         _coverFace = GetTemplateChild("CoverFace") as FrameworkElement;
         _spineFace = GetTemplateChild("SpineFace") as FrameworkElement;
+        StopLaunchAnimation();
+        _launchRing = GetTemplateChild("LaunchRing") as Border;
+        _launchPanel = GetTemplateChild("LaunchPanel") as Border;
+        _launchSweep = GetTemplateChild("LaunchSweep") as Border;
+        _launchTrack = GetTemplateChild("LaunchTrack") as FrameworkElement;
+        _launchSpinner = GetTemplateChild("LaunchSpinner") as System.Windows.Shapes.Path;
+        _launchText = GetTemplateChild("LaunchText") as TextBlock;
+        _launchIcon = GetTemplateChild("LaunchIcon") as TextBlock;
+        // Template Freezables can be shared/frozen; each animated face needs its own transforms.
+        if (_launchSpinner is not null) _launchSpinner.RenderTransform = new RotateTransform();
+        if (_launchSweep is not null) _launchSweep.RenderTransform = new TranslateTransform();
         UpdateGeometry();
+        UpdateLaunchVisual();
+    }
+
+    private void StopLaunchAnimation()
+    {
+        _launchRing?.BeginAnimation(OpacityProperty, null);
+        _launchPanel?.BeginAnimation(OpacityProperty, null);
+        if (_launchSpinner?.RenderTransform is RotateTransform { IsFrozen: false } spin) spin.BeginAnimation(RotateTransform.AngleProperty, null);
+        if (_launchSweep?.RenderTransform is TranslateTransform { IsFrozen: false } sweep) sweep.BeginAnimation(TranslateTransform.XProperty, null);
+    }
+
+    private void UpdateLaunchVisual()
+    {
+        StopLaunchAnimation();
+        if (_launchRing is null || _launchPanel is null || _launchText is null || _launchIcon is null
+            || _launchSpinner is null || _launchSweep is null || _launchTrack is null) return;
+        var status = LaunchState switch
+        {
+            CaseLaunchState.Launching => "Launching…",
+            CaseLaunchState.Requested => "Launch requested",
+            CaseLaunchState.Failed => "Launch failed",
+            CaseLaunchState.Demo => "Demo only",
+            CaseLaunchState.Cancelled => "Launch cancelled",
+            CaseLaunchState.Suppressed => "Already requested",
+            _ => string.Empty
+        };
+        System.Windows.Automation.AutomationProperties.SetItemStatus(this, status);
+        var visible = LaunchState != CaseLaunchState.None && IsVisible;
+        _launchRing.Visibility = _launchPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (!visible) return;
+        var pending = LaunchState == CaseLaunchState.Launching;
+        var color = LaunchState switch
+        {
+            CaseLaunchState.Launching => "#69CFFF",
+            CaseLaunchState.Requested => "#6CCB5F",
+            CaseLaunchState.Failed => "#FF99A4",
+            CaseLaunchState.Suppressed => "#F2C66D",
+            _ => "#B3BAC4"
+        };
+        var accent = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
+        accent.Freeze();
+        _launchRing.BorderBrush = _launchSpinner.Stroke = _launchIcon.Foreground = _launchSweep.Background = accent;
+        _launchText.Text = status;
+        _launchIcon.Text = LaunchState == CaseLaunchState.Requested ? "✓" : LaunchState == CaseLaunchState.Failed ? "×" : "•";
+        _launchIcon.Visibility = pending ? Visibility.Collapsed : Visibility.Visible;
+        _launchSpinner.Visibility = _launchTrack.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
+        if (!SystemParameters.ClientAreaAnimation) return;
+        _launchPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)));
+        _launchRing.BeginAnimation(OpacityProperty, new DoubleAnimation(0.4, 1, TimeSpan.FromMilliseconds(700))
+        { AutoReverse = true, RepeatBehavior = pending ? RepeatBehavior.Forever : new RepeatBehavior(1) });
+        if (!pending) return;
+        ((RotateTransform)_launchSpinner.RenderTransform).BeginAnimation(RotateTransform.AngleProperty,
+            new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(900)) { RepeatBehavior = RepeatBehavior.Forever });
+        ((TranslateTransform)_launchSweep.RenderTransform).BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(-64, ShelfMetrics.CoverWidth, TimeSpan.FromMilliseconds(1100))
+            { RepeatBehavior = RepeatBehavior.Forever });
     }
 
     public void SetExpanded(bool expanded)

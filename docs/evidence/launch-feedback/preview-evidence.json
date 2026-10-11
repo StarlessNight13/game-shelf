@@ -1,0 +1,22 @@
+{
+  "Windows": "10.0.26200.0",
+  "Dpi": 96,
+  "ItemSizePercent": 100,
+  "Monitor": "\\\\.\\DISPLAY1",
+  "WindowWidth": 1040,
+  "WindowHeight": 486,
+  "CaseCount": 8,
+  "IdleWidth": 50,
+  "IdleHeight": 430,
+  "HoverWidth": 294,
+  "HoverHeight": 430,
+  "IdleTop": 582,
+  "HoverTop": 582,
+  "VerticalBounds": "PASS: idle and expanded case have the same top and bottom",
+  "Interaction": "Not requested",
+  "RapidHover": "PASS: twelve alternating 20ms pointer sweeps; all cases collapsed after each exit",
+  "Invocation": "PASS: physical left-click, Enter and Space play directly; right-click opens actions without invoking; menu Play produces the same Demo result through the Fluent dialog",
+  "LaunchFeedback": "PASS: each input displays 'Demo only' on the selected case; demos and missing targets never show successful dispatch",
+  "OutsideClick": "PASS: one physical outside click closes the game menu and reaches an owned ordinary button once",
+  "GameActions": "PASS: physical right-click opens expected actions without Play; Escape/exit collapses mouse focus; edit title/notes saves/applies; Move right persists; Remove hides while preserving metadata; Settings restores the case; fresh process/editor restore title and notes"
+}

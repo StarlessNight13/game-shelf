@@ -1,13 +1,27 @@
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.ComponentModel;
 using GameShelf.App.Artwork;
 using GameShelf.Core.Catalog;
 using GameShelf.Core.Artwork;
 
 namespace GameShelf.App.Presentation;
 
-public sealed class GameCasePresentation
+public sealed class GameCasePresentation : INotifyPropertyChanged
 {
+    private CaseLaunchState _launchState;
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public CaseLaunchState LaunchState
+    {
+        get => _launchState;
+        internal set
+        {
+            if (_launchState == value) return;
+            _launchState = value;
+            PropertyChanged?.Invoke(this, new(nameof(LaunchState)));
+        }
+    }
+
     public GameCasePresentation(GameEntry game, string? artworkDirectory = null, CachedGameArtwork? cachedArtwork = null)
     {
         Game = game;

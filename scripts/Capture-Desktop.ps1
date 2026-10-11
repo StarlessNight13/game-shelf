@@ -9,6 +9,7 @@ $ErrorActionPreference = 'Stop'
 if (!$ApplicationPath) { $ApplicationPath = Join-Path $PSScriptRoot '..\src\GameShelf.App\bin\Release\net10.0-windows\GameShelf.App.exe' }
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot '..\artifacts\phase-02' }
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition 'public class ShelfOutsideClickForm : System.Windows.Forms.Form { protected override bool ShowWithoutActivation { get { return true; } } }'
 Add-Type @'
 using System;
 using System.Text;
@@ -226,6 +227,46 @@ try {
     $playCondition = New-Object System.Windows.Automation.AndCondition $playName,$ownedProcess
     $play = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$playCondition)
     if ($null -eq $play) { throw 'Desktop right-click did not open game actions.' }
+    # Empty desktop input bypasses the shelf HWND and must still dismiss its popup.
+    [ShelfDesktopCapture]::SetCursorPos($rect.Left+2,$rect.Top+2) | Out-Null
+    [ShelfDesktopCapture]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    [ShelfDesktopCapture]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 500
+    if ($null -ne [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$playCondition)) { throw 'Empty desktop click did not dismiss game actions.' }
+    function Open-DesktopGameActions {
+        $face = $cases[0].Current.BoundingRectangle
+        [ShelfDesktopCapture]::SetCursorPos([int]($face.Left+$face.Width/2),[int]($face.Top+$face.Height/2)) | Out-Null
+        Start-Sleep -Milliseconds 400
+        [ShelfDesktopCapture]::mouse_event(8,0,0,0,[UIntPtr]::Zero)
+        [ShelfDesktopCapture]::mouse_event(16,0,0,0,[UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 400
+        $action = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$playCondition)
+        if ($null -eq $action) { throw 'Cannot reopen desktop game actions.' }
+        return $action
+    }
+    Open-DesktopGameActions | Out-Null
+    $probe = New-Object ShelfOutsideClickForm
+    $probe.FormBorderStyle = 'None'; $probe.ShowInTaskbar = $false; $probe.StartPosition = 'Manual'
+    $probe.Bounds = New-Object System.Drawing.Rectangle ($rect.Left+8),($rect.Top+8),150,32
+    $outsideButton = New-Object System.Windows.Forms.Button
+    $outsideButton.Text = 'Outside click probe'; $outsideButton.Dock = 'Fill'
+    $script:outsideClicks = 0
+    $outsideButton.Add_Click({ $script:outsideClicks++ })
+    $probe.Controls.Add($outsideButton); $probe.Show()
+    [ShelfDesktopCapture]::SetWindowPos($probe.Handle,[IntPtr](-1),0,0,0,0,0x13) | Out-Null
+    if ($null -eq [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$playCondition)) { throw 'Nonactivating probe unexpectedly dismissed the menu before input.' }
+    $outsidePoint = $outsideButton.PointToScreen((New-Object System.Drawing.Point 30,16))
+    [ShelfDesktopCapture]::SetCursorPos($outsidePoint.X,$outsidePoint.Y) | Out-Null
+    [ShelfDesktopCapture]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    [ShelfDesktopCapture]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+    for ($i=0; $i -lt 30; $i++) {
+        [System.Windows.Forms.Application]::DoEvents()
+        if ($null -eq [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$playCondition) -and $script:outsideClicks -eq 1) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($null -ne [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$playCondition) -or $script:outsideClicks -ne 1) { throw 'Outside click did not dismiss the desktop menu and reach its target exactly once.' }
+    $probe.Close(); $probe.Dispose(); $probe = $null
+    $play = Open-DesktopGameActions
     $playBounds = $play.Current.BoundingRectangle
     [ShelfDesktopCapture]::SetCursorPos([int]($playBounds.Left+$playBounds.Width/2),[int]($playBounds.Top+$playBounds.Height/2)) | Out-Null
     [ShelfDesktopCapture]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
@@ -317,6 +358,7 @@ try {
         IdleTop = $idle.Top; HoverTop = $hover.Top
         MenuHeight = $expandedMenu.Height; MenuTop = $expandedMenu.Top
         VerticalBounds = 'PASS: idle/expanded cases and expanded menu share the same top and bottom'
+        OutsideClick = 'PASS: empty desktop click closes game actions; one click on a nonactivating owned ordinary button closes the menu and reaches its target once'
         Interaction = 'PASS: actual Explorer child, Show desktop toggle in both directions, stationary hover, full sweep, twelve alternating 20ms sweeps with exit collapse, native menu hover, normal-window occlusion, transparent padding, physical right-click opens actions without invoking, menu Play and direct left-click reach the inert demo result, physical shelf-menu Settings click and saved Preview switch'
         Capture = 'CopyFromScreen over a temporary neutral Explorer child; backdrop removed for input check'
     }

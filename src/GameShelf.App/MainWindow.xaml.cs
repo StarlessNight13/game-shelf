@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using System.IO;
 using System.Net.Http;
 using GameShelf.App.Artwork;
@@ -377,17 +378,40 @@ public partial class MainWindow : Window
         if (current is null) return;
         _launching = true;
         _launchStatus = current.IsDemo ? "Visual demo" : "Checking local launch target…";
+        ShowLaunchFeedback(current.Id, current.IsDemo ? CaseLaunchState.Demo : CaseLaunchState.Launching);
         UpdateStatus();
+        var completed = false;
         try
         {
+            // Paint the selected case before a fast validation/dispatch can finish.
+            await Dispatcher.Yield(DispatcherPriority.Render);
             var result = await _launcher.LaunchAsync(current, _launchLifetime.Token);
             if (_launchLifetime.IsCancellationRequested) return;
+            ShowLaunchFeedback(current.Id, result.Outcome switch
+            {
+                LaunchOutcome.Accepted => CaseLaunchState.Requested,
+                LaunchOutcome.PreviewOnly => CaseLaunchState.Demo,
+                LaunchOutcome.Cancelled => CaseLaunchState.Cancelled,
+                LaunchOutcome.Suppressed => CaseLaunchState.Suppressed,
+                _ => CaseLaunchState.Failed
+            });
+            completed = true;
             _launchStatus = result.Message;
             UpdateStatus();
             if (result.IsError || result.Outcome == LaunchOutcome.PreviewOnly)
                 FluentDialog.Show(this, result.Message, result.IsError ? "Could not launch game" : "Game Shelf");
         }
-        finally { _launching = false; }
+        finally
+        {
+            if (!completed) ShowLaunchFeedback(current.Id, CaseLaunchState.None);
+            _launching = false;
+        }
+    }
+
+    private void ShowLaunchFeedback(string gameId, CaseLaunchState state)
+    {
+        Shelf.ShowLaunchFeedback(gameId, state);
+        if (_desktopShelf?.TryGetTarget(out var desktop) == true) desktop.ShowLaunchFeedback(gameId, state);
     }
 
     private void OpenArtwork(string? gameId = null)

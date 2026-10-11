@@ -27,7 +27,11 @@ public partial class ShelfView : UserControl
     private Point? _lastPointer;
     private GameCase? _mouseFocusedCase, _actionCase;
     private ContextMenu? _actions;
+    private ContextMenuOutsideClick? _outsideClick;
     private readonly DispatcherTimer _pointerCheck;
+    private readonly DispatcherTimer _feedbackClear;
+    private string? _launchGameId;
+    private CaseLaunchState _launchState;
 
     public ShelfView()
     {
@@ -36,7 +40,9 @@ public partial class ShelfView : UserControl
         // Reconcile only while a pointer interaction is active; idle shelves do not poll.
         _pointerCheck = new(DispatcherPriority.Input, Dispatcher) { Interval = TimeSpan.FromMilliseconds(50) };
         _pointerCheck.Tick += (_, _) => ReconcilePointer();
-        Unloaded += (_, _) => { _pointerCheck.Stop(); if (_actions is not null) _actions.IsOpen = false; };
+        _feedbackClear = new(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromSeconds(2.4) };
+        _feedbackClear.Tick += (_, _) => ClearLaunchFeedback();
+        Unloaded += (_, _) => { _pointerCheck.Stop(); ClearLaunchFeedback(false); if (_actions is not null) _actions.IsOpen = false; };
     }
 
     public event EventHandler<GameEntry>? CaseInvoked;
@@ -44,8 +50,33 @@ public partial class ShelfView : UserControl
     public bool CanEditGames { get; set; }
     internal bool IsSuspended { get; private set; }
     internal bool IsPointerTracking => _pointerCheck.IsEnabled;
+    internal bool IsWatchingOutsideClicks => _outsideClick?.IsActive == true;
     public ShelfMenu? Menu { get => (ShelfMenu?)GetValue(MenuProperty); set => SetValue(MenuProperty, value); }
     public double ItemScale { get => (double)GetValue(ItemScaleProperty); set => SetValue(ItemScaleProperty, value); }
+
+    internal void ShowLaunchFeedback(string gameId, CaseLaunchState state)
+    {
+        if (IsSuspended) return;
+        _feedbackClear.Stop();
+        _launchGameId = state == CaseLaunchState.None ? null : gameId;
+        _launchState = state;
+        foreach (var item in Cases.Items.Cast<GameCasePresentation>())
+            item.LaunchState = item.Game.Id == _launchGameId ? state : CaseLaunchState.None;
+        if (_actions is not null) _actions.IsOpen = false;
+        _lastPointer = null;
+        Activate(null);
+        if (state != CaseLaunchState.None && state != CaseLaunchState.Launching) _feedbackClear.Start();
+    }
+
+    private void ClearLaunchFeedback(bool reconcile = true)
+    {
+        _feedbackClear.Stop();
+        _launchGameId = null;
+        _launchState = CaseLaunchState.None;
+        foreach (var item in Cases.Items.Cast<GameCasePresentation>()) item.LaunchState = CaseLaunchState.None;
+        _lastPointer = null;
+        if (reconcile) ReconcilePointer();
+    }
 
     private static void ItemScale_Changed(DependencyObject sender, DependencyPropertyChangedEventArgs e)
     {
@@ -62,6 +93,7 @@ public partial class ShelfView : UserControl
         IsSuspended = suspended;
         IsHitTestVisible = !suspended;
         if (!suspended) { Menu?.SetSuspended(false); return; }
+        ClearLaunchFeedback(false);
         _pointerCheck.Stop();
         if (_actions is not null) _actions.IsOpen = false;
         if (IsMouseCaptureWithin) Mouse.Capture(null);
@@ -121,7 +153,9 @@ public partial class ShelfView : UserControl
         _focusedCase = null;
         _mouseFocusedCase = null;
         Cases.ItemsSource = games.Select(game => new GameCasePresentation(game, artworkDirectory,
-            cachedArtwork?.GetValueOrDefault(game.Id))).ToArray();
+            cachedArtwork?.GetValueOrDefault(game.Id))
+        { LaunchState = game.Id == _launchGameId ? _launchState : CaseLaunchState.None }).ToArray();
+        Dispatcher.BeginInvoke(() => { if (!IsSuspended && _launchGameId is not null) Activate(null); });
     }
 
     private void Shelf_PreviewMouseMove(object sender, MouseEventArgs e)
@@ -238,6 +272,11 @@ public partial class ShelfView : UserControl
 
     private void Activate(GameCase? gameCase)
     {
+        if (!IsSuspended && _launchGameId is not null)
+        {
+            var item = Cases.Items.Cast<GameCasePresentation>().FirstOrDefault(item => item.Game.Id == _launchGameId);
+            if (item is not null) gameCase = FindDescendantCase(Cases.ItemContainerGenerator.ContainerFromItem(item));
+        }
         if (IsSuspended) return;
         if (ReferenceEquals(_activeCase, gameCase)) return;
         _activeCase?.SetExpanded(false);
@@ -268,7 +307,12 @@ public partial class ShelfView : UserControl
         var mouseOpened = ReferenceEquals(_mouseFocusedCase, gameCase);
         Menu?.SetHovered(false);
         Activate(gameCase);
-        var menu = new ContextMenu { PlacementTarget = gameCase, Placement = PlacementMode.Top, MinWidth = 240 };
+        var menu = new ContextMenu { PlacementTarget = gameCase, Placement = PlacementMode.Top, MinWidth = 240, StaysOpen = false };
+        menu.Opened += (_, _) =>
+        {
+            _outsideClick?.Dispose();
+            _outsideClick = new(menu, this);
+        };
         menu.Items.Add(new MenuItem { Header = game.Title, IsEnabled = false });
         menu.Items.Add(new Separator());
         Add("Play", () => CaseInvoked?.Invoke(this, game));
@@ -283,6 +327,8 @@ public partial class ShelfView : UserControl
         menu.Closed += (_, _) =>
         {
             if (!ReferenceEquals(_actions, menu)) return;
+            _outsideClick?.Dispose();
+            _outsideClick = null;
             _actions = null; _actionCase = null;
             // Do not turn the popup's restored mouse focus into persistent keyboard expansion.
             if (mouseOpened) { _mouseFocusedCase = gameCase; _focusedCase = null; }

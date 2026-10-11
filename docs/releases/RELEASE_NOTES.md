@@ -16,6 +16,8 @@ Cases and the shelf menu now have flat faces without inset shading. Hover expand
 
 Left-clicking a case or pressing Enter/Space now requests a launch directly. Right-click opens its actions menu; the context-menu key and Shift+F10 retain keyboard access. Menu Play uses the same validated launch path, and demos remain inert.
 
+The selected cover now shows animated **Launching…** feedback during validation/dispatch, followed by green **Launch requested** or red **Launch failed**. The outline, spinner and progress line respect Windows animation preferences and preserve fixed case height. Clicking outside game actions closes the menu in preview and desktop modes and passes the click through to its target.
+
 ## Known release blockers
 
 - Exact reference appearance with permitted real cover/spine artwork is not accepted. The supplied screenshots show marked placeholders; source color/crop/shadows/easing, row extent and actual 125%/150% comparisons remain open.

@@ -9,6 +9,7 @@ using GameShelf.App.Artwork;
 using GameShelf.App.Controls;
 using GameShelf.App.Discovery;
 using GameShelf.App.Views;
+using GameShelf.App.Presentation;
 using GameShelf.Core.Catalog;
 using GameShelf.Core.Discovery;
 
@@ -60,6 +61,7 @@ internal static class Program
                 Require(cases.Length == games.Count, "Shelf dropped demo entries.");
                 await CheckShelfMenuAsync(shelf, window, cases);
                 await CheckItemSizesAsync(shelf, window, cases);
+                await CheckLaunchFeedbackAsync(shelf, window, cases);
                 window.UpdateLayout();
 
                 var first = cases[0];
@@ -115,7 +117,8 @@ internal static class Program
                 invocations.Clear();
                 OpenContextMenu(cases[^1]);
                 var actions = cases[^1].ContextMenu!;
-                Require(actions.IsOpen && invocations.Count == 0, "Opening game actions must not launch a game.");
+                Require(actions.IsOpen && shelf.IsWatchingOutsideClicks && invocations.Count == 0,
+                    "Opening game actions must watch outside clicks without launching a game.");
                 await Task.Delay(350);
                 Require(cases[^1].Expansion == 1, "Moving focus into game actions collapsed the popup's cover.");
                 var items = actions.Items.OfType<MenuItem>().ToArray();
@@ -128,6 +131,7 @@ internal static class Program
                 items.Single(item => Equals(item.Header, "Play")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 Require(invocations.Count == 1 && invocations[0].Id == games[^1].Id, "Menu Play lost the selected game identity.");
                 actions.IsOpen = false;
+                await UntilAsync(() => !shelf.IsWatchingOutsideClicks);
                 await CheckSuspensionAsync(shelf, cases);
                 Console.WriteLine("PASS: direct play, context-menu actions, shelf menu, fullscreen UI suspension, WPF animation reversal, adjacency, overflow and offline artwork.");
                 result = 0;
@@ -209,6 +213,52 @@ internal static class Program
             $"{control.GetType().Name} changed height or vertical position during expansion.");
     }
 
+    private static async Task CheckLaunchFeedbackAsync(ShelfView shelf, Window window, GameCase[] cases)
+    {
+        var selected = cases[1];
+        var id = ((GameCasePresentation)selected.DataContext).Game.Id;
+        var resting = selected.TransformToAncestor(shelf).TransformBounds(new Rect(selected.RenderSize));
+        shelf.ShowLaunchFeedback(id, CaseLaunchState.Launching);
+        await UntilAsync(() => selected.Expansion == 1 && selected.LaunchState == CaseLaunchState.Launching);
+        window.UpdateLayout();
+        RequireFixedVerticalBounds(selected, shelf, resting);
+        Require(cases.Where(item => item != selected).All(item => item.LaunchState == CaseLaunchState.None && item.Expansion == 0),
+            "Launch feedback leaked to another game.");
+        var panel = (Border)selected.Template.FindName("LaunchPanel", selected);
+        var label = (TextBlock)selected.Template.FindName("LaunchText", selected);
+        var spinner = (System.Windows.Shapes.Path)selected.Template.FindName("LaunchSpinner", selected);
+        Require(panel.IsVisible && label.Text == "Launching…", "Pending launch is not clearly labeled on its case.");
+        Require(System.Windows.Automation.AutomationProperties.GetItemStatus(selected) == "Launching…",
+            "Assistive tools cannot read the selected case's launch status.");
+        Require(((RotateTransform)spinner.RenderTransform).HasAnimatedProperties == SystemParameters.ClientAreaAnimation,
+            "Launch animation does not respect Windows motion preferences.");
+        // Pointer movement asks the shelf to change its active case; pending feedback pins its cover.
+        Require(cases[0].Focus(), "Cannot move focus during launch feedback.");
+        await Task.Delay(300);
+        Require(selected.Expansion == 1, "Launch feedback lost its selected cover during focus movement.");
+        shelf.ShowLaunchFeedback(id, CaseLaunchState.Requested);
+        Require(label.Text == "Launch requested" && !((RotateTransform)spinner.RenderTransform).HasAnimatedProperties,
+            "Accepted request retained its pending spinner or claimed the game was running.");
+        shelf.ShowLaunchFeedback(id, CaseLaunchState.Launching);
+        await Task.Delay(2500);
+        Require(selected.LaunchState == CaseLaunchState.Launching, "An older feedback timer cleared a pending launch.");
+        shelf.ShowLaunchFeedback(id, CaseLaunchState.Failed);
+        Require(label.Text == "Launch failed", "A failed launch was shown as successful.");
+        shelf.SetSuspended(true);
+        Require(selected.LaunchState == CaseLaunchState.None && !panel.IsVisible
+            && !((RotateTransform)spinner.RenderTransform).HasAnimatedProperties,
+            "Suspension left launch feedback or its repeating animation active.");
+        shelf.SetSuspended(false);
+        shelf.IsHitTestVisible = false;
+        Keyboard.ClearFocus();
+        shelf.ShowLaunchFeedback(id, CaseLaunchState.Demo);
+        Require(label.Text == "Demo only", "Inert demos were presented as a game launch.");
+        await UntilAsync(() => selected.LaunchState == CaseLaunchState.None);
+        Require(!panel.IsVisible, "Terminal launch feedback did not clear automatically.");
+        foreach (var item in cases) item.ResetExpansion();
+        window.UpdateLayout();
+    }
+
     private static async Task CheckSuspensionAsync(ShelfView shelf, GameCase[] cases)
     {
         var menu = shelf.Menu!;
@@ -222,6 +272,7 @@ internal static class Program
         menu.SetHovered(true);
         HoldPartialClock(menu, ShelfMenu.ExpansionProperty);
         shelf.SetSuspended(true);
+        await UntilAsync(() => !shelf.IsWatchingOutsideClicks);
         Require(shelf.IsSuspended && !shelf.IsPointerTracking && !shelf.IsHitTestVisible
             && shelf.GetInteractiveBounds().Count == 0, "Suspended shelf retains input or its pointer timer.");
         Require(!cases[0].ContextMenu.IsOpen && menu.Expansion == 0 && !menu.HasAnimatedProperties

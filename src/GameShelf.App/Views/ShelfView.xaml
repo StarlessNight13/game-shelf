@@ -22,7 +22,7 @@
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate>
-              <controls:GameCase Click="Case_Click" ContextMenuOpening="Case_ContextMenuOpening"/>
+              <controls:GameCase LaunchState="{Binding LaunchState}" Click="Case_Click" ContextMenuOpening="Case_ContextMenuOpening"/>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>

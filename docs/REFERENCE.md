@@ -33,6 +33,8 @@ On 2026-10-11 the user requested flat case faces and equal idle/hover height. Ca
 
 Left-click and Enter/Space request a validated launch directly. Right-click, the context-menu key and Shift+F10 open game actions, including Play and the artwork editor. Opening the menu does not request a launch; demo cases remain inert.
 
+Launch feedback adds a transient cyan outline, spinner, moving progress line and **Launching…** label inside the selected cover, without changing its height, position or permanent face shading. The cover stays expanded until the request finishes, then briefly shows green **Launch requested** or red **Launch failed**. Reduced-motion settings retain static text and outline. Outside clicks dismiss game actions even when the shelf is an Explorer child. These are user-requested interaction additions; placeholder captures still do not establish final artwork or reference acceptance.
+
 ## Reference measurements
 
 Inspection recorded on 2026-10-09: the linked post contains a 19.52-second video (`6y1m9rehweuh1`), with a highest exposed rendition of 1920 × 1036 at 30 fps. No source video, wallpaper or game artwork is redistributed. The recording does not establish the author's Windows scaling or monitor resolution.
