@@ -1,11 +1,22 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using System.IO;
+using System.Security.Cryptography;
 
 namespace GameShelf.App.Artwork;
 
 /// <summary>Generic credential in the current Windows user's Credential Manager. No plaintext files.</summary>
-public sealed class WindowsArtworkKeyStore(string target = "GameShelf/SteamGridDB")
+public sealed class WindowsArtworkKeyStore(string target = "GameShelf/SteamGridDB") : IArtworkKeyStore
 {
+    public static string TargetForDataDirectory(string? directory)
+    {
+        var normal = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameShelf");
+        if (directory is null || string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)), normal, StringComparison.OrdinalIgnoreCase))
+            return "GameShelf/SteamGridDB";
+        // Diagnostic profiles must not read, replace or send the normal user's credential.
+        var identity = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)).ToUpperInvariant();
+        return "GameShelf/SteamGridDB/Profile/" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+    }
     public static bool IsValidKey(string? key) => key is { Length: >= 16 and <= 256 }
         && key.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 

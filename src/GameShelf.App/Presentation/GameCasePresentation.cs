@@ -15,6 +15,8 @@ public sealed class GameCasePresentation
         Tint.Freeze();
         Cover = cachedArtwork?.Cover?.Image ?? PreviewArtwork.Load(artworkDirectory, game.Id, "cover");
         Spine = cachedArtwork?.Spine?.Image ?? PreviewArtwork.Load(artworkDirectory, game.Id, "spine");
+        ShowSpineTitle = Spine is null || cachedArtwork?.Spine?.Selection.Origin == ArtworkOrigin.Derived;
+        IsDerivedSpine = cachedArtwork?.Spine?.Selection.Origin == ArtworkOrigin.Derived;
         CoverStretch = cachedArtwork?.Cover?.Selection.Fit == ArtworkFit.Fit ? Stretch.Uniform : Stretch.UniformToFill;
         SpineStretch = cachedArtwork?.Spine?.Selection.Fit == ArtworkFit.Fit ? Stretch.Uniform : Stretch.UniformToFill;
     }
@@ -29,6 +31,8 @@ public sealed class GameCasePresentation
     public Brush Tint { get; }
     public BitmapSource? Cover { get; }
     public BitmapSource? Spine { get; }
+    public bool ShowSpineTitle { get; }
+    public bool IsDerivedSpine { get; }
     public Stretch CoverStretch { get; }
     public Stretch SpineStretch { get; }
 }

@@ -16,7 +16,8 @@ public partial class ArtworkWindow : Window
     { public string Label => $"#{Candidate.Id} · {Candidate.Width} × {Candidate.Height} · {Candidate.Author}"; }
     private readonly ArtworkCache _cache;
     private readonly ISteamGridDbClient _client;
-    private readonly WindowsArtworkKeyStore _keys;
+    private readonly ArtworkConnection? _connection;
+    public event EventHandler? SettingsRequested;
     private CancellationTokenSource? _operation;
     private bool _ready, _closed;
     private byte[]? _previewBytes;
@@ -27,14 +28,16 @@ public partial class ArtworkWindow : Window
     private ArtworkFit Fit => FitImage.IsChecked == true ? ArtworkFit.Fit : ArtworkFit.CenterCrop;
     public event EventHandler? ArtworkChanged;
 
-    public ArtworkWindow(IReadOnlyList<GameEntry> games, ArtworkCache cache, ISteamGridDbClient client, WindowsArtworkKeyStore keys, string? gameId = null)
+    public ArtworkWindow(IReadOnlyList<GameEntry> games, ArtworkCache cache, ISteamGridDbClient client, string? gameId = null)
     {
-        _cache = cache; _client = client; _keys = keys;
+        _cache = cache; _client = client; _connection = client as ArtworkConnection;
         InitializeComponent();
         GamePicker.ItemsSource = games.Select(game => new GameItem(game)).ToArray();
         _ready = true;
         Loaded += (_, _) => { GamePicker.SelectedIndex = games.Count == 0 ? -1 : Math.Max(0, Array.FindIndex(games.ToArray(), game => game.Id == gameId)); UpdateButtons(); };
-        Closed += (_, _) => { _closed = true; _operation?.Cancel(); ApiKey.Clear(); };
+        if (_connection is not null) _connection.Changed += Connection_Changed;
+        Connection_Changed(this, EventArgs.Empty);
+        Closed += (_, _) => { _closed = true; _operation?.Cancel(); if (_connection is not null) _connection.Changed -= Connection_Changed; };
     }
 
     private async Task RunAsync(Func<CancellationToken, Task> action, string working)
@@ -47,7 +50,7 @@ public partial class ArtworkWindow : Window
         try { await action(operation.Token); }
         catch (OperationCanceledException) { if (!_closed) Status.Text = "Cancelled. Your saved artwork is retained."; }
         catch (ArtworkRequestException e) { if (!_closed) Status.Text = e.Message; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException or NotSupportedException)
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException or NotSupportedException)
         { if (!_closed) Status.Text = "The image or artwork cache could not be read or saved. Check the file format and storage permissions. Existing selections are retained."; }
         finally { _operation = null; if (!_closed) UpdateButtons(); }
     }
@@ -57,14 +60,14 @@ public partial class ArtworkWindow : Window
         if (!_ready) return;
         var idle = _operation is null;
         var hasGame = Game is not null;
-        foreach (var control in new Control[] { GamePicker, FacePicker, Matches, Candidates, ApiKey, SaveKey, ForgetKey }) control.IsEnabled = idle;
-        SearchPanel.IsEnabled = idle && hasGame && Face == ArtworkFace.Cover;
-        LoadButton.IsEnabled = idle && hasGame && Face == ArtworkFace.Cover && Matches.SelectedItem is ArtworkGame;
+        foreach (var control in new Control[] { GamePicker, FacePicker, Matches, Candidates, OpenSettings }) control.IsEnabled = idle;
+        SearchPanel.IsEnabled = idle && hasGame;
+        LoadButton.IsEnabled = idle && hasGame && Matches.SelectedItem is ArtworkGame;
         ImportButton.IsEnabled = ResetButton.IsEnabled = idle && hasGame;
         FitImage.IsEnabled = idle;
         SaveFit.IsEnabled = idle && (Face == ArtworkFace.Cover ? _saved?.Cover : _saved?.Spine) is not null;
-        UseButton.IsEnabled = idle && hasGame && Face == ArtworkFace.Cover && _previewBytes is not null && _previewCandidate is not null;
-        RefreshArtwork.IsEnabled = idle && hasGame && Face == ArtworkFace.Cover && _saved?.Cover?.Selection.ImageUrl is not null;
+        UseButton.IsEnabled = idle && hasGame && _previewBytes is not null && _previewCandidate is not null;
+        RefreshArtwork.IsEnabled = idle && hasGame && _saved?.Cover?.Selection.ImageUrl is not null;
         CancelWork.IsEnabled = !idle;
     }
 
@@ -86,16 +89,17 @@ public partial class ArtworkWindow : Window
         PreviewFace.Height = Face == ArtworkFace.Cover ? 442 : 430;
         var saved = Face == ArtworkFace.Cover ? _saved.Cover : _saved.Spine;
         ArtworkPreview.Source = saved?.Image;
+        SetSpinePreview(saved?.Selection.Origin == ArtworkOrigin.Derived);
         FitImage.IsChecked = saved?.Selection.Fit == ArtworkFit.Fit;
         ArtworkPreview.Stretch = Fit == ArtworkFit.Fit ? Stretch.Uniform : Stretch.UniformToFill;
         Attribution.Text = saved is null ? "No saved image for this face" : Describe(saved.Selection);
         Status.Text = _saved.HasError ? "Some cached artwork could not be read. Unreadable data was preserved."
-            : "Cached artwork loaded locally. Choose a local image or search for a front cover.";
+            : "Cached artwork loaded locally. Choose a local image or search for a cover. The shared connection is managed in Settings.";
     }, "Reading cached artwork…");
 
-    private static string Describe(ArtworkSelection selection) => selection.Source == "SteamGridDB"
+    private static string Describe(ArtworkSelection selection) => (selection.Origin == ArtworkOrigin.Derived ? "Derived spine · " : "") + (selection.Source == "SteamGridDB"
         ? $"SteamGridDB · grid #{selection.GridId}\nBy {selection.Author}\n{selection.ImageUrl}"
-        : "Local image · saved for this game";
+        : "Local image · saved for this game");
 
     private async void Search_Click(object sender, RoutedEventArgs e) => await RunAsync(async token =>
     {
@@ -138,7 +142,7 @@ public partial class ArtworkWindow : Window
 
     private async void Candidate_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (Candidates.SelectedItem is not CandidateItem item || Face != ArtworkFace.Cover) return;
+        if (Candidates.SelectedItem is not CandidateItem item) return;
         await RunAsync(async token =>
         {
             _previewBytes = null; _previewCandidate = null;
@@ -146,6 +150,7 @@ public partial class ArtworkWindow : Window
             var image = await Task.Run(() => ArtworkImage.Decode(bytes), token);
             token.ThrowIfCancellationRequested();
             ArtworkPreview.Source = image;
+            SetSpinePreview(Face == ArtworkFace.Spine);
             _previewBytes = bytes; _previewCandidate = item.Candidate;
             Attribution.Text = $"SteamGridDB · grid #{item.Candidate.Id}\nBy {item.Candidate.Author}\n{item.Candidate.ImageUrl}";
             Status.Text = "Preview ready. Use selected cover saves this choice; Close leaves it unchanged.";
@@ -157,10 +162,12 @@ public partial class ArtworkWindow : Window
         if (Game is null || _previewBytes is null || _previewCandidate is null) return;
         await RunAsync(async token =>
         {
-            await _cache.SaveAsync(Game.Id, ArtworkFace.Cover, _previewBytes, Fit, _previewCandidate, token);
+            // A provider cover chosen on the spine page becomes a derived spine; custom spines use local import.
+            await _cache.SaveAsync(Game.Id, ArtworkFace.Cover, _previewBytes, Fit, _previewCandidate, token, (Matches.SelectedItem as ArtworkGame)?.Id);
+            await _cache.DeriveSpineAsync(Game.Id, token);
             _saved = await _cache.LoadAsync(Game.Id, CancellationToken.None);
             ArtworkChanged?.Invoke(this, EventArgs.Empty);
-            Status.Text = "Cover saved. It will load from the cache after restart, including offline.";
+            Status.Text = "Cover and derived spine saved. Independent custom spines are retained; both faces work offline.";
         }, "Saving cover…");
     }
 
@@ -177,6 +184,7 @@ public partial class ArtworkWindow : Window
             _previewBytes = null; _previewCandidate = null;
             var saved = Face == ArtworkFace.Cover ? _saved.Cover : _saved.Spine;
             ArtworkPreview.Source = saved?.Image;
+            SetSpinePreview(saved?.Selection.Origin == ArtworkOrigin.Derived);
             Attribution.Text = "Local image · saved for this game";
             ArtworkChanged?.Invoke(this, EventArgs.Empty);
             Status.Text = "Local image saved. No network request was made.";
@@ -192,10 +200,12 @@ public partial class ArtworkWindow : Window
             var url = new Uri(selection.ImageUrl);
             var bytes = await _client.DownloadAsync(url, token);
             await _cache.SaveAsync(Game.Id, ArtworkFace.Cover, bytes, selection.Fit,
-                new(selection.GridId.Value, url, 600, 900, selection.Author ?? "Unknown"), token);
+                new(selection.GridId.Value, url, 600, 900, selection.Author ?? "Unknown"), token, selection.GameId);
             _saved = await _cache.LoadAsync(Game.Id, CancellationToken.None);
             _previewBytes = null; _previewCandidate = null;
-            ArtworkPreview.Source = _saved.Cover?.Image;
+            var refreshedFace = Face == ArtworkFace.Cover ? _saved.Cover : _saved.Spine;
+            ArtworkPreview.Source = refreshedFace?.Image;
+            SetSpinePreview(refreshedFace?.Selection.Origin == ArtworkOrigin.Derived);
             FitImage.IsChecked = selection.Fit == ArtworkFit.Fit;
             Attribution.Text = Describe(selection);
             ArtworkChanged?.Invoke(this, EventArgs.Empty);
@@ -212,22 +222,22 @@ public partial class ArtworkWindow : Window
             _saved = await _cache.LoadAsync(Game.Id, CancellationToken.None);
             _previewBytes = null; _previewCandidate = null;
             ArtworkPreview.Source = null;
+            SetSpinePreview(false);
             Attribution.Text = "No saved image for this face";
             ArtworkChanged?.Invoke(this, EventArgs.Empty);
             Status.Text = "This face was reset. Its placeholder or explicit sample image is shown on the shelf.";
         }, "Resetting artwork…");
     }
 
-    private void SaveKey_Click(object sender, RoutedEventArgs e)
+    private void Connection_Changed(object? sender, EventArgs e)
+        => ConnectionStatus.Text = _connection?.Status ?? "Uses the shared artwork connection.";
+    private void Settings_Click(object sender, RoutedEventArgs e) => SettingsRequested?.Invoke(this, EventArgs.Empty);
+    private void SetSpinePreview(bool derived)
     {
-        try { _keys.Save(ApiKey.Password); KeyStatus.Text = "API key saved in Windows Credential Manager."; }
-        catch (ArtworkRequestException exception) { KeyStatus.Text = exception.Message; }
-        finally { ApiKey.Clear(); }
-    }
-    private void ForgetKey_Click(object sender, RoutedEventArgs e)
-    {
-        try { _keys.Remove(); ApiKey.Clear(); KeyStatus.Text = "API key removed. Cached and local images remain available."; }
-        catch (ArtworkRequestException exception) { KeyStatus.Text = exception.Message; }
+        var show = Face == ArtworkFace.Spine && derived;
+        SpineShade.Visibility = SpinePreviewTitle.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        SpinePreviewTitle.Text = Game?.Title;
+        UseButton.Content = Face == ArtworkFace.Spine ? "Use cover and derived spine" : "Use selected cover";
     }
     private void Fit_Changed(object sender, RoutedEventArgs e)
     { if (_ready) ArtworkPreview.Stretch = Fit == ArtworkFit.Fit ? Stretch.Uniform : Stretch.UniformToFill; }

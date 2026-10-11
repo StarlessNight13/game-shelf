@@ -20,6 +20,8 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--check-credential", var target])
+            return new WindowsArtworkKeyStore(target).Read() == TestKey ? 0 : 1;
         if (args is ["--prepare-capture", var directory])
         {
             PrepareCaptureAsync(directory).GetAwaiter().GetResult();
@@ -37,9 +39,12 @@ internal static class Program
             {
                 await CheckHttpAsync();
                 await CheckCacheAsync(root);
-                CheckCredentials();
+                await CheckCredentialsAsync();
+                CheckMatching();
+                await CheckAutomaticAsync(root);
+                await CheckSettingsConnectionAsync(root);
                 await CheckPickerAsync(root);
-                Console.WriteLine("Artwork HTTP, bounds, cancellation, cache/offline, credentials and picker checks passed.");
+                Console.WriteLine("Artwork HTTP, matching/ranking, automatic jobs, shared credentials/restart, manual priority, suspension, cache/offline and picker checks passed.");
             }
             catch (Exception exception) { Console.Error.WriteLine(exception.GetType().Name + ": " + exception.Message); exitCode = 1; }
             finally { Directory.Delete(root, true); app.Shutdown(exitCode); }
@@ -153,7 +158,163 @@ internal static class Program
         await ExpectAsync<InvalidDataException>(() => Task.Run(() => ArtworkImage.Decode([137, 80, 78, 71, 13, 10, 26, 10, 0])));
     }
 
-    private static void CheckCredentials()
+    private static void CheckMatching()
+    {
+        Check(ArtworkMatcher.Match("Portal™: 2", [new(1, "Portal 2")])?.Id == 1, "Normalized exact match failed.");
+        Check(ArtworkMatcher.Match("Portal 2", [new(1, "Portal"), new(2, "Portal 3")]) is null, "Sequel identity lost.");
+        Check(ArtworkMatcher.Match("A long adventurous game", [new(1, "A long adventurou game")])?.Id == 1, "Confident spelling correction failed.");
+        Check(ArtworkMatcher.Match("A long adventurous game", [new(1, "A long adventurou game"), new(2, "A long adventurous gam")]) is null, "Close fuzzy tie must need review.");
+        Check(ArtworkMatcher.Match("Portal", [new(1, "Portal"), new(2, "PORTAL")]) is null, "Duplicate exact names must need review.");
+        Check(ArtworkMatcher.Match("An adventurous game edition", [new(1, "An adventurous game")]) is null, "Edition distinction lost.");
+        var ranked = ArtworkMatcher.Rank([new(3, ImageUrl, 600, 900, "a", 100), new(2, ImageUrl, 600, 900, "a", 100), new(1, ImageUrl, 342, 482, "a", 1000)]).ToArray();
+        Check(ranked.Select(c => c.Id).SequenceEqual([2, 3, 1]), "Cover ratio/score/stable ranking failed.");
+    }
+
+    private sealed class FixtureKeys : IArtworkKeyStore
+    {
+        public string? Key { get; private set; }
+        public bool FailSave { get; set; }
+        public string? Read() => Key;
+        public void Save(string key) { if (FailSave) throw new ArtworkRequestException("Owned credential failure."); Key = key; }
+        public void Remove() => Key = null;
+    }
+    private static async Task WaitUntilAsync(Func<bool> ready, string message)
+    {
+        for (var i = 0; i < 400; i++) { if (ready()) return; await Task.Delay(15); }
+        throw new TimeoutException(message);
+    }
+    private static async Task CheckAutomaticAsync(string root)
+    {
+        var bytes = CreateImage(600, 900, 4);
+        var keys = new FixtureKeys();
+        var handler = new FixtureHandler();
+        var downloads = 0; var searches = 0; var lookups = 0; var active = 0; var peak = 0;
+        handler.Respond = async (request, token) =>
+        {
+            active++; peak = Math.Max(peak, active);
+            try
+            {
+                await Task.Delay(15, token);
+                var path = request.RequestUri!.AbsolutePath;
+                if (request.RequestUri.Host == ImageUrl.Host) { downloads++; return Image(bytes); }
+                Check(request.Headers.Authorization?.Parameter == keys.Read(), "Shared credential not used.");
+                if (path.Contains("games/steam")) { lookups++; return Json("{\"success\":true,\"data\":{\"id\":12,\"name\":\"Provider identity title\"}}"); }
+                if (path.Contains("autocomplete"))
+                {
+                    searches++;
+                    var name = Uri.UnescapeDataString(path.Split('/')[^1]);
+                    return name == "Ambiguous" ? Json("{\"success\":true,\"data\":[{\"id\":1,\"name\":\"Ambiguous\"},{\"id\":2,\"name\":\"Ambiguous\"}]}")
+                        : Json(JsonSerializer.Serialize(new { success = true, data = new[] { new { id = 12, name } } }));
+                }
+                return Json("{\"success\":true,\"data\":[{\"id\":1,\"width\":600,\"height\":900,\"score\":100,\"url\":\"https://cdn2.steamgriddb.com/grid/fixture.png\",\"mime\":\"image/png\",\"type\":\"static\",\"author\":{\"name\":\"Owned author\"}}]}");
+            }
+            finally { active--; }
+        };
+        using var http = new HttpClient(handler);
+        using var connection = new ArtworkConnection(keys, new SteamGridDbClient(http, keys.Read));
+        var cache = new ArtworkCache(Path.Combine(root, "automatic"));
+        using var queue = new AutomaticArtworkQueue(cache, connection);
+        GameEntry[] games = [new("steam-fixture", "Original discovered title", "Steam", "#000000", Installation: new("steam", "123", "unused", InstallationState.Installed)),
+            new("manual-fixture", "Manual title", "Manual", "#000000"), new("ambiguous-fixture", "Ambiguous", "Manual", "#000000"),
+            new("inert-demo", "Demo", "Demo", "#000000", IsDemo: true)];
+        connection.Changed += (_, _) => queue.SetEnabled(connection.CanRequest);
+        queue.SetLibrary(games); queue.SetSuspended(false);
+        await connection.SaveAsync(TestKey);
+        await WaitUntilAsync(() => !queue.IsRunning && queue.Results.All(r => r.State != "Queued"), "Automatic batch did not complete.");
+        Check(downloads == 2 && lookups == 1 && peak <= 2, "Automatic identity/bounded transport failed.");
+        Check(queue.Results.Single(r => r.GameId == "ambiguous-fixture").State == "Needs review" && queue.Results.Count == 3, "Ambiguity/demo handling failed.");
+        var saved = await cache.LoadAsync("steam-fixture");
+        Check(saved is { Cover.Selection.Origin: ArtworkOrigin.Automatic, Spine.Selection.Origin: ArtworkOrigin.Derived }
+            && saved.Cover.Selection.GameId == 12 && new GameCasePresentation(games[0], cachedArtwork: saved).ShowSpineTitle, "Automatic origins/derived title missing.");
+        queue.Retry(); queue.Retry();
+        await WaitUntilAsync(() => !queue.IsRunning, "Cached retry did not finish.");
+        Check(downloads == 2, "Cached retry duplicated downloads.");
+        using (var reopened = new ArtworkConnection(keys, new SteamGridDbClient(http, keys.Read)))
+            Check(reopened.HasKey && reopened.Status.StartsWith("Saved"), "Saved connection lost on recreation.");
+        // A manual cover committed while an automatic download was in flight must win the atomic commit.
+        await cache.SaveAsync("race", ArtworkFace.Cover, bytes, ArtworkFit.Fit);
+        Check(!await cache.SaveAutomaticAsync("race", CreateImage(600, 900, 5), new(1, ImageUrl, 600, 900, "author"), 12), "Automatic save overwrote manual cover.");
+        await cache.SaveAsync("race", ArtworkFace.Spine, CreateImage(100, 860, 6), ArtworkFit.Fit);
+        var manualSpine = (await cache.LoadAsync("race")).Spine!.Selection;
+        await cache.SaveAsync("race", ArtworkFace.Cover, CreateImage(600, 900, 7), ArtworkFit.CenterCrop);
+        Check((await cache.LoadAsync("race")).Spine!.Selection == manualSpine, "Manual spine was replaced.");
+        await cache.SaveAsync("derived", ArtworkFace.Cover, bytes, ArtworkFit.Fit);
+        await cache.SaveAsync("derived", ArtworkFace.Cover, CreateImage(600, 900, 7), ArtworkFit.CenterCrop);
+        var derived = await cache.LoadAsync("derived");
+        Check(derived.Cover!.Selection.Blob == derived.Spine!.Selection.Blob, "Derived spine did not track its cover.");
+        // Protected newer metadata must remain untouched by both automatic commits and queue retries.
+        await cache.SaveAsync("protected", ArtworkFace.Cover, bytes, ArtworkFit.Fit);
+        var protectedFile = Path.Combine(root, "automatic", Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes("protected"))), "selection.json");
+        var protectedJson = File.ReadAllText(protectedFile).Replace("\"Version\":1", "\"Version\":9"); File.WriteAllText(protectedFile, protectedJson);
+        await ExpectAsync<InvalidDataException>(() => cache.SaveAutomaticAsync("protected", bytes, new(1, ImageUrl, 600, 900, "author"), 12));
+        Check(File.ReadAllText(protectedFile) == protectedJson && (await cache.LoadAsync("protected")).HasError, "Newer cache was replaced.");
+        connection.Remove();
+        Check(!connection.HasKey && (await cache.LoadAsync("steam-fixture")).Cover is not null, "Key removal discarded art.");
+        keys.FailSave = true;
+        await ExpectAsync<ArtworkRequestException>(() => connection.SaveAsync(TestKey));
+        Check(!connection.HasKey && !connection.CanRequest, "Failed credential save claimed connection success.");
+        keys.FailSave = false;
+        handler.Respond = (_, _) => throw new HttpRequestException("Offline fixture");
+        await connection.SaveAsync(TestKey);
+        Check(keys.Read() == TestKey && connection.HasKey && !connection.CanRequest, "Offline check discarded saved credential.");
+        handler.Respond = (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        var before = handler.Count;
+        await connection.TestAsync();
+        Check(!connection.CanRequest && handler.Count == before + 1, "Rejected key not stopped.");
+        await ExpectAsync<ArtworkRequestException>(() => connection.SearchAsync("blocked"));
+        Check(handler.Count == before + 1, "Rejected connection kept sending requests.");
+        // Pause cancels an unfinished request and requeues it. Resume and retry stay bounded.
+        handler.Respond = async (request, token) => { await Task.Delay(Timeout.Infinite, token); return Json("{}"); };
+        keys.Save(TestKey);
+        using var resumed = new ArtworkConnection(keys, new SteamGridDbClient(http, keys.Read));
+        using var pausedQueue = new AutomaticArtworkQueue(cache, resumed);
+        pausedQueue.SetLibrary([new("pause", "Paused title", "Manual", "#000000")]); pausedQueue.SetEnabled(true); pausedQueue.SetSuspended(false);
+        await WaitUntilAsync(() => active == 0 && pausedQueue.Results.Any(r => r.State == "Fetching"), "Pause fixture did not start.");
+        pausedQueue.SetSuspended(true);
+        await WaitUntilAsync(() => !pausedQueue.IsRunning, "Fullscreen suspension did not cancel requests.");
+        Check(pausedQueue.Results.Single().State == "Queued" && (await cache.LoadAsync("pause")).Cover is null, "Pause lost pending game or saved partial art.");
+        handler.Respond = (request, _) => Task.FromResult(request.RequestUri!.Host == ImageUrl.Host ? Image(bytes)
+            : request.RequestUri.AbsolutePath.Contains("autocomplete") ? Json("{\"success\":true,\"data\":[{\"id\":12,\"name\":\"Paused title\"}]}")
+            : Json("{\"success\":true,\"data\":[{\"id\":1,\"width\":600,\"height\":900,\"url\":\"https://cdn2.steamgriddb.com/grid/fixture.png\"}]}"));
+        pausedQueue.SetSuspended(false);
+        await WaitUntilAsync(() => !pausedQueue.IsRunning, "Suspended work did not resume.");
+        Check((await cache.LoadAsync("pause")) is { Cover: not null, Spine: not null }, "Resume did not fill both faces.");
+        pausedQueue.SetSuspended(true); pausedQueue.Retry();
+        pausedQueue.Cancel(); pausedQueue.SetSuspended(false);
+        Check(pausedQueue.Results.Single().State == "Cancelled" && !pausedQueue.IsRunning, "Explicit cancel restarted on resume.");
+    }
+
+    private sealed class FixtureStartup : GameShelf.App.Background.ILogonStartup
+    {
+        public bool IsEnabled => false;
+        public void SetEnabled(bool enabled) { }
+    }
+    private static async Task CheckSettingsConnectionAsync(string root)
+    {
+        var keys = new FixtureKeys();
+        var handler = new FixtureHandler { Respond = (_, _) => Task.FromResult(Json("{\"success\":true,\"data\":[]}")) };
+        using var http = new HttpClient(handler);
+        using var connection = new ArtworkConnection(keys, new SteamGridDbClient(http, keys.Read));
+        var session = new GameShelf.App.Settings.SettingsSession(new GameShelf.Core.Settings.JsonSettingsStore(Path.Combine(root, "artwork-settings.json")), new FixtureStartup());
+        await session.LoadAsync();
+        var dialog = new GameShelf.App.Settings.SettingsWindow(session, [], [], () => Task.CompletedTask, connection, artworkPage: true);
+        dialog.Show();
+        try
+        {
+            ((PasswordBox)dialog.FindName("ApiKey")).Password = TestKey;
+            ((Button)dialog.FindName("SaveKey")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitUntilAsync(() => ((Button)dialog.FindName("SaveKey")).IsEnabled, "Settings key save did not finish.");
+            Check(connection.CanRequest && ((PasswordBox)dialog.FindName("ApiKey")).Password.Length == 0, "Settings did not persist/test/clear key entry.");
+            Check(!File.Exists(Path.Combine(root, "artwork-settings.json")), "Saving a credential wrote preferences or secret JSON.");
+        }
+        finally { dialog.Close(); }
+        var reopened = new GameShelf.App.Settings.SettingsWindow(session, [], [], () => Task.CompletedTask, connection, artworkPage: true);
+        reopened.Show();
+        try { Check(((TextBlock)reopened.FindName("ConnectionStatus")).Text.Contains("Connected"), "Settings reopen lost the shared connection status."); }
+        finally { reopened.Close(); }
+    }
+
+    private static async Task CheckCredentialsAsync()
     {
         var target = "GameShelf/Tests/" + Guid.NewGuid().ToString("N");
         var keys = new WindowsArtworkKeyStore(target);
@@ -162,6 +323,13 @@ internal static class Program
             Check(keys.Read() is null, "New credential should be absent.");
             keys.Save(TestKey);
             Check(new WindowsArtworkKeyStore(target).Read() == TestKey, "Windows credential roundtrip failed.");
+            var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "GameShelf.Artwork.SmokeTests.exe")) { UseShellExecute = false, CreateNoWindow = true };
+            start.ArgumentList.Add("--check-credential"); start.ArgumentList.Add(target);
+            using var restarted = System.Diagnostics.Process.Start(start)!;
+            await restarted.WaitForExitAsync();
+            Check(restarted.ExitCode == 0, "A fresh process could not reuse the saved credential.");
+            Check(WindowsArtworkKeyStore.TargetForDataDirectory(null) == "GameShelf/SteamGridDB"
+                && WindowsArtworkKeyStore.TargetForDataDirectory(Path.GetTempPath()) != "GameShelf/SteamGridDB", "Normal credential target or diagnostic isolation changed.");
             keys.Remove();
             Check(keys.Read() is null, "Credential deletion failed.");
         }
@@ -176,7 +344,9 @@ internal static class Program
         using var http = new HttpClient(handler);
         var cache = new ArtworkCache(Path.Combine(root, "picker"));
         var game = new GameEntry("fixture", "OWNED FIXTURE", "TEST", "#365C70", IsDemo: true);
-        var window = new ArtworkWindow([game], cache, new SteamGridDbClient(http, () => TestKey), new WindowsArtworkKeyStore("GameShelf/Tests/unused"));
+        var keys = new FixtureKeys(); keys.Save(TestKey);
+        using var connection = new ArtworkConnection(keys, new SteamGridDbClient(http, keys.Read));
+        var window = new ArtworkWindow([game], cache, connection);
         var changes = 0;
         window.ArtworkChanged += (_, _) => changes++;
         window.Show();
@@ -203,6 +373,12 @@ internal static class Program
             Check(saved.Cover is not null && saved.Cover.Selection.Fit == ArtworkFit.Fit && changes == 1, "Picker save failed.");
             var presentation = new GameCasePresentation(game, cachedArtwork: saved);
             Check(presentation.Cover is not null && presentation.CoverStretch == Stretch.Uniform, "Presentation lost cached image/fit.");
+            ((ComboBox)window.FindName("FacePicker")).SelectedIndex = 1; await ReadyAsync(window);
+            Check(((TextBlock)window.FindName("SpinePreviewTitle")).Visibility == Visibility.Visible
+                && window.FindName("ApiKey") is null, "Derived spine preview or credential-free editor failed.");
+            Click(window, "SearchButton"); await ReadyAsync(window);
+            Check(((ListBox)window.FindName("Matches")).Items.Count == 1, "Spine workflow could not reuse the shared key.");
+            ((ComboBox)window.FindName("FacePicker")).SelectedIndex = 0; await ReadyAsync(window);
             Click(window, "RefreshArtwork"); await ReadyAsync(window);
             Check(changes == 2, "Picker refresh failed.");
             Click(window, "ResetButton"); await ReadyAsync(window);
@@ -246,7 +422,7 @@ internal static class Program
         for (var i = 1; i <= 8; i++)
         {
             await cache.SaveAsync($"demo-{i:00}", ArtworkFace.Cover, CreateImage(600, 900, i), ArtworkFit.CenterCrop);
-            await cache.SaveAsync($"demo-{i:00}", ArtworkFace.Spine, CreateImage(100, 860, i), ArtworkFit.CenterCrop);
+            if (i != 1) await cache.SaveAsync($"demo-{i:00}", ArtworkFace.Spine, CreateImage(100, 860, i), ArtworkFit.CenterCrop);
         }
     }
 

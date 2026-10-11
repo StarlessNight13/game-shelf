@@ -51,6 +51,13 @@
             <Grid x:Name="SpineFace" Width="48" HorizontalAlignment="Center">
               <Border Background="{Binding Tint}"/>
               <Image Source="{Binding Spine}" Stretch="{Binding SpineStretch}"/>
+              <Border Background="#BD101216">
+                <Border.Style>
+                  <Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers><DataTrigger Binding="{Binding IsDerivedSpine}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                  </Style>
+                </Border.Style>
+              </Border>
               <TextBlock x:Name="SpineTitle" Text="{Binding Title}" Foreground="#F2F0E9"
                          FontFamily="Segoe UI" FontWeight="Bold" FontSize="19"
                          TextTrimming="CharacterEllipsis" MaxWidth="360"
@@ -59,7 +66,7 @@
                   <Style TargetType="TextBlock">
                     <Setter Property="Visibility" Value="Collapsed"/>
                     <Style.Triggers>
-                      <DataTrigger Binding="{Binding Spine}" Value="{x:Null}">
+                      <DataTrigger Binding="{Binding ShowSpineTitle}" Value="True">
                         <Setter Property="Visibility" Value="Visible"/>
                       </DataTrigger>
                     </Style.Triggers>

@@ -19,19 +19,13 @@
                   AutomationProperties.Name="Artwork face">
           <ComboBoxItem Content="Front cover"/><ComboBoxItem Content="Spine"/>
         </ComboBox>
-        <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" Text="Spines use separate local images; covers stay on the front face."/>
+        <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" Text="Choose a cover for both faces, or import a custom spine."/>
       </DockPanel>
     </StackPanel>
-    <Expander Grid.Row="1" Header="SteamGridDB API key" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,10">
-      <StackPanel Margin="0,8,0,0">
-        <DockPanel>
-          <Button x:Name="ForgetKey" DockPanel.Dock="Right" Content="Remove key" Click="ForgetKey_Click" Padding="10,4" Margin="8,0,0,0"/>
-          <Button x:Name="SaveKey" DockPanel.Dock="Right" Content="Save key" Click="SaveKey_Click" Padding="10,4" Margin="8,0,0,0"/>
-          <PasswordBox x:Name="ApiKey" MaxLength="256" AutomationProperties.Name="SteamGridDB API key"/>
-        </DockPanel>
-        <TextBlock x:Name="KeyStatus" Text="Get your key at steamgriddb.com/profile/preferences. It is saved in Windows Credential Manager." TextWrapping="Wrap" Margin="0,6,0,0"/>
-      </StackPanel>
-    </Expander>
+    <DockPanel Grid.Row="1" Margin="0,0,0,10">
+      <Button x:Name="OpenSettings" DockPanel.Dock="Right" Content="Open Settings…" Click="Settings_Click" Margin="8,0,0,0" Padding="10,4"/>
+      <TextBlock x:Name="ConnectionStatus" VerticalAlignment="Center" TextWrapping="Wrap"/>
+    </DockPanel>
     <Grid x:Name="SearchPanel" Grid.Row="2" Margin="0,0,0,10">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <TextBox x:Name="SearchTerm" MaxLength="200" AutomationProperties.Name="SteamGridDB game title"/>
@@ -53,7 +47,12 @@
         </Grid.RowDefinitions>
         <Viewbox Grid.Row="0" Stretch="Uniform">
           <Border x:Name="PreviewFace" Width="294" Height="442" Background="#17191D" ClipToBounds="True">
-            <Image x:Name="ArtworkPreview" Stretch="UniformToFill"/>
+            <Grid><Image x:Name="ArtworkPreview" Stretch="UniformToFill"/>
+              <Border x:Name="SpineShade" Background="#BD101216" Visibility="Collapsed"/>
+              <TextBlock x:Name="SpinePreviewTitle" Foreground="#F2F0E9" FontSize="19" FontWeight="Bold" TextTrimming="CharacterEllipsis" MaxWidth="360" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                <TextBlock.LayoutTransform><RotateTransform Angle="-90"/></TextBlock.LayoutTransform>
+              </TextBlock>
+            </Grid>
           </Border>
         </Viewbox>
         <TextBlock Grid.Row="1" x:Name="Attribution" Text="No image selected" TextWrapping="Wrap" MaxHeight="60" TextTrimming="CharacterEllipsis" Margin="0,8,0,0"/>
@@ -69,7 +68,7 @@
       <Button x:Name="CancelWork" Content="Cancel" Click="Cancel_Click" Padding="10,5" IsEnabled="False" Margin="0,0,8,0"/>
       <Button Content="Close" Click="Close_Click" Padding="10,5"/>
     </WrapPanel>
-    <TextBlock Grid.Row="5" x:Name="Status" Text="Cached images work offline. Search and refresh contact SteamGridDB only when requested."
+    <TextBlock Grid.Row="5" x:Name="Status" Text="Cached images work offline. Manage the shared connection and automatic fetching in Settings."
                TextWrapping="Wrap" MinHeight="36" AutomationProperties.LiveSetting="Polite"/>
   </Grid>
 </Window>
