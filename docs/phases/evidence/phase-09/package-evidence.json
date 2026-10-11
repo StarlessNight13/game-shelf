@@ -1,0 +1,22 @@
+{
+    "osVersion":  "10.0.26200.0",
+    "sourceCommit":  "35e4c7318155fd168f7e5a9c4804a3875e1f0e8e",
+    "sourceDirty":  false,
+    "version":  "0.1.0-preview.1",
+    "archiveSha256":  "572c99aba1bc70b04e12407a9d1df74381bcc38b6ab1974bd3d6012d7b7a6b8d",
+    "files":  409,
+    "frameworks":  [
+                       {
+                           "name":  "Microsoft.NETCore.App",
+                           "version":  "10.0.12"
+                       },
+                       {
+                           "name":  "Microsoft.WindowsDesktop.App",
+                           "version":  "10.0.12"
+                       }
+                   ],
+    "integrityAndRejectionPassed":  true,
+    "packagedStartupExitAndPreferencesPassed":  true,
+    "bundledRuntimeObserved":  true,
+    "cleanMachineAcceptance":  false
+}

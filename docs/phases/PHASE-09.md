@@ -1,7 +1,7 @@
 # Phase 9 proposal — Central settings and automatic artwork
 
-**Status:** Approved by the user's “start working”; implementation in progress.
-**Inspected baseline:** `57cde4e`, on `phase-08/shelf-menu`; Phase 8 PR #8 remains open. Phase 9 uses `phase-09/settings-artwork` and a PR stacked on Phase 8 under the user's explicit continuation approval. This does not claim Phase 8 has been reviewed or merged. Keep one reviewer-ready PR for this phase and small commits within it.
+**Status:** Approved by the user's “start working”; implemented and validated on Windows 11 at 100%. Reviewer acceptance and the live-account/platform matrix remain pending.
+**Inspected baseline:** `57cde4e`, on `phase-08/shelf-menu`; Phase 8 PR #8 was open when implementation began. Phase 9 uses `phase-09/settings-artwork` under the user's explicit continuation approval. PR #8 merged as `7374247` during validation; Phase 9 was then moved onto `main`. Its Phase 8 tree is identical to the inspected baseline. Merge does not imply final visual/platform acceptance. Keep one reviewer-ready PR for this phase and small commits within it.
 
 ## Refined request
 
@@ -92,3 +92,43 @@ Use one WPF Fluent dialog with category navigation, reusable page controls and a
 Matching can confuse similarly named games; confidence rules and manual correction are required. Derived spines need visual review for legibility and fidelity. Background work can contend with manual edits or fullscreen transitions; cancellation, origin tracking and serialized commits must preserve prior choices. Credential Manager can fail independently of JSON settings, so settings/key state must report partial failure honestly. Settings refactoring must preserve hidden-desktop/tray access, unavailable-display fallback and fixed footer actions. Provider fields/limits and cache compatibility need verified contracts.
 
 Keep the existing credential target and prefer additive preference/cache metadata with validated backwards-compatible reads. Preserve artwork/settings metadata before any necessary version migration. Roll back the Phase 9 commits to the approved Phase 8 baseline; keep the credential and image blobs, and use a compatible metadata backup if an older build cannot read new origin fields. Do not delete user artwork or register/change startup as part of migration or rollback.
+
+## Implementation and native evidence (2026-10-11)
+
+PR [#9](https://github.com/StarlessNight13/game-shelf/pull/9) targets `main` after PR #8 merged. Native implementation/capture evidence below was collected from pre-rebase implementation `5ebd409`; documentation/capture navigation followed in `35e4c73` and `a3e7120`. Moving onto the identical Phase 8 tree changes commit history, not application source. PR #9 and final visual/platform acceptance remain pending.
+
+`ArtworkConnection` owns the shared credential/transport lifetime. Settings displays its saved state and clears secret input. A rejected connection prevents subsequent online requests; replacement/removal cancels old requests. The normal target remains `GameShelf/SteamGridDB`. Alternate data folders now use a stable hashed profile target, preventing diagnostic fixtures from reading, replacing or sending the normal credential. No existing normal-profile key is migrated or removed.
+
+`AutomaticArtworkQueue` processes the complete discovered real library, before visibility/display-title projection. It uses two workers and the transport's shared two-request gate, conservative matching, at most three ranked image attempts, atomic cache commits and explicit review/failure states. Fullscreen suspension requeues unfinished work; explicit cancellation stays cancelled on resume. It has no periodic timer. UI-only metadata/order/visibility changes do not trigger another network batch. Existing cover/spine selections default to manual origin; additive origin/game-ID metadata stays at cache version 1 and is readable by the prior build. Derived faces share the cover blob and receive an app-rendered title/darkening layer; replacing the cover updates them. Independent manual spines are retained.
+
+### Validation
+
+- Native Windows 11 `10.0.26200`, SDK `10.0.401`, 1920 × 1080 display, 1920 × 1032 work area, 96 DPI. `scripts/Test-Windows.ps1` passed restore, Release build (zero warnings/errors) and all seven suites on implementation `5ebd409`.
+- Artwork fixtures cover exact Steam identity, normalized/fuzzy title confidence, sequel/edition distinctions, ties, deterministic cover ranking, synthetic authenticated requests, two-operation transport bounds, deduplication, cached retries, automatic/derived origins, manual-priority commits and spine independence. Offline saved-key validation retains the credential; rejected authentication stops requests. Existing bounded image/JSON, malformed data, cancellation and Retry-After fixtures remain passing.
+- Actual isolated Windows Credential Manager save/read/remove passed, including a fresh child process reading the same synthetic credential. WPF Settings saves/tests/clears key input and retains shared status on reopen. Both per-game face workflows reuse the same connection without credential controls.
+- Newer/corrupt cache metadata is preserved. The newer-version fixture found a pre-existing uncaught `InvalidDataException`; cache fallback and editor error handling now include it. Automatic jobs report unreadable caches for review.
+- [Interaction evidence](evidence/phase-09/interaction-evidence.json): twelve alternating 20 ms pointer sweeps, stationary hover, first/last case, keyboard focus/Tab, exactly four quick actions, metadata edits, order/remove/restore and fresh-process persistence pass on the actual desktop. The helper explicitly retains its `--preview` session override when saving unrelated preferences.
+- [Settings/tray evidence](evidence/phase-09/settings-evidence.json): all four categories, minimum-size footer, saved placement/order/visibility, restart, desktop round trip, duplicate activation, hidden refresh, logon-style mode restoration, empty-shelf controls and physical exit pass. No startup entry is enabled by these checks.
+- [Desktop movement evidence](evidence/phase-09/movement-evidence.json): default locking, the relocated Fluent setting, all four work-area edge stops, immediate reversal, release/relock and fresh-process enabled movement pass. [Setting](evidence/phase-09/movement-setting.png), [edge stop](evidence/phase-09/movement-edge.png).
+- [Widget evidence](evidence/phase-09/widget-evidence.json): fresh desktop startup, ordinary-window coverage/input, fullscreen pause while another window takes foreground, resume without activation/placement changes, duplicate activation during pause and startup behind fullscreen pass. [Idle](evidence/phase-09/after-desktop-idle.png), [ordinary window](evidence/phase-09/after-ordinary-window.png), [paused](evidence/phase-09/after-fullscreen-paused.png), [resumed](evidence/phase-09/after-resumed.png). Short 10-second CPU samples are diagnostic observations, not performance guarantees.
+- [Artwork evidence](evidence/phase-09/artwork-evidence.json): owned local fixtures show cached cover and derived-spine previews through Settings; no provider requests or normal-profile credential changes occur.
+- [Local extracted-package evidence](evidence/phase-09/package-evidence.json): source `35e4c73` (pre-rebase), clean provenance, 409-file inventory, ZIP SHA-256 `572c99aba1bc70b04e12407a9d1df74381bcc38b6ab1974bd3d6012d7b7a6b8d`, tamper rejection, bundled .NET/Desktop Runtime `10.0.12`, default/saved-order startup and full exit pass. This uses the existing developer host, not a clean machine.
+- [Windows CI on `5ebd409`](https://github.com/StarlessNight13/game-shelf/actions/runs/38119336906) passed all suites, self-contained x64 publish, extracted-package checks and artifact retention.
+
+### Before/after comparison
+
+| Surface | Before (`57cde4e`) | After |
+| --- | --- | --- |
+| Shelf controls | [Full utility menu](evidence/phase-09/before-menu.png) | [Four quick actions](evidence/phase-09/quick-menu.png) |
+| Settings | [Single scrolling page](evidence/phase-09/before-settings.png) | [General](evidence/phase-09/settings-dialog.png), [Shelf layout](evidence/phase-09/settings-shelf.png), [Library & sources](evidence/phase-09/settings-library.png), [Artwork](evidence/phase-09/settings-artwork.png), [minimum-size footer](evidence/phase-09/settings-minimum.png) |
+| Artwork editor | [Repeated key expander](evidence/phase-09/before-artwork.png) | [Cover editor](evidence/phase-09/cached-artwork-picker.png), [derived-spine editor](evidence/phase-09/cached-artwork-spine.png) |
+| Packed/expanded cases | Phase 8 geometry | [Owned idle fixtures](evidence/phase-09/cached-idle.png), [front cover](evidence/phase-09/cached-hover.png) |
+
+The reference frame was inspected alongside these actual Windows captures. Resting 50 × 430 spines, 294 × 442 expanded covers, 2 px gaps, 8 px lift, alignment and 240 ms transition are preserved. Utility controls retain the built-in WPF Fluent dark theme. Derived text is legible over the dimmed cover background. The reference uses individual game spine artwork/logos; the generic derived title treatment and synthetic gradients do not reproduce that typography/palette. Synthetic images establish behavior only and do not close final visual acceptance. Reference wallpaper/video/game artwork is not redistributed.
+
+### Remaining acceptance
+
+- [ ] Live SteamGridDB account/API and real-library best-match review, including edition ambiguity, offline transitions and provider throttling. Fixtures are not live provider validation; no real key is exported or placed in the repository.
+- [ ] Windows 10, actual 125%/150% and mixed DPI, secondary/negative-origin monitors, high contrast, exclusive graphics games and actual Explorer/power/logon lifecycle.
+- [ ] Authentic/custom spine visual review and the earlier release/clean-machine gates. Orientation remains the existing horizontal reference layout, as approved; no nonfunctional selector is added.
+- [ ] Reviewer acceptance before further dependent phases.
