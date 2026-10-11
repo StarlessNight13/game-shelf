@@ -18,7 +18,9 @@ public partial class GameCase : Button
 
     private FrameworkElement? _coverFace;
     private FrameworkElement? _spineFace;
+    private ContentPresenter? _itemContainer;
     private bool _expanded;
+    private int _appliedLayer;
     private int _animationVersion;
     private Border? _launchRing, _launchPanel, _launchSweep;
     private FrameworkElement? _launchTrack;
@@ -29,6 +31,7 @@ public partial class GameCase : Button
     {
         InitializeComponent();
         Margin = new Thickness(0, 0, ShelfMetrics.Gap, 0);
+        Height = ShelfMetrics.CaseHeight;
         UpdateGeometry();
         IsVisibleChanged += (_, _) => UpdateLaunchVisual();
         Unloaded += (_, _) => StopLaunchAnimation();
@@ -71,6 +74,19 @@ public partial class GameCase : Button
         if (_launchSweep is not null) _launchSweep.RenderTransform = new TranslateTransform();
         UpdateGeometry();
         UpdateLaunchVisual();
+    }
+
+    protected override void OnVisualParentChanged(DependencyObject oldParent)
+    {
+        base.OnVisualParentChanged(oldParent);
+
+        // ItemsControl layers the ContentPresenter, so cache it instead of walking the visual tree per frame.
+        if (oldParent is ContentPresenter oldContainer && Panel.GetZIndex(oldContainer) != 0)
+            Panel.SetZIndex(oldContainer, 0);
+
+        _itemContainer = VisualTreeHelper.GetParent(this) as ContentPresenter;
+        if (_itemContainer is not null && Panel.GetZIndex(_itemContainer) != _appliedLayer)
+            Panel.SetZIndex(_itemContainer, _appliedLayer);
     }
 
     private void StopLaunchAnimation()
@@ -175,13 +191,14 @@ public partial class GameCase : Button
     {
         var progress = Math.Clamp(Expansion, 0, 1);
         Width = ShelfMetrics.SpineWidth + (ShelfMetrics.CoverWidth - ShelfMetrics.SpineWidth) * progress;
-        Height = ShelfMetrics.CaseHeight;
         if (_coverFace is not null) _coverFace.Opacity = progress;
         if (_spineFace is not null) _spineFace.Opacity = 1 - progress;
         var layer = progress > 0 ? 1 : 0;
+        if (_appliedLayer == layer) return;
+
+        _appliedLayer = layer;
         Panel.SetZIndex(this, layer);
-        // ItemsControl arranges ContentPresenters, so layer the item container as well.
-        if (VisualTreeHelper.GetParent(this) is ContentPresenter container)
-            Panel.SetZIndex(container, layer);
+        if (_itemContainer is not null && Panel.GetZIndex(_itemContainer) != layer)
+            Panel.SetZIndex(_itemContainer, layer);
     }
 }

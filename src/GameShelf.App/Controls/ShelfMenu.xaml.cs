@@ -17,6 +17,8 @@ public partial class ShelfMenu : UserControl
 
     private bool _hovered, _expanded;
     private bool _suspended;
+    private bool _menuFaceVisible, _menuFaceInteractive;
+    private int _appliedLayer;
     private int _popupCount;
     private int _animationVersion;
     private readonly HashSet<ComboBox> _pickers = [];
@@ -26,6 +28,7 @@ public partial class ShelfMenu : UserControl
         InitializeComponent();
         IsMouseCaptureWithinChanged += (_, _) => UpdateExpansion();
         Margin = new Thickness(0, 0, ShelfMetrics.Gap, 0);
+        Height = ShelfMetrics.CaseHeight;
         Loaded += (_, _) =>
         {
             foreach (var picker in FindPickers(MenuFace))
@@ -107,13 +110,25 @@ public partial class ShelfMenu : UserControl
     {
         var progress = Math.Clamp(Expansion, 0, 1);
         Width = ShelfMetrics.SpineWidth + (ShelfMetrics.CoverWidth - ShelfMetrics.SpineWidth) * progress;
-        Height = ShelfMetrics.CaseHeight;
         MenuFace.Opacity = progress;
         // Hidden content must neither capture clicks nor enter keyboard navigation.
-        MenuFace.Visibility = progress > 0 ? Visibility.Visible : Visibility.Hidden;
-        MenuFace.IsHitTestVisible = progress >= 0.99;
+        var menuFaceVisible = progress > 0;
+        if (_menuFaceVisible != menuFaceVisible)
+        {
+            _menuFaceVisible = menuFaceVisible;
+            MenuFace.Visibility = menuFaceVisible ? Visibility.Visible : Visibility.Hidden;
+        }
+        var menuFaceInteractive = progress >= 0.99;
+        if (_menuFaceInteractive != menuFaceInteractive)
+        {
+            _menuFaceInteractive = menuFaceInteractive;
+            MenuFace.IsHitTestVisible = menuFaceInteractive;
+        }
         SpineFace.Opacity = 1 - progress;
-        Panel.SetZIndex(this, progress > 0 ? 1 : 0);
+        var layer = progress > 0 ? 1 : 0;
+        if (_appliedLayer == layer) return;
+        _appliedLayer = layer;
+        Panel.SetZIndex(this, layer);
     }
 
     private static IEnumerable<ComboBox> FindPickers(DependencyObject root)

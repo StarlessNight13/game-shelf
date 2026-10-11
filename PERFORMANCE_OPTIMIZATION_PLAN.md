@@ -1,6 +1,6 @@
 # Game Shelf — Performance and Animation Optimization Plan
 
-Status: **NOT STARTED**. This file is a temporary execution plan for implementation agents. **The last phase MUST remove this file from the repository after verified completion.** Do not delete it early.
+Status: **Phase 1 implementation started; performance acceptance pending.** Phase 0's repeatable profiling baseline and full measurement exit gate are still open. This file is a temporary execution plan for implementation agents. **The last phase MUST remove this file from the repository after verified completion.** Do not delete it early.
 
 ## Objective
 
