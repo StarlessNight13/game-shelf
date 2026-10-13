@@ -166,6 +166,8 @@ From a game's actions choose **Artwork…**, use **Settings → Artwork → Edit
 
 Images fill their face with an aspect-preserving centered crop by default. **Fit entire image** preserves the whole image with letterboxing; **Apply fit to saved image** persists that choice. **Refresh saved cover** redownloads the saved remote cover; local images can be replaced through the file picker. **Reset this face** removes only that face's override and returns to its placeholder or explicit sample image. Failed/cancelled downloads or saves retain the previous choice; unreadable cache entries fall back and report an error. Corrupt selection JSON is preserved and blocks edits until repaired or moved aside.
 
+Artwork saves and automatic completions update the affected existing case in preview and desktop modes, preserving focus, scroll position, hover and launch feedback. Bursts merge changed game IDs without polling; catalog changes still rebuild the shelf. A cover and spine using the same verified image share frozen pixels. Broader performance and Windows acceptance remain in the [release checklist](docs/releases/MANUAL_REGRESSION.md).
+
 Artwork is stored under `%LOCALAPPDATA%\GameShelf\artwork`, separately from secrets. Selected cover/spine images load offline after restart. Downloads are limited to 8 MiB each, metadata to 1 MiB, decoded images to 4096 pixels per side / 12 million pixels, and each request to 20 seconds. Redirects and unsupported image hosts/formats are rejected. Rate limits stop requests until the indicated delay (bounded to one hour); requests are not retried automatically. Replacement/reset removes unused image blobs within that game's cache. No global disk quota or whole-library purge is implemented. `--artwork-cache <folder>` overrides the image cache only, useful for isolated testing; credentials remain in Windows Credential Manager.
 
 Read the [SteamGridDB API documentation](https://www.steamgriddb.com/api/v2), [terms](https://www.steamgriddb.com/terms) and [privacy policy](https://www.steamgriddb.com/privacy) before using the service. The terms restrict personal/non-commercial use, redistribution and automated access; use the documented API within your account's permissions, without scraping or bulk harvesting. Community uploads are not a blanket license to redistribute the underlying game artwork. This repository ships no third-party game covers. Automatic matching sends the discovered title or Steam app ID; manual search sends the title you enter to SteamGridDB; preview/refresh contacts its image CDN.
@@ -174,6 +176,9 @@ Capture owned synthetic artwork and the actual picker on Windows without contact
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Capture-Artwork.ps1 -IsolateDesktop
+# Also save a fit change and reset a face in the owned temporary fixture;
+# verify existing case identities and the shelf's updated fallback.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Capture-Artwork.ps1 -IsolateDesktop -CheckUpdates
 ```
 
 Captures go to ignored `artifacts/phase-04/`. `-IsolateDesktop` temporarily minimizes normal windows and restores them afterward; keep the interactive desktop uninterrupted during mouse checks. The capture helper rejects obstructed screenshots. Synthetic image colors demonstrate decoding/crop/cache behavior, not visual acceptance or real cover art.

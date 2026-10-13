@@ -35,8 +35,8 @@ public partial class MainWindow : Window
     private readonly ArtworkCache _artworkCache = new((Application.Current as App)?.ArtworkCacheDirectory ?? ArtworkCache.DefaultRoot);
     private readonly WindowsArtworkKeyStore _artworkKeys = new(WindowsArtworkKeyStore.TargetForDataDirectory((Application.Current as App)?.DataDirectory));
     private readonly HttpClient _artworkHttp = SteamGridDbClient.CreateHttpClient();
-    private IReadOnlyDictionary<string, CachedGameArtwork> _cachedArtwork = new Dictionary<string, CachedGameArtwork>();
-    private CancellationTokenSource? _artworkLoad;
+    private readonly ArtworkRefreshController _artworkRefresh;
+    private IReadOnlyDictionary<string, CachedGameArtwork> _cachedArtwork => _artworkRefresh.Artwork;
     private ArtworkWindow? _artworkWindow;
     private IGameLauncher? _launcher;
     private readonly CancellationTokenSource _launchLifetime = new();
@@ -60,9 +60,10 @@ public partial class MainWindow : Window
         Width = 1040 * Shelf.ItemScale;
         Height = Shelf.Height + 8;
         _artworkConnection = new(_artworkKeys, new SteamGridDbClient(_artworkHttp, _artworkKeys.Read));
+        _artworkRefresh = new(_artworkCache.LoadAsync, ApplyArtwork);
         _automaticArtwork = new(_artworkCache, _artworkConnection);
         _artworkConnection.Changed += (_, _) => _automaticArtwork.SetEnabled(Preferences.AutomaticArtwork && _artworkConnection.CanRequest);
-        _automaticArtwork.ArtworkChanged += (_, _) => _ = ReloadArtworkAsync();
+        _automaticArtwork.ArtworkChanged += Artwork_Changed;
         _automaticArtwork.SetEnabled(Preferences.AutomaticArtwork && _artworkConnection.CanRequest);
         Root.Children.Remove(MenuContent);
         Root.Children.Remove(Menu);
@@ -73,7 +74,7 @@ public partial class MainWindow : Window
         Closed += (_, _) => _drag.Dispose();
         Loaded += MainWindow_Loaded;
         Closing += (_, e) => { if (_settingsWindow?.IsSaving == true || _metadataWindow?.IsSaving == true || _savingGame) e.Cancel = true; };
-        Closed += (_, _) => { _closing = true; _launchLifetime.Cancel(); _settingsWindow?.Close(); _metadataWindow?.Close(); _artworkWindow?.Close(); _artworkLoad?.Cancel(); _automaticArtwork.Dispose(); _artworkConnection.Dispose(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); _tray?.Dispose(); _windowSource?.RemoveHook(WindowMessage); };
+        Closed += (_, _) => { _closing = true; _launchLifetime.Cancel(); _settingsWindow?.Close(); _metadataWindow?.Close(); _artworkWindow?.Close(); _artworkRefresh.Dispose(); _automaticArtwork.Dispose(); _artworkConnection.Dispose(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); _tray?.Dispose(); _windowSource?.RemoveHook(WindowMessage); };
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -165,6 +166,7 @@ public partial class MainWindow : Window
         Height = Shelf.Height + 8; // Preserve the case/menu shadow below the row.
         Title = desktop ? "Game Shelf - Desktop controls" : "Game Shelf - Preview";
         _automaticArtwork.SetSuspended(_host.IsSuspended || _host.IsAttaching || _initializing);
+        _artworkRefresh.SetSuspended(_host.IsSuspended);
         UpdateStatus();
         UpdateEmptyState();
         _monitorDevice = _host.Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice)?.DeviceName ?? _host.Monitors.FirstOrDefault()?.DeviceName;
@@ -219,7 +221,7 @@ public partial class MainWindow : Window
             Shelf.SetGames(_games, artwork, _cachedArtwork);
             if (_desktopShelf?.TryGetTarget(out var desktopShelf) == true && desktopShelf.IsLoaded)
                 desktopShelf.SetGames(_games, artwork, _cachedArtwork);
-            _ = ReloadArtworkAsync();
+            _artworkRefresh.SetGames(_games);
         }
         if (!ReferenceEquals(_artworkSnapshot, _library.Snapshot))
         {
@@ -239,6 +241,7 @@ public partial class MainWindow : Window
     {
         HostStatus.Text = $"{_host?.Status ?? "Preview mode"} · {_launchStatus ?? _library?.Status ?? "Demo data"}";
         if (_settingsStatus is not null) HostStatus.Text += " · " + _settingsStatus;
+        if (_cachedArtwork.Values.Any(value => value.HasError)) HostStatus.Text += " · Some cached artwork is unreadable; fallback shown";
         HostStatus.ToolTip = HostStatus.Text;
     }
 
@@ -419,7 +422,7 @@ public partial class MainWindow : Window
         var allGames = (_library?.Snapshot.Games ?? _games).Select(Preferences.ApplyMetadata).ToArray();
         if (allGames.Length == 0 || _artworkWindow is not null || _metadataWindow is not null) return;
         _artworkWindow = new ArtworkWindow(allGames, _artworkCache, _artworkConnection, gameId) { Owner = (Window?)_settingsWindow ?? this };
-        _artworkWindow.ArtworkChanged += (_, _) => _ = ReloadArtworkAsync();
+        _artworkWindow.ArtworkChanged += Artwork_Changed;
         var settingsRequested = false;
         _artworkWindow.SettingsRequested += (_, _) => { settingsRequested = true; _artworkWindow.Close(); };
         try { _artworkWindow.ShowDialog(); }
@@ -479,27 +482,16 @@ public partial class MainWindow : Window
         Library_StateChanged(this, EventArgs.Empty);
     }
 
-    private async Task ReloadArtworkAsync()
+    private void Artwork_Changed(object? sender, ArtworkChangedEventArgs e)
+    {
+        if (!_closing) _artworkRefresh.Invalidate(e.GameId);
+    }
+
+    private void ApplyArtwork(IReadOnlyDictionary<string, CachedGameArtwork> changes)
     {
         if (_closing) return;
-        _artworkLoad?.Cancel();
-        using var load = new CancellationTokenSource();
-        _artworkLoad = load;
-        var games = _games;
-        try
-        {
-            var cached = new Dictionary<string, CachedGameArtwork>(StringComparer.Ordinal);
-            foreach (var game in games) cached[game.Id] = await _artworkCache.LoadAsync(game.Id, load.Token);
-            if (load.IsCancellationRequested || _closing || !ReferenceEquals(_games, games)) return;
-            _cachedArtwork = cached;
-            var samples = (Application.Current as App)?.SampleArtworkDirectory;
-            Shelf.SetGames(games, samples, cached);
-            if (_desktopShelf?.TryGetTarget(out var desktopShelf) == true && desktopShelf.IsLoaded)
-                desktopShelf.SetGames(games, samples, cached);
-            UpdateStatus();
-            if (cached.Values.Any(value => value.HasError)) HostStatus.Text += " · Some cached artwork is unreadable; fallback shown";
-        }
-        catch (OperationCanceledException) when (load.IsCancellationRequested) { }
-        finally { if (ReferenceEquals(_artworkLoad, load)) _artworkLoad = null; }
+        Shelf.UpdateArtwork(changes);
+        if (_desktopShelf?.TryGetTarget(out var desktopShelf) == true) desktopShelf.UpdateArtwork(changes);
+        UpdateStatus();
     }
 }

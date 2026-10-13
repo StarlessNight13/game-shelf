@@ -9,6 +9,7 @@ param(
     [ValidateRange(50,150)][int]$ItemSizePercent = 100,
     [switch]$CheckLibrary,
     [switch]$CheckArtwork,
+    [switch]$CheckArtworkUpdates,
     [switch]$CheckMenu,
     [switch]$CheckRapidHover,
     [switch]$CheckGameActions,
@@ -17,6 +18,7 @@ param(
     [switch]$CheckInteraction
 )
 $ErrorActionPreference = 'Stop'
+if ($CheckArtworkUpdates -and !$CheckArtwork) { throw 'Artwork update checks require -CheckArtwork.' }
 if (!$ApplicationPath) { $ApplicationPath = Join-Path $PSScriptRoot '..\src\GameShelf.App\bin\Release\net10.0-windows\GameShelf.App.exe' }
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot '..\artifacts\phase-01' }
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
@@ -365,6 +367,7 @@ try {
         $evidence.Library = 'PASS: actual Refresh preserves ordering; Settings Library & sources reports partial Epic failure and limited Xbox coverage'
     }
     if ($CheckArtwork) {
+        $artworkCaseIds = @($cases | ForEach-Object { ($_.GetRuntimeId() -join ',') })
         Open-ShelfMenu | Out-Null
         $settings = Find-Control 'Settings'
         ([System.Windows.Automation.InvokePattern]$settings.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
@@ -394,9 +397,64 @@ try {
         [PreviewDesktop]::SendKey(35,$false); [PreviewDesktop]::SendKey(35,$true)
         Start-Sleep -Milliseconds 500
         Save-Capture 'artwork-spine' $dialogBounds $dialogHandle
+        if ($CheckArtworkUpdates) {
+            # Only the owned cache supplied by Capture-Artwork.ps1 may be edited.
+            if (!$ApplicationArguments -or $ApplicationArguments -notmatch '^--artwork-cache "([^"]+)"$') {
+                throw 'Artwork update checks require the isolated owned cache fixture.'
+            }
+            $ownedCache = [IO.Path]::GetFullPath($Matches[1])
+            if ((Split-Path $ownedCache -Leaf) -notmatch '^GameShelf-artwork-capture-[a-f0-9]{32}$' -or
+                ![string]::Equals((Split-Path $ownedCache -Parent),[IO.Path]::GetTempPath().TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Artwork update checks may edit only the temporary Capture-Artwork.ps1 fixture.'
+            }
+            $face.SetFocus()
+            [PreviewDesktop]::SendKey(36,$false); [PreviewDesktop]::SendKey(36,$true)
+            Start-Sleep -Milliseconds 400
+            ([Windows.Automation.TogglePattern](Settings-Control $dialog 'Fit entire image').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)).Toggle()
+            ([Windows.Automation.InvokePattern](Settings-Control $dialog 'Apply fit to saved image').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke()
+            $savedFit = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty),'Image fit saved for this face.'
+            for ($i=0; $i -lt 50; $i++) {
+                if ($null -ne $dialog.FindFirst([Windows.Automation.TreeScope]::Descendants,$savedFit)) { break }
+                Start-Sleep -Milliseconds 100
+            }
+            if ($i -eq 50) { throw 'Owned fit edit did not complete.' }
+            ([Windows.Automation.InvokePattern](Settings-Control $dialog 'Reset this face').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke()
+            $resetDone = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty),'This face was reset. Its placeholder or explicit sample image is shown on the shelf.'
+            for ($i=0; $i -lt 50; $i++) {
+                if ($null -ne $dialog.FindFirst([Windows.Automation.TreeScope]::Descendants,$resetDone)) { break }
+                Start-Sleep -Milliseconds 100
+            }
+            if ($i -eq 50) { throw 'Owned face reset did not complete.' }
+        }
         ([System.Windows.Automation.WindowPattern]$dialog.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)).Close()
         ([System.Windows.Automation.WindowPattern]$settingsDialog.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)).Close()
         $evidence.Artwork = 'PASS: Settings opens the per-game editor; cover and derived spine previews work without credential entry or network requests'
+        if ($CheckArtworkUpdates) {
+            $currentCaseType = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty),([Windows.Automation.ControlType]::Button)
+            $currentCases = @($root.FindAll([Windows.Automation.TreeScope]::Descendants,$currentCaseType) |
+                Where-Object { $_.Current.AutomationId -like 'demo-*' })
+            if ($currentCases.Count -ne $cases.Count) { throw 'A manual artwork edit changed the case count.' }
+            for ($i=0; $i -lt $cases.Count; $i++) {
+                $current = @($currentCases | Where-Object { $_.Current.AutomationId -eq $cases[$i].Current.AutomationId })
+                if ($current.Count -ne 1 -or ($current[0].GetRuntimeId() -join ',') -ne $artworkCaseIds[$i]) {
+                    throw 'A manual artwork edit replaced a shelf case.'
+                }
+            }
+            $cases[0].SetFocus(); Start-Sleep -Milliseconds 500
+            Save-Capture 'artwork-reset'
+            # Button automation exposes the case name, not decorative template text.
+            # Sample the unobstructed face margin, away from its centered title.
+            $fixtureTints = @{ 'demo-01'='#384F63'; 'demo-02'='#754B67'; 'demo-03'='#7B343B'; 'demo-04'='#8E583A';
+                'demo-05'='#46716C'; 'demo-06'='#496B43'; 'demo-07'='#564C7B'; 'demo-08'='#465F82' }
+            $expectedTint = [Drawing.ColorTranslator]::FromHtml($fixtureTints[$cases[0].Current.AutomationId])
+            $resetImage = [Drawing.Bitmap]::FromFile((Join-Path $OutputDirectory ($Prefix+'-artwork-reset.png')))
+            try {
+                $faceBounds = $cases[0].Current.BoundingRectangle
+                $actualTint = $resetImage.GetPixel([int]($faceBounds.Left-$rect.Left+15*$dpi/96*$itemScale),[int]($faceBounds.Top-$rect.Top+40*$dpi/96*$itemScale))
+                if ($actualTint.ToArgb() -ne $expectedTint.ToArgb()) { throw 'The saved face reset did not render the expected fixture fallback.' }
+            } finally { $resetImage.Dispose() }
+            $evidence.ArtworkUpdates = 'PASS: isolated manual fit/save and face reset update the shelf; all case runtime identities remain stable; selected cover shows fallback'
+        }
     }
     if ($CheckMenu) {
         # Clear the case's keyboard ownership before checking pointer-only menu behavior.

@@ -224,6 +224,8 @@ internal static class Program
             Check(notifications == 2 && large.Results.All(result => result.State == "Cancelled"), "Batch cancel rebuilt progress for every entry.");
         }
         using var queue = new AutomaticArtworkQueue(cache, connection);
+        var changedIds = new List<string>();
+        queue.ArtworkChanged += (_, e) => changedIds.Add(e.GameId);
         GameEntry[] games = [new("steam-fixture", "Original discovered title", "Steam", "#000000", Installation: new("steam", "123", "unused", InstallationState.Installed)),
             new("manual-fixture", "Manual title", "Manual", "#000000"), new("ambiguous-fixture", "Ambiguous", "Manual", "#000000"),
             new("inert-demo", "Demo", "Demo", "#000000", IsDemo: true)];
@@ -232,6 +234,8 @@ internal static class Program
         await connection.SaveAsync(TestKey);
         await WaitUntilAsync(() => !queue.IsRunning && queue.Results.All(r => r.State != "Queued"), "Automatic batch did not complete.");
         Check(downloads == 2 && lookups == 1 && peak <= 2, "Automatic identity/bounded transport failed.");
+        Check(changedIds.Order().SequenceEqual(new[] { "manual-fixture", "steam-fixture" }),
+            "Automatic artwork notifications lost the changed game identity.");
         Check(queue.Results.Single(r => r.GameId == "ambiguous-fixture").State == "Needs review" && queue.Results.Count == 3, "Ambiguity/demo handling failed.");
         var saved = await cache.LoadAsync("steam-fixture");
         Check(saved is { Cover.Selection.Origin: ArtworkOrigin.Automatic, Spine.Selection.Origin: ArtworkOrigin.Derived }
@@ -267,6 +271,12 @@ internal static class Program
         await cache.SaveAsync("derived", ArtworkFace.Cover, CreateImage(600, 900, 7), ArtworkFit.CenterCrop);
         var derived = await cache.LoadAsync("derived");
         Check(derived.Cover!.Selection.Blob == derived.Spine!.Selection.Blob, "Derived spine did not track its cover.");
+        Check(ReferenceEquals(derived.Cover.Image, derived.Spine.Image) && derived.Cover.Image.IsFrozen,
+            "Identical verified cover/spine blobs did not share frozen pixels.");
+        var sharedBlob = Path.Combine(root, "automatic", Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes("derived"))), derived.Cover.Selection.Blob);
+        File.WriteAllBytes(sharedBlob, CreateImage(600, 900, 8));
+        Check((await cache.LoadAsync("derived")) is { Cover: null, Spine: null, HasError: true },
+            "Shared bitmap reuse bypassed cache integrity validation.");
         // Protected newer metadata must remain untouched by both automatic commits and queue retries.
         await cache.SaveAsync("protected", ArtworkFace.Cover, bytes, ArtworkFit.Fit);
         var protectedFile = Path.Combine(root, "automatic", Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes("protected"))), "selection.json");
@@ -414,7 +424,7 @@ internal static class Program
         using var connection = new ArtworkConnection(keys, new SteamGridDbClient(http, keys.Read));
         var window = new ArtworkWindow([game], cache, connection);
         var changes = 0;
-        window.ArtworkChanged += (_, _) => changes++;
+        window.ArtworkChanged += (_, e) => { Check(e.GameId == game.Id, "Editor artwork notification lost game identity."); changes++; };
         window.Show();
         try
         {

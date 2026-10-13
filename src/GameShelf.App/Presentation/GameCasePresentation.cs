@@ -10,6 +10,7 @@ namespace GameShelf.App.Presentation;
 public sealed class GameCasePresentation : INotifyPropertyChanged
 {
     private CaseLaunchState _launchState;
+    private readonly Lazy<BitmapSource?> _sampleCover, _sampleSpine;
     public event PropertyChangedEventHandler? PropertyChanged;
     public CaseLaunchState LaunchState
     {
@@ -24,15 +25,37 @@ public sealed class GameCasePresentation : INotifyPropertyChanged
 
     public GameCasePresentation(GameEntry game, string? artworkDirectory = null, CachedGameArtwork? cachedArtwork = null)
     {
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        Interlocked.Increment(ref ArtworkRefreshDiagnostics.Presentations);
+#endif
         Game = game;
         Tint = new SolidColorBrush((Color)ColorConverter.ConvertFromString(game.CoverTint));
         Tint.Freeze();
-        Cover = cachedArtwork?.Cover?.Image ?? PreviewArtwork.Load(artworkDirectory, game.Id, "cover");
-        Spine = cachedArtwork?.Spine?.Image ?? PreviewArtwork.Load(artworkDirectory, game.Id, "spine");
+        _sampleCover = new(() => PreviewArtwork.Load(artworkDirectory, game.Id, "cover"));
+        _sampleSpine = new(() => PreviewArtwork.Load(artworkDirectory, game.Id, "spine"));
+        UpdateArtwork(cachedArtwork);
+    }
+
+    internal void UpdateArtwork(CachedGameArtwork? cachedArtwork)
+    {
+        var previousCover = Cover;
+        var previousSpine = Spine;
+        var previousTitle = ShowSpineTitle;
+        var previousDerived = IsDerivedSpine;
+        var previousCoverStretch = CoverStretch;
+        var previousSpineStretch = SpineStretch;
+        Cover = cachedArtwork?.Cover?.Image ?? _sampleCover.Value;
+        Spine = cachedArtwork?.Spine?.Image ?? _sampleSpine.Value;
         ShowSpineTitle = Spine is null || cachedArtwork?.Spine?.Selection.Origin == ArtworkOrigin.Derived;
         IsDerivedSpine = cachedArtwork?.Spine?.Selection.Origin == ArtworkOrigin.Derived;
         CoverStretch = cachedArtwork?.Cover?.Selection.Fit == ArtworkFit.Fit ? Stretch.Uniform : Stretch.UniformToFill;
         SpineStretch = cachedArtwork?.Spine?.Selection.Fit == ArtworkFit.Fit ? Stretch.Uniform : Stretch.UniformToFill;
+        if (!ReferenceEquals(previousCover, Cover)) PropertyChanged?.Invoke(this, new(nameof(Cover)));
+        if (!ReferenceEquals(previousSpine, Spine)) PropertyChanged?.Invoke(this, new(nameof(Spine)));
+        if (previousTitle != ShowSpineTitle) PropertyChanged?.Invoke(this, new(nameof(ShowSpineTitle)));
+        if (previousDerived != IsDerivedSpine) PropertyChanged?.Invoke(this, new(nameof(IsDerivedSpine)));
+        if (previousCoverStretch != CoverStretch) PropertyChanged?.Invoke(this, new(nameof(CoverStretch)));
+        if (previousSpineStretch != SpineStretch) PropertyChanged?.Invoke(this, new(nameof(SpineStretch)));
     }
 
     public GameEntry Game { get; }
@@ -43,10 +66,10 @@ public sealed class GameCasePresentation : INotifyPropertyChanged
     public string CoverLabel => Game.IsDemo ? "DEMO ART" : "PLACEHOLDER ART";
     public string SpineLabel => Game.IsDemo ? "DEMO" : "NO ART";
     public Brush Tint { get; }
-    public BitmapSource? Cover { get; }
-    public BitmapSource? Spine { get; }
-    public bool ShowSpineTitle { get; }
-    public bool IsDerivedSpine { get; }
-    public Stretch CoverStretch { get; }
-    public Stretch SpineStretch { get; }
+    public BitmapSource? Cover { get; private set; }
+    public BitmapSource? Spine { get; private set; }
+    public bool ShowSpineTitle { get; private set; }
+    public bool IsDerivedSpine { get; private set; }
+    public Stretch CoverStretch { get; private set; }
+    public Stretch SpineStretch { get; private set; }
 }

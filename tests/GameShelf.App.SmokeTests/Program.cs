@@ -26,6 +26,8 @@ internal static partial class Program
     private static int Main(string[] args)
     {
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        if (args.Contains("--measure-artwork-refresh"))
+            return MeasureArtworkRefresh(args);
         if (args.Contains("--measure-context-menu"))
             return MeasureContextMenu(args);
         if (args.Contains("--measure-pointer-path"))
@@ -69,11 +71,14 @@ internal static partial class Program
                         $"{p.SourceId}={p.GameCount} ({p.Issues.Count(i => i.Severity != LibraryIssueSeverity.Information)} warnings)")));
                 }
                 CheckArtwork();
+                await CheckArtworkRefreshControllerAsync();
                 var games = await new DemoGameLibrarySource().ScanAsync();
                 shelf.SetGames(games);
                 await Task.Delay(100);
                 var cases = Descendants<GameCase>(shelf).ToArray();
                 Require(cases.Length == games.Count, "Shelf dropped demo entries.");
+                await CheckArtworkUpdatesAsync(shelf, window, games);
+                cases = Descendants<GameCase>(shelf).ToArray();
                 await CheckShelfMenuAsync(shelf, window, cases);
                 await CheckItemSizesAsync(shelf, window, cases);
                 await CheckLaunchFeedbackAsync(shelf, window, cases);

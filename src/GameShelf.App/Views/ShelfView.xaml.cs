@@ -34,6 +34,7 @@ public partial class ShelfView : UserControl
     private readonly DispatcherTimer _feedbackClear;
     private string? _launchGameId;
     private CaseLaunchState _launchState;
+    private readonly Dictionary<string, GameCasePresentation> _presentations = new(StringComparer.Ordinal);
     private GameCase[]? _interactiveCases;
     private ScrollContentPresenter? _interactiveViewport;
     private ScrollBar? _interactiveScrollbar;
@@ -229,6 +230,9 @@ public partial class ShelfView : UserControl
     public void SetGames(IReadOnlyList<GameEntry> games, string? artworkDirectory = null,
         IReadOnlyDictionary<string, CachedGameArtwork>? cachedArtwork = null)
     {
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        Interlocked.Increment(ref ArtworkRefreshDiagnostics.ShelfResets);
+#endif
         InvalidateInteractiveVisuals();
         if (_actions is not null) _actions.IsOpen = false;
         Activate(null);
@@ -237,7 +241,16 @@ public partial class ShelfView : UserControl
         Cases.ItemsSource = games.Select(game => new GameCasePresentation(game, artworkDirectory,
             cachedArtwork?.GetValueOrDefault(game.Id))
         { LaunchState = game.Id == _launchGameId ? _launchState : CaseLaunchState.None }).ToArray();
+        _presentations.Clear();
+        foreach (var item in Cases.Items.Cast<GameCasePresentation>()) _presentations[item.Game.Id] = item;
         Dispatcher.BeginInvoke(() => { if (!IsSuspended && _launchGameId is not null) Activate(null); });
+    }
+
+    internal void UpdateArtwork(IReadOnlyDictionary<string, CachedGameArtwork> changes)
+    {
+        Dispatcher.VerifyAccess();
+        foreach (var (id, artwork) in changes)
+            if (_presentations.TryGetValue(id, out var item)) item.UpdateArtwork(artwork);
     }
 
     private void Shelf_PreviewMouseMove(object sender, MouseEventArgs e)

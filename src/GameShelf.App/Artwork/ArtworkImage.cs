@@ -9,6 +9,9 @@ public static class ArtworkImage
 
     public static BitmapSource Decode(byte[] bytes)
     {
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        Interlocked.Increment(ref ArtworkRefreshDiagnostics.Decodes);
+#endif
         if (bytes.Length is 0 or > MaximumBytes) throw new InvalidDataException("Image size is unsupported.");
         // Do not let WIC select arbitrary installed codecs, animated formats or vector input.
         var png = bytes.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });

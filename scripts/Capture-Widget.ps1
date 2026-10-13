@@ -155,10 +155,12 @@ try {
     $probe = Make-Probe 'NORMAL WINDOW' (New-Object Drawing.Rectangle ([int]$first.Left),([int]$first.Top+70),330,180)
     $probe.Show(); Pump 300
     $point = New-Object WidgetCapture+POINT; $point.X=[int]$first.Left+15; $point.Y=[int]$first.Top+120
+    Wait-For { [WidgetCapture]::GetAncestor([WidgetCapture]::WindowFromPoint($point),2) -eq $probe.Handle } 'Ordinary probe never covered the shelf hit point.'
     Check ([WidgetCapture]::GetAncestor([WidgetCapture]::WindowFromPoint($point),2) -eq $probe.Handle) 'An ordinary window covers the widget and receives input'
     Check ([WidgetCapture]::IsWindowVisible($child)) 'An ordinary window leaves the widget beneath it'
     Capture 'after-ordinary-window'
     $probe.WindowState = 'Minimized'; Pump 400
+    Wait-For { [WidgetCapture]::WindowFromPoint($point) -eq $child } 'Minimized probe never exposed the shelf hit point.'
     Check ([WidgetCapture]::WindowFromPoint($point) -eq $child) 'Minimizing the ordinary window exposes the shelf'
     $probe.WindowState = 'Normal'; Pump 300
     $screen = [Windows.Forms.Screen]::FromHandle($child)

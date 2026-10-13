@@ -1,6 +1,6 @@
 # Owned synthetic images only. No API keys, network requests or user artwork/cache modifications.
 [CmdletBinding()]
-param([string]$OutputDirectory, [switch]$IsolateDesktop)
+param([string]$OutputDirectory, [switch]$IsolateDesktop, [switch]$CheckUpdates)
 $ErrorActionPreference = 'Stop'
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot '..\artifacts\phase-04' }
 $fixtureRoot = Join-Path ([IO.Path]::GetTempPath()) ('GameShelf-artwork-capture-' + [Guid]::NewGuid().ToString('N'))
@@ -10,7 +10,7 @@ try {
     & $fixtureTool --prepare-capture $fixtureRoot
     if ($LASTEXITCODE -ne 0) { throw 'Could not prepare artwork cache fixtures.' }
     $arguments = '--artwork-cache "' + $fixtureRoot + '"'
-    & (Join-Path $PSScriptRoot 'Capture-Preview.ps1') -ApplicationArguments $arguments -OutputDirectory $OutputDirectory -Prefix 'cached' -CheckInteraction -CheckArtwork -IsolateDesktop:$IsolateDesktop
+    & (Join-Path $PSScriptRoot 'Capture-Preview.ps1') -ApplicationArguments $arguments -OutputDirectory $OutputDirectory -Prefix 'cached' -CheckInteraction -CheckArtwork -CheckArtworkUpdates:$CheckUpdates -IsolateDesktop:$IsolateDesktop
 } finally {
     if (Test-Path $fixtureRoot) { Remove-Item $fixtureRoot -Recurse -Force }
 }

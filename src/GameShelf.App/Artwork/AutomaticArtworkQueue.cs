@@ -21,7 +21,7 @@ public sealed class AutomaticArtworkQueue(ArtworkCache cache, ArtworkConnection 
     private Task? _pump;
     private bool _enabled, _suspended = true, _disposed, _cancelled;
     public event EventHandler? Changed;
-    public event EventHandler? ArtworkChanged;
+    public event EventHandler<ArtworkChangedEventArgs>? ArtworkChanged;
     public IReadOnlyList<ArtworkJobResult> Results => _results.Values.OrderBy(result => result.Title, StringComparer.OrdinalIgnoreCase).ToArray();
     public bool IsRunning => _pump is { IsCompleted: false };
     public string Status => _games.Count == 0 ? "No real games in this library. Choose installed games in Library & sources." :
@@ -113,7 +113,7 @@ public sealed class AutomaticArtworkQueue(ArtworkCache cache, ArtworkConnection 
                 if (saved.HasError) { Set(id, "Needs review", "Unreadable cache preserved. Open artwork to repair it."); continue; }
                 if (saved.Cover is not null)
                 {
-                    if (await cache.DeriveSpineAsync(id, token)) ArtworkChanged?.Invoke(this, EventArgs.Empty);
+                    if (await cache.DeriveSpineAsync(id, token)) ArtworkChanged?.Invoke(this, new(id));
                     Set(id, "Cached", "Saved cover and spine retained; no download needed."); continue;
                 }
                 ArtworkGame? match = null;
@@ -141,8 +141,8 @@ public sealed class AutomaticArtworkQueue(ArtworkCache cache, ArtworkConnection 
                 token.ThrowIfCancellationRequested();
                 if (!_games.ContainsKey(id)) continue;
                 var changed = await cache.SaveAutomaticAsync(id, bytes, candidate, match.Id, token);
-                if (changed) ArtworkChanged?.Invoke(this, EventArgs.Empty);
-                else if (await cache.DeriveSpineAsync(id, token)) ArtworkChanged?.Invoke(this, EventArgs.Empty);
+                if (changed) ArtworkChanged?.Invoke(this, new(id));
+                else if (await cache.DeriveSpineAsync(id, token)) ArtworkChanged?.Invoke(this, new(id));
                 Set(id, changed ? "Completed" : "Cached", changed ? $"Matched {match.Name} · grid #{candidate.Id} · by {candidate.Author}" : "A newer manual choice was retained.");
             }
             catch (OperationCanceledException)

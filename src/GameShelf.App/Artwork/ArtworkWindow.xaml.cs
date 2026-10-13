@@ -27,7 +27,7 @@ public partial class ArtworkWindow : Window
     private GameEntry? Game => (GamePicker.SelectedItem as GameItem)?.Game;
     private ArtworkFace Face => FacePicker.SelectedIndex == 1 ? ArtworkFace.Spine : ArtworkFace.Cover;
     private ArtworkFit Fit => FitImage.IsChecked == true ? ArtworkFit.Fit : ArtworkFit.CenterCrop;
-    public event EventHandler? ArtworkChanged;
+    public event EventHandler<ArtworkChangedEventArgs>? ArtworkChanged;
 
     public ArtworkWindow(IReadOnlyList<GameEntry> games, ArtworkCache cache, ISteamGridDbClient client, string? gameId = null)
     {
@@ -136,7 +136,7 @@ public partial class ArtworkWindow : Window
         {
             await _cache.SetFitAsync(Game.Id, Face, Fit, token);
             _saved = await _cache.LoadAsync(Game.Id, CancellationToken.None);
-            ArtworkChanged?.Invoke(this, EventArgs.Empty);
+            ArtworkChanged?.Invoke(this, new(Game.Id));
             Status.Text = "Image fit saved for this face.";
         }, "Saving image fit…");
     }
@@ -167,7 +167,7 @@ public partial class ArtworkWindow : Window
             await _cache.SaveAsync(Game.Id, ArtworkFace.Cover, _previewBytes, Fit, _previewCandidate, token, (Matches.SelectedItem as ArtworkGame)?.Id);
             await _cache.DeriveSpineAsync(Game.Id, token);
             _saved = await _cache.LoadAsync(Game.Id, CancellationToken.None);
-            ArtworkChanged?.Invoke(this, EventArgs.Empty);
+            ArtworkChanged?.Invoke(this, new(Game.Id));
             Status.Text = "Cover and derived spine saved. Independent custom spines are retained; both faces work offline.";
         }, "Saving cover…");
     }
@@ -187,7 +187,7 @@ public partial class ArtworkWindow : Window
             ArtworkPreview.Source = saved?.Image;
             SetSpinePreview(saved?.Selection.Origin == ArtworkOrigin.Derived);
             Attribution.Text = "Local image · saved for this game";
-            ArtworkChanged?.Invoke(this, EventArgs.Empty);
+            ArtworkChanged?.Invoke(this, new(Game.Id));
             Status.Text = "Local image saved. No network request was made.";
         }, "Validating and saving local image…");
     }
@@ -209,7 +209,7 @@ public partial class ArtworkWindow : Window
             SetSpinePreview(refreshedFace?.Selection.Origin == ArtworkOrigin.Derived);
             FitImage.IsChecked = selection.Fit == ArtworkFit.Fit;
             Attribution.Text = Describe(selection);
-            ArtworkChanged?.Invoke(this, EventArgs.Empty);
+            ArtworkChanged?.Invoke(this, new(Game.Id));
             Status.Text = "Saved cover refreshed. Offline cache updated.";
         }, "Refreshing saved cover…");
     }
@@ -225,7 +225,7 @@ public partial class ArtworkWindow : Window
             ArtworkPreview.Source = null;
             SetSpinePreview(false);
             Attribution.Text = "No saved image for this face";
-            ArtworkChanged?.Invoke(this, EventArgs.Empty);
+            ArtworkChanged?.Invoke(this, new(Game.Id));
             Status.Text = "This face was reset. Its placeholder or explicit sample image is shown on the shelf.";
         }, "Resetting artwork…");
     }

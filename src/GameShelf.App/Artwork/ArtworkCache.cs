@@ -22,13 +22,20 @@ public sealed class ArtworkCache(string root)
 
     public Task<CachedGameArtwork> LoadAsync(string gameId, CancellationToken cancellationToken = default) => Task.Run(async () =>
     {
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        Interlocked.Increment(ref ArtworkRefreshDiagnostics.Loads);
+#endif
         try
         {
             var directory = DirectoryFor(gameId);
             using var readLock = Directory.Exists(directory) ? await AcquireWriteLockAsync(directory, cancellationToken) : null;
             var selections = await ReadSelectionsAsync(directory, cancellationToken);
             var cover = await LoadFaceAsync(directory, selections.Cover, cancellationToken);
-            var spine = await LoadFaceAsync(directory, selections.Spine, cancellationToken);
+            // The lock and verified immutable blob apply to both faces. Derived spines
+            // often use the cover blob; share its frozen pixels while keeping face metadata.
+            var spine = cover is not null && selections.Spine?.Blob == cover.Selection.Blob
+                ? new CachedArtworkFace(cover.Image, selections.Spine)
+                : await LoadFaceAsync(directory, selections.Spine, cancellationToken);
             return new CachedGameArtwork(cover, spine, selections.Cover is not null && cover is null || selections.Spine is not null && spine is null);
         }
         catch (Exception e) when (IsStorageError(e)) { return new CachedGameArtwork(null, null, true); }
@@ -126,6 +133,9 @@ public sealed class ArtworkCache(string root)
 
     private static async Task<Selections> ReadSelectionsAsync(string directory, CancellationToken cancellationToken)
     {
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+        Interlocked.Increment(ref ArtworkRefreshDiagnostics.SelectionReads);
+#endif
         var path = Path.Combine(directory, "selection.json");
         // File.Exists hides permission errors; only a genuinely missing file is an empty selection.
         byte[] bytes;
@@ -157,6 +167,9 @@ public sealed class ArtworkCache(string root)
         if (selection is null) return null;
         try
         {
+#if GAMESHELF_PERFORMANCE_DIAGNOSTICS
+            Interlocked.Increment(ref ArtworkRefreshDiagnostics.BlobReads);
+#endif
             var bytes = await ReadImageAsync(Path.Combine(directory, selection.Blob), cancellationToken);
             if (Hash(bytes) != selection.Blob[..64]) return null;
             return new(ArtworkImage.Decode(bytes), selection);
