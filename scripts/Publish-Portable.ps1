@@ -1,9 +1,9 @@
-# Creates review/CI artifacts only; never publishes a GitHub release or registers startup.
+# Builds the portable package; GitHub release publication is handled by CI.
 [CmdletBinding()]
 param(
     [string]$DotnetPath = 'dotnet',
     [ValidatePattern('^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$')]
-    [string]$Version = '0.1.0-preview.1',
+    [string]$Version = '1.0.0',
     [string]$OutputDirectory,
     [switch]$AllowDirty
 )

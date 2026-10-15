@@ -13,7 +13,10 @@ namespace GameShelf.Hosting.SmokeTests;
 
 internal static partial class Program
 {
-    [DllImport("user32.dll")] private static extern int GetWindowRgn(nint window, nint region);
+    [DllImport("user32.dll", SetLastError = true)] private static extern int GetWindowRgn(nint window, nint region);
+    [DllImport("user32.dll", SetLastError = true)] private static extern int GetWindowRgnBox(nint window, out DesktopNative.NativeRect bounds);
+    [DllImport("gdi32.dll", SetLastError = true)] private static extern uint GetObjectType(nint value);
+    [DllImport("gdi32.dll", SetLastError = true)] private static extern int GetRgnBox(nint region, out DesktopNative.NativeRect bounds);
     [DllImport("gdi32.dll")] private static extern bool PtInRegion(nint region, int x, int y);
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(DesktopNative.NativePoint point);
     [DllImport("user32.dll")] private static extern bool DestroyWindow(nint window);
@@ -24,23 +27,88 @@ internal static partial class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        var background = args.Contains("--background", StringComparer.Ordinal);
+        if (background && args.Contains("--measure-desktop-regions", StringComparer.Ordinal))
+            throw new ArgumentException("The interactive region benchmark cannot run in background mode.");
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
-        if (args.Contains("--measure-desktop-regions", StringComparer.Ordinal)) return MeasureDesktopRegions(args);
+        if (args.Contains("--measure-desktop-regions", StringComparer.Ordinal))
+            return MeasureDesktopRegions(args);
 #endif
         var result = 1;
+        var monitorArgument = Array.IndexOf(args, "--monitor");
+        var monitorIndex = monitorArgument >= 0 ? int.Parse(args[monitorArgument + 1]) : 0;
+        var monitors = DesktopNative.GetMonitors();
+        if (monitorIndex < 0 || monitorIndex >= monitors.Count) throw new ArgumentException("Selected test monitor is unavailable.");
+        var monitor = monitors[monitorIndex];
+        if (background && monitor.IsPrimary) throw new ArgumentException("Select a secondary display for background checks.");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml") });
-        var controller = new Window { Title = "Game Shelf hosting checks", Width = 300, Height = 120, Left = 20, Top = 20 };
+        var controller = new Window { Title = "Game Shelf hosting checks", Width = 300, Height = 120,
+            ShowActivated = !background, ShowInTaskbar = !background };
+        controller.SourceInitialized += (_, _) => PlaceBackgroundWindow(controller, monitor);
         controller.Loaded += async (_, _) =>
         {
             try
             {
+                if (background)
+                {
+                    if (!args.Contains("--check-resident-resources", StringComparer.Ordinal))
+                    {
+                        await CheckBackgroundActivityAsync(monitor);
+                        await CheckStaleRecoveryAsync(monitor.DeviceName);
+                    }
+                    var cyclesArgument = Array.IndexOf(args, "--resource-cycles");
+                    await CheckResidentResourcesAsync(monitor.DeviceName, background: true,
+                        cycles: cyclesArgument >= 0 ? int.Parse(args[cyclesArgument + 1]) : 18,
+                        diagnostics: args.Contains("--resource-diagnostics", StringComparer.Ordinal));
+                    Console.WriteLine(args.Contains("--check-resident-resources", StringComparer.Ordinal)
+                        ? $"PASS: background resident resources on {monitor.DeviceName}. SKIP: fullscreen/recovery, dragging, focus, input and cross-monitor acceptance."
+                        : $"PASS: background fullscreen/recovery/resources on {monitor.DeviceName}. SKIP: dragging, focus, input and cross-monitor acceptance.");
+                    result = 0;
+                    return;
+                }
+                if (args.Contains("--check-region-invalidation", StringComparer.Ordinal))
+                {
+                    var repetitionsArgument = Array.IndexOf(args, "--repetitions");
+                    var repetitions = repetitionsArgument >= 0 ? int.Parse(args[repetitionsArgument + 1]) : 1;
+                    if (repetitions is < 1 or > 20) throw new ArgumentException("Region repetitions must be between one and twenty.");
+                    var burstArgument = Array.IndexOf(args, "--query-burst");
+                    var queryBurst = burstArgument >= 0 ? int.Parse(args[burstArgument + 1]) : 0;
+                    if (queryBurst is < 0 or > 500) throw new ArgumentException("Query burst must be between zero and five hundred.");
+                    for (var repetition = 1; repetition <= repetitions; repetition++)
+                    {
+                        await CheckRegionInvalidationAsync(queryBurst);
+                        Console.WriteLine($"PASS: region invalidation repetition {repetition}/{repetitions}.");
+                    }
+                    result = 0;
+                    return;
+                }
+                if (args.Contains("--check-region-query", StringComparer.Ordinal))
+                {
+                    var queriesArgument = Array.IndexOf(args, "--query-count");
+                    var queries = queriesArgument >= 0 ? int.Parse(args[queriesArgument + 1]) : 0;
+                    if (queries is < 0 or > 1_000_000) throw new ArgumentException("Query count must be between zero and one million.");
+                    await CheckRegionQueryAsync(queries);
+                    result = 0;
+                    return;
+                }
+                if (args.Contains("--check-stale-recovery", StringComparer.Ordinal))
+                {
+                    await CheckStaleRecoveryAsync();
+                    result = 0;
+                    return;
+                }
                 await CheckRegionsAsync();
                 await CheckRegionInvalidationAsync();
                 await CheckDraggingAsync();
                 await CheckActivityAsync();
                 await CheckFallbackAsync();
-                if (args.Contains("--desktop", StringComparer.Ordinal)) await CheckExplorerAsync(controller);
+                if (args.Contains("--desktop", StringComparer.Ordinal))
+                {
+                    await CheckStaleRecoveryAsync();
+                    await CheckExplorerAsync(controller);
+                    await CheckResidentResourcesAsync();
+                }
                 Console.WriteLine("PASS: native regions, icon exclusions, bounded dragging, fullscreen events/suspension, fallback and disposal."
                     + (args.Contains("--desktop", StringComparer.Ordinal) ? " Real Explorer hosting/recovery also passed." : " Real Explorer checks require --desktop."));
                 result = 0;
@@ -352,9 +420,46 @@ internal static partial class Program
     private static bool InRegion(DesktopShelfWindow child, Point point)
     {
         var region = DesktopNative.CreateRectRgn(0, 0, 0, 0);
+        Require(region != 0, "Could not allocate the native region inspection destination.");
         try
         {
-            Require(GetWindowRgn(child.Handle, region) > 0, "No native shelf region exists.");
+            var kind = GetWindowRgn(child.Handle, region);
+            var error = Marshal.GetLastPInvokeError();
+            if (kind <= 0)
+            {
+                var failureQpc = System.Diagnostics.Stopwatch.GetTimestamp();
+                var destinationType = GetObjectType(region);
+                var destinationBoxKind = GetRgnBox(region, out var destinationBox);
+                var destinationBoxError = Marshal.GetLastPInvokeError();
+                var boxKind = GetWindowRgnBox(child.Handle, out var box);
+                var boxError = Marshal.GetLastPInvokeError();
+                var retryKind = GetWindowRgn(child.Handle, region);
+                var retryError = Marshal.GetLastPInvokeError();
+                var freshRegion = DesktopNative.CreateRectRgn(0, 0, 0, 0);
+                var freshKind = -1;
+                int? freshError = null;
+                try
+                {
+                    if (freshRegion != 0)
+                    {
+                        freshKind = GetWindowRgn(child.Handle, freshRegion);
+                        freshError = Marshal.GetLastPInvokeError();
+                    }
+                }
+                finally { if (freshRegion != 0) DesktopNative.DeleteObject(freshRegion); }
+                throw new InvalidOperationException($"Could not read the native shelf region: kind={kind}, error={error}, "
+                    + $"failureQpc={failureQpc}, "
+                    + $"HWND alive={DesktopNative.IsWindow(child.Handle)}, loaded={child.IsLoaded}, "
+                    + $"visible={child.IsVisible}, suspended={child.Shelf.IsSuspended}, "
+                    + $"nativeVisible={DesktopNative.IsWindowVisible(child.Handle)}, iconic={DesktopNative.IsIconic(child.Handle)}, "
+                    + $"sourceMatches={ReferenceEquals(HwndSource.FromHwnd(child.Handle)?.RootVisual, child)}, "
+                    + $"chrome={System.Windows.Shell.WindowChrome.GetWindowChrome(child) is not null}, point={point}, "
+                    + $"destination=0x{region:X}, destinationType={destinationType}, "
+                    + $"destinationBoxKind={destinationBoxKind}, destinationBoxError={destinationBoxError}, destinationBox={destinationBox.ToRect()}, "
+                    + $"boxKind={boxKind}, boxError={boxError}, box={box.ToRect()}, "
+                    + $"retryKind={retryKind}, retryError={retryError}, freshAllocated={freshRegion != 0}, "
+                    + $"freshKind={freshKind}, freshError={freshError?.ToString() ?? "not queried"}. Original failure retained.");
+            }
             var scale = VisualTreeHelper.GetDpi(child);
             return PtInRegion(region, (int)(point.X * scale.DpiScaleX), (int)(point.Y * scale.DpiScaleY));
         }

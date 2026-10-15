@@ -43,9 +43,14 @@ internal static class Program
                 await CheckCredentialsAsync();
                 CheckMatching();
                 await CheckAutomaticAsync(root);
-                await CheckSettingsConnectionAsync(root);
-                await CheckPickerAsync(root);
-                Console.WriteLine("Artwork HTTP, matching/ranking, automatic jobs, shared credentials/restart, manual priority, suspension, cache/offline and picker checks passed.");
+                if (args.Contains("--background", StringComparer.Ordinal))
+                    Console.WriteLine("PASS: background artwork HTTP/cache/credentials/matching/automatic jobs. SKIP: connection dialog and picker interaction checks.");
+                else
+                {
+                    await CheckSettingsConnectionAsync(root);
+                    await CheckPickerAsync(root);
+                    Console.WriteLine("Artwork HTTP, matching/ranking, automatic jobs, shared credentials/restart, manual priority, suspension, cache/offline and picker checks passed.");
+                }
             }
             catch (Exception exception) { Console.Error.WriteLine(exception.GetType().Name + ": " + exception.Message); exitCode = 1; }
             finally { Directory.Delete(root, true); app.Shutdown(exitCode); }

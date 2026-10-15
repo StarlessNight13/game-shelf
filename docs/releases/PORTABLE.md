@@ -1,11 +1,17 @@
-# Game Shelf portable preview
+# Game Shelf installer and portable packages
 
-This is a Windows x64 preview candidate. Open `package-manifest.json` for the version, source commit, SDK and bundled .NET/Desktop runtime versions. `sourceDirty: true` identifies an uncommitted local build. There is no installer, service, elevation request, automatic updater or automatic startup registration.
+Windows x64 releases start at v1.0.0 and increment the patch version for later successful main pushes. Open `package-manifest.json` in the installed/extracted folder for the exact version, source commit, SDK and bundled .NET/Desktop runtime versions. `sourceDirty: true` identifies an uncommitted local build. Both formats include the runtime, use the same application payload and keep startup opt-in. Neither installs a service or automatic updater.
+
+## Install
+
+Download `GameShelf-<version>-win-x64-Setup.exe` and its `.sha256` file from the same trusted GitHub release. Compare the checksum with `Get-FileHash -Algorithm SHA256 .\GameShelf-<version>-win-x64-Setup.exe`. Run Setup to install for the current user; it requests no elevation. The default location is `%LOCALAPPDATA%\Programs\GameShelf`. Setup creates a Start menu entry and an Apps & features uninstall entry. Desktop shortcut and launch-after-install options are unchecked by default. Packages remain unsigned.
+
+Exit Game Shelf before upgrading with a newer Setup executable. Keeping the same install folder retains a startup command already enabled in Settings. To remove the program, use Windows Settings → Apps → Installed apps → Game Shelf → Uninstall. The uninstaller removes its files, shortcuts and only a GameShelf logon command pointing exactly to that installed executable. Settings, artwork and Credential Manager keys remain; follow **Remove** below for complete data removal. A portable installation at another path keeps its own startup command.
 
 ## Extract and run
 
 1. Use Windows 10/11 x64. Windows 11 at 100% scaling has been exercised; Windows 10 and other scaling settings remain acceptance gates. x86 and ARM64 packages are not provided.
-2. Compare the ZIP's SHA-256 with the checksum obtained from the same trusted build/PR. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\GameShelf-0.1.0-preview.1-win-x64.zip`. Hashes do not authenticate a publisher. The candidate is unsigned.
+2. Compare the ZIP's SHA-256 with the checksum obtained from the same trusted release/build. In PowerShell, run `Get-FileHash -Algorithm SHA256 .\GameShelf-1.0.0-win-x64.zip` (substitute your downloaded version). Hashes do not authenticate a publisher. Packages are unsigned.
 3. Extract the **whole folder** to a stable local location you can write, such as a folder under your user profile. Do not run from inside the ZIP or copy just the executable. Run `GameShelf.App.exe`. A separately installed .NET SDK or Desktop Runtime is not needed; Windows native prerequisites still apply. Do not disable Windows security controls to run an untrusted download.
 4. The first launch shows an inert demo shelf on the Explorer desktop, beneath ordinary windows. Fullscreen apps on its monitor pause/hide the shelf until coverage ends; the tray and event listener remain resident. Enable Use installed games in Settings → Library & sources deliberately to discover/launch local games. Use the tray's Preview mode or `--preview` for diagnostics; Explorer attachment failure restores the preview. Explicit saved mode preferences survive later executable launches. Artwork stays marked as a placeholder until chosen locally or fetched using a configured connection.
 5. Startup defaults off. If you opt in through Settings, keep the executable at the same stable location. Disable startup before moving or removing it. No account, API key or network is needed for demo/offline cached use.
@@ -24,7 +30,7 @@ The bundled runtime does not receive system-wide .NET servicing automatically. A
 
 1. In Settings, disable Launch at Windows logon. Confirm Game Shelf is no longer enabled in Windows Startup apps. If the app cannot run, inspect the current-user `Software\Microsoft\Windows\CurrentVersion\Run` key and remove only the `GameShelf` value whose command points to this application's executable; preserve any unrelated value. Never remove other Run entries.
 2. For complete removal, choose Remove key in Settings → Artwork (or remove **only** `GameShelf/SteamGridDB` from Windows Credential Manager), then Exit from the tray. This removes no downloaded image or game executable by itself.
-3. Delete the extracted application folder. There is no Apps & features installer entry. Check Task Manager to confirm GameShelf.App has exited; the game processes it previously launched are independent.
+3. For the installed version, use its Apps & features uninstall entry. For the portable version, delete the extracted application folder. Check Task Manager to confirm GameShelf.App has exited; the game processes it previously launched are independent.
 4. Delete `%LOCALAPPDATA%\GameShelf` for complete removal. **Keep/back up that folder and the credential only when explicitly requesting preservation for a reinstall.** If you used isolated data or an explicit artwork cache, remove only the folders you assigned to this app. Do not delete a parent/shared folder. Manual entries reference game executables; never delete those executables as part of removing Game Shelf.
 
-Clean-machine installation, real startup/uninstall and final visual acceptance remain pending; see `MANUAL_REGRESSION.md`. `THIRD_PARTY_NOTICES.md` describes runtime attribution and the unresolved repository license decision.
+Clean-machine installation, real reboot/logon and final visual acceptance remain pending; see `MANUAL_REGRESSION.md`. Automated install/uninstall observations are recorded separately there. `THIRD_PARTY_NOTICES.md` describes runtime attribution and the unresolved repository license decision.

@@ -162,6 +162,9 @@ public partial class MainWindow : Window
         var waitingForDesktop = _host.IsAttaching || (_initializing && (Application.Current as App)?.StartOnDesktop == true);
         if (!desktop && !waitingForDesktop && !IsVisible && !_closing) ShowControls();
         Shelf.Visibility = desktop ? Visibility.Collapsed : Visibility.Visible;
+        // Only the live shelf owns interaction/feedback clocks. The menu has
+        // already moved out of the preview before it is suspended here.
+        Shelf.SetSuspended(desktop || waitingForDesktop || _host.IsSuspended);
         Shelf.ItemScale = Preferences.ShelfItemScale;
         Height = Shelf.Height + 8; // Preserve the case/menu shadow below the row.
         Title = desktop ? "Game Shelf - Desktop controls" : "Game Shelf - Preview";
@@ -413,8 +416,10 @@ public partial class MainWindow : Window
 
     private void ShowLaunchFeedback(string gameId, CaseLaunchState state)
     {
+        if (_closing) return;
         Shelf.ShowLaunchFeedback(gameId, state);
-        if (_desktopShelf?.TryGetTarget(out var desktop) == true) desktop.ShowLaunchFeedback(gameId, state);
+        if (_host?.Mode == DesktopHostMode.Desktop && _desktopShelf?.TryGetTarget(out var desktop) == true && desktop.IsLoaded)
+            desktop.ShowLaunchFeedback(gameId, state);
     }
 
     private void OpenArtwork(string? gameId = null)

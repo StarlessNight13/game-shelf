@@ -6,11 +6,20 @@ A Windows desktop game shelf inspired by the physical DVD-case display in the [o
 
 ## Current state
 
-The shelf implements desktop hosting with a preview fallback, installed-library discovery, validated launch requests, game actions, saved preferences, tray controls and opt-in logon startup. Central Settings manages a shared artwork connection, automatic matching, derived spines and manual overrides. Self-contained Windows x64 preview packaging and package integrity checks are available. This remains a preview; final visual, live-service, real-game and clean-machine acceptance is tracked in the [release checklist and recorded evidence](docs/releases/MANUAL_REGRESSION.md).
+The shelf implements desktop hosting with a preview fallback, installed-library discovery, validated launch requests, game actions, saved preferences, tray controls and opt-in logon startup. Central Settings manages a shared artwork connection, automatic matching, derived spines and manual overrides. Self-contained Windows x64 installer and portable packages start at version **1.0.0**. Remaining visual, live-service, real-game and clean-machine acceptance is tracked in the [release checklist and recorded evidence](docs/releases/MANUAL_REGRESSION.md).
 
 The first launch is an Explorer desktop widget with inert demo cases and its position locked; later executable launches restore saved preferences. Ordinary windows cover it. A visible fullscreen app on its monitor pauses/hides the shelf; minimizing, closing or leaving fullscreen resumes it without activation. The process stays resident for automatic resume and tray access. Recorded desktop checks cover Windows 11 at 100% scaling; Windows 10, actual higher/mixed DPI, exclusive games and Explorer/power/logon lifecycle remain pending. Cases use marked placeholders until local images are chosen or a configured artwork connection supplies confident matches. The [visual reference and measurements](docs/REFERENCE.md) retain the outstanding appearance differences. **Demo cases never launch programs.** Real game launch acceptance per platform remains pending; Windows process creation is checked with an owned test executable.
 
 Without an artwork key, startup and library refresh make no artwork network requests. With automatic fetching enabled and a saved key, missing real-game artwork is fetched on startup or library refresh; complete caches need no downloads. Live SteamGridDB account compatibility and real-library match review remain pending.
+
+## Windows downloads
+
+Successful pushes to `main` publish stable [GitHub Releases](https://github.com/StarlessNight13/game-shelf/releases), starting at **v1.0.0**, then **v1.0.1**, **v1.0.2**, and onward. Each release includes two Windows x64 downloads and their SHA-256 checksum files:
+
+- **Installable:** `GameShelf-<version>-win-x64-Setup.exe` installs for the current user under `%LOCALAPPDATA%\Programs\GameShelf`, with Start menu and uninstall entries. A desktop shortcut is optional.
+- **Portable:** `GameShelf-<version>-win-x64.zip` contains the complete application folder. Extract it and run `GameShelf.App.exe`.
+
+Both bundle .NET; users do not need the SDK or Desktop Runtime. Startup remains opt-in. Installer removal preserves settings, artwork and credentials; see [installation, upgrades and complete removal](docs/releases/PORTABLE.md). Downloads are unsigned and retain the recorded limitations.
 
 ## Requirements
 
@@ -70,16 +79,34 @@ dotnet run --project tests/GameShelf.Hosting.SmokeTests -c Release
 dotnet run --project tests/GameShelf.Settings.SmokeTests -c Release
 ```
 
-Create and check a portable preview candidate on Windows after committing the source:
+The App suite also checks the compiled assemblies: ordinary builds omit profiling counters, layout timing overrides and benchmark entry points; builds with `-p:GameShelfPerformanceDiagnostics=true` verify that the opt-in diagnostics are present.
+
+For a native-region failure, the Hosting suite can repeat its unchanged coverage checks or inspect a fixed owned window separately:
+
+```powershell
+dotnet run --project tests/GameShelf.Hosting.SmokeTests -c Release -- --check-region-invalidation --repetitions 20
+dotnet run --project tests/GameShelf.Hosting.SmokeTests -c Release -- --check-region-query --query-count 500000
+dotnet run --project tests/GameShelf.Hosting.SmokeTests -c Release -- --background --monitor 1 --check-resident-resources --resource-cycles 90 --resource-diagnostics
+```
+
+The first two commands need the interactive desktop. Region-query checks clear only their own fixture's region to characterize the native API; they do not establish recovery behavior. An optional `--query-burst 500` adds inspection calls during animation for diagnostic stress; default coverage frequency is unchanged. Failures retain the first native error, destination/source checks, same/fresh-destination query results, callback stack and bounded native-message history. Resource diagnostics add USER/window/thread/module-name checkpoints; their observer overhead must be kept separate from ordinary resource samples. Passing retries do not close the [recorded intermittent failures](docs/releases/MANUAL_REGRESSION.md).
+
+Create and check the Windows packages after committing the source:
 
 ```powershell
 ./scripts/Publish-Portable.ps1
-./scripts/Test-Portable.ps1 -ArchivePath artifacts/packages/GameShelf-0.1.0-preview.1-win-x64.zip
+./scripts/Test-Portable.ps1 -ArchivePath artifacts/packages/GameShelf-1.0.0-win-x64.zip
+./scripts/Publish-Installer.ps1 -ArchivePath artifacts/packages/GameShelf-1.0.0-win-x64.zip
+./scripts/Test-Installer.ps1 -InstallerPath artifacts/packages/GameShelf-1.0.0-win-x64-Setup.exe -ArchivePath artifacts/packages/GameShelf-1.0.0-win-x64.zip
 ```
 
 `-DotnetPath <dotnet.exe>` selects an isolated SDK for the build/test runner and publisher. Packaging uses .NET 10, an untrimmed `win-x64` self-contained publish profile, a version/source/runtime manifest, per-file hashes and a ZIP checksum. It includes runtime licenses and matching upstream WPF/Windows Forms notices. `-AllowDirty` explicitly labels an uncommitted local candidate; existing ZIPs are never overwritten. Packaging can contact NuGet and official notice URLs; application startup makes no such requests. `Test-Portable.ps1 -VerifyOnly` performs integrity/rejection checks without starting the app. Normal package checks start only inert demos with isolated data and verify the loaded bundled runtime, saved preferences and clean exit.
 
-Windows CI retains tested ZIP/checksum/evidence artifacts for 14 days; it does not publish GitHub releases. The candidate bundles its own runtime and does not require an installed .NET SDK/Desktop Runtime. Extract the whole folder and run `GameShelf.App.exe`. Default user data remains outside that folder. See [portable use, complete removal and requested data preservation](docs/releases/PORTABLE.md), [release notes/blockers](docs/releases/RELEASE_NOTES.md) and [third-party notices/source-license status](docs/releases/THIRD_PARTY_NOTICES.md). Fresh-machine use/removal, source redistribution terms and the earlier visual/lifecycle/platform gates must be accepted before a public release.
+Installer builds require the [Inno Setup 6 compiler](https://jrsoftware.org/isdl.php), already included in the Windows 2025 GitHub runner. `-IsccPath <ISCC.exe>` selects another compiler location. The builder verifies the portable archive and packages that exact payload, including runtime notices and provenance. Installer tests use a temporary install directory and isolated demo data, verify every installed payload hash, observe the bundled runtime and check startup/exit/uninstall. The optional `-CheckStartupCleanup` is for disposable accounts without an existing GameShelf Run entry; CI uses it to check removal of the installed executable's startup command and preservation of a foreign command. Ordinary local checks preserve the user's startup state.
+
+The [Windows workflow](.github/workflows/windows-build.yml) runs version-selection checks, all seven suites and both package checks before publishing. Main runs use [queued concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) through version selection, packaging and publication. `Get-ReleaseVersion.ps1` starts from the project's `1.0.0` base and selects the next unused patch from stable tags/releases. A tag reserved by interrupted publication is reused only for its exact source commit. Reruns of a complete release keep its version/assets; unfinished drafts can resume. Failed publication can leave a reserved patch number. Resuming an older release preserves a newer release's Latest designation.
+
+Pull requests and manual runs retain packages/checksums/evidence as CI artifacts for 14 days without publishing. Only the release job receives `contents: write`, using the built-in `GITHUB_TOKEN`; no additional publishing secret is required. See [release notes/limitations](docs/releases/RELEASE_NOTES.md) and [third-party notices/source-license status](docs/releases/THIRD_PARTY_NOTICES.md). Release numbering does not close the manual visual, lifecycle, platform or clean-machine acceptance gates.
 
 The shelf opens near the bottom center of the primary monitor's work area. Hover the **GAME SHELF** spine at the left of the cases to reveal **Refresh library**, **Add game (.exe)…**, **Settings** and **Exit Game Shelf**. It expands with the same proportions as a game cover and stays open during keyboard navigation within its controls. Tab can focus the menu spine and enter its controls. The shelf stays stationary by default. In **Settings → Shelf layout**, check **Enable shelf dragging** and save, then drag the revealed menu title to move it within the selected monitor’s work area. Movement stops at every edge, including the taskbar boundary; use **Exit Game Shelf** or Escape to exit. Left-clicking a case or pressing Enter/Space requests a launch directly. Right-click opens its game action menu, which also includes **Play**; demo cases show a preview message. Escape dismisses an open game menu before it exits the shelf.
 
@@ -138,6 +165,29 @@ dotnet run --project tests/GameShelf.Settings.SmokeTests -c Release -- --desktop
 Captures go to ignored `artifacts/phase-06/`; use `-OutputDirectory <folder>` to retain separate size comparisons. The helper verifies saved size against actual preview/desktop spine bounds and restart, then checks an actual popup through native tray callbacks and physical menu clicks, including hidden refresh and full exit. It never enables the user's startup entry or launches a game. Actual tray-icon clicks, Explorer restart and reboot are separate acceptance checks.
 
 Run `scripts/Capture-Widget.ps1` on an interactive Windows desktop after the Release build to check default desktop startup, ordinary-window coverage, fullscreen pause/resume, startup during fullscreen and short process CPU samples. It uses isolated inert demos and owned probe windows, then restores the desktop; evidence goes to ignored `artifacts/phase-08/widget/`. Optional `-BaselinePath <previous GameShelf.App.exe>` adds a before capture/sample from a retained previous build.
+
+Hidden preview shelves and released desktop shelves receive no launch-feedback clocks or clearing timers. Switching back restores the preview menu; late recovery failures cannot close a newer desktop attachment.
+
+For repeatable idle resource samples on an interactive Windows desktop, use:
+
+```powershell
+foreach ($scenario in 'Preview', 'Desktop', 'Occluded', 'Fullscreen', 'Resumed') {
+    ./scripts/Measure-Performance.ps1 -Scenario $scenario -OutputDirectory artifacts/performance/current
+}
+```
+
+To keep using the primary display, run the background subset and desktop samples on a secondary monitor:
+
+```powershell
+./scripts/Test-Windows.ps1 -MonitorIndex 1 -Background
+foreach ($scenario in 'Desktop', 'Occluded', 'Fullscreen', 'Resumed') {
+    ./scripts/Measure-Performance.ps1 -MonitorIndex 1 -Background -Scenario $scenario -OutputDirectory artifacts/performance/secondary
+}
+```
+
+Monitor indices use the app's order: primary first, then device name. Background mode requires a secondary display, uses nonactivating probe windows, and issues no desktop minimization, pointer movement or foreground restoration calls. The background suites run non-UI contracts and selected-monitor fullscreen/recovery/resource checks; skipped focus, dialog, dragging and physical-input checks remain pending. Preview sampling and the physical capture helpers require an uninterrupted interactive session. Desktop sampling stops if the app's preview fallback appears; that fallback can activate its window. Monitor selection in `Test-Windows.ps1` applies to its background subset.
+
+Each sampler invocation starts three fresh isolated demo processes, warms each for ten seconds, and samples for sixty seconds. CSV records normalized process CPU, private bytes, working set and native resource counts; JSON records run totals, selected display, mode and staged binary hashes. Interactive mode temporarily minimizes/restores desktop windows and restores the pointer. Both modes close their own processes and delete temporary data. Use a fresh output directory for each comparison; existing scenario samples are preserved. An interrupted CSV without JSON is incomplete. The sampler measures no presented frames, GPU time or network traffic. Primary user activity can cause native event work during background samples; see the [recorded results and remaining acceptance](docs/releases/MANUAL_REGRESSION.md).
 
 Optional offline sample artwork (use only images you have permission to use):
 

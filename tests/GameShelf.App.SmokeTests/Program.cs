@@ -25,6 +25,8 @@ internal static partial class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        CheckPerformanceBuild();
+        if (args.Contains("--background", StringComparer.Ordinal)) return RunBackgroundContracts();
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
         if (args.Contains("--measure-artwork-refresh"))
             return MeasureArtworkRefresh(args);
@@ -38,7 +40,7 @@ internal static partial class Program
             return MeasureAnimationLayout(args);
 #endif
         var result = 1;
-        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        using var app = new IsolatedLifecycleApplication();
         app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml") });
         // These checks drive animation/focus explicitly. A runner's stationary pointer
         // must not open cases as layout moves underneath it; physical input is checked
@@ -54,6 +56,7 @@ internal static partial class Program
             try
             {
                 await CheckLibraryControllerAsync();
+                await CheckResidentFeedbackAsync();
                 if (args.Contains("--local-discovery"))
                 {
                     using var helperCancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));

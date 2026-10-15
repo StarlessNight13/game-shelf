@@ -1,8 +1,8 @@
-# 0.1.0-preview.1 — Portable preview candidate
+# Game Shelf 1.0 releases
 
-**Release status: review/testing only.** No final release or visual acceptance is declared. Consult the source commit and bundled runtime versions in `package-manifest.json`; local uncommitted packages are labelled `sourceDirty`.
+**Initial release: v1.0.0.** Later successful main pushes increment the patch version automatically. GitHub publishes these as stable releases with Windows x64 installer and portable downloads. Consult the exact version, source commit and bundled runtime versions in `package-manifest.json`; local uncommitted packages are labelled `sourceDirty`. The validation still pending below remains recorded.
 
-Packaging provides a self-contained Windows x64 portable ZIP, archive and per-file SHA-256 checks, source/version/runtime provenance, runtime licenses/notices, an extracted-executable integration check and one local/CI regression runner. CI retains tested candidates as artifacts; it does not publish GitHub releases. The portable format is provisional until clean-machine testing determines whether an installer is necessary.
+Packaging provides a self-contained Windows x64 portable ZIP and a per-user `Setup.exe` built from the same verified payload. Both downloads have SHA-256 sidecars; payload files have individual hashes, source/version/runtime provenance and runtime licenses/notices. CI runs the regression suites, portable startup/preferences checks and installer payload/startup/uninstall checks before publication. Pull requests and manual workflow runs retain artifacts without publishing. Installer removal preserves user data/credentials and removes only its own exact opt-in logon command. Clean-machine and Windows security-prompt acceptance remain pending.
 
 The shelf provides slim DVD-style spines and hover expansion, Explorer hosting with preview fallback, local Steam/Epic/limited Store-GDK discovery and manual executable entries, validated platform/manual launch requests, saved placement/order/visibility, tray controls, duplicate-instance protection and opt-in logon registration. Demo entries remain inert. Discovery, launchers and hosting retain the limits in the [release checklist](MANUAL_REGRESSION.md); successful launch dispatch does not prove a game loaded.
 
@@ -18,13 +18,13 @@ Left-clicking a case or pressing Enter/Space now requests a launch directly. Rig
 
 The selected cover now shows animated **Launching…** feedback during validation/dispatch, followed by green **Launch requested** or red **Launch failed**. The outline, spinner and progress line respect Windows animation preferences and preserve fixed case height. Clicking outside game actions closes the menu in preview and desktop modes and passes the click through to its target.
 
-## Known release blockers
+## Known limitations and pending validation
 
 - Exact reference appearance with permitted real cover/spine artwork is not accepted. The supplied screenshots show marked placeholders; source color/crop/shadows/easing, row extent and actual 125%/150% comparisons remain open.
 - Windows 10, actual mixed DPI, monitor disconnect/reconnect, physical tray activation, actual Explorer restart and real reboot/logon need acceptance evidence.
 - Real Epic/GDK discovery, real Steam/Epic/GDK/manual game launches, live SteamGridDB account compatibility, automatic matching on real libraries and interrupted-write UX require acceptance checks.
 - Fresh-machine use/removal without preinstalled .NET, startup cleanup and deliberate data/credential retention/removal must pass the manual matrix.
-- The owner must choose repository redistribution terms before a public release. Packages are unsigned; publisher-signing and Windows security prompt behavior are unverified.
+- Repository redistribution terms remain undecided; release publication adds no source/binary license grant. Packages are unsigned; publisher-signing and Windows security prompt behavior are unverified.
 
 ## Upgrade/removal and reporting
 

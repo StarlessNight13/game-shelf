@@ -2,7 +2,7 @@
 
 ## Repository source
 
-The repository has no source license. This preview artifact is for project review/testing; it does not invent a license grant. The repository owner must establish source/binary redistribution terms before a public release. The runtime licenses below do not license Game Shelf itself.
+The repository has no source license. Automatic release publication adds no source/binary license grant. Repository redistribution terms remain an owner decision. The runtime licenses below do not license Game Shelf itself.
 
 ## Bundled Microsoft components
 

@@ -30,9 +30,14 @@ internal static class Program
                 NativeStartup(root);
                 Instance(root);
                 await TrayAsync(args.Contains("--desktop"));
-                await DialogAsync(root);
-                await MetadataDialogAsync(root);
-                Console.WriteLine("Settings persistence, recovery, projection, placement, startup, instance and tray checks passed.");
+                if (args.Contains("--background", StringComparer.Ordinal))
+                    Console.WriteLine("PASS: background settings storage/projection/startup/instance/tray callbacks. SKIP: settings and metadata dialogs.");
+                else
+                {
+                    await DialogAsync(root);
+                    await MetadataDialogAsync(root);
+                    Console.WriteLine("Settings persistence, recovery, projection, placement, startup, instance and tray checks passed.");
+                }
                 result = 0;
             }
             catch (Exception exception) { Console.Error.WriteLine(exception.GetType().Name + ": " + exception.Message); }

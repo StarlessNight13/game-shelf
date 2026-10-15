@@ -11,7 +11,7 @@ namespace GameShelf.Hosting.SmokeTests;
 
 internal static partial class Program
 {
-    private static async Task CheckRegionInvalidationAsync()
+    private static async Task CheckRegionInvalidationAsync(int queryBurst = 0)
     {
         var games = await new DemoGameLibrarySource().ScanAsync();
         foreach (var itemScale in new[] { 0.5, 0.75, 1.0, 1.5 })
@@ -21,14 +21,31 @@ internal static partial class Program
             shelf.Menu = new ShelfMenu { MenuContent = new Button { Content = "Owned menu fixture" } };
             var child = new DesktopShelfWindow(shelf) { Left = 30, Top = 30 };
             child.CreateHandle();
+            using var history = new NativeRegionHistory(child);
             var partialFrames = 0;
             string? coverageFailure = null;
+            string? failureHistory = null;
             GameCase? target = null;
             EventHandler rendering = (_, _) =>
             {
                 if (target is not { Expansion: > 0 and < 1 }) return;
                 partialFrames++;
-                coverageFailure ??= FindCoverageFailure(child, shelf);
+                if (coverageFailure is not null) return;
+                // Rendering callbacks run outside the awaiting test's try/catch.
+                // Retain the failing native assertion for the normal test report.
+                try
+                {
+                    coverageFailure = FindCoverageFailure(child, shelf);
+                    // Explicit diagnostic stress only; ordinary coverage checks
+                    // retain their original observation frequency.
+                    for (var query = 0; coverageFailure is null && query < queryBurst; query++)
+                        _ = InRegion(child, new Point(1, 1));
+                }
+                catch (InvalidOperationException exception)
+                {
+                    coverageFailure = exception + "\nActive rendering callback stack:\n" + Environment.StackTrace;
+                }
+                if (coverageFailure is not null) failureHistory = history.Describe();
             };
             try
             {
@@ -40,7 +57,8 @@ internal static partial class Program
                 target.SetExpanded(true); await Task.Delay(300);
                 target.SetExpanded(false); await Task.Delay(300);
                 Require(partialFrames >= 3 && coverageFailure is null,
-                    $"Native hit coverage failed during reversal at item scale {itemScale}: {coverageFailure ?? "no intermediate frames"}.");
+                    $"Native hit coverage failed during reversal at item scale {itemScale}: {coverageFailure ?? "no intermediate frames"}.\n"
+                    + failureHistory);
                 CompositionTarget.Rendering -= rendering;
 
                 shelf.SetGames(games.Reverse().Take(3).ToArray());

@@ -13,6 +13,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
 {
     private readonly Func<ShelfView> _createShelf;
     private readonly Func<ExplorerDesktopSurface?> _findSurface;
+    private readonly Func<ExplorerDesktopSurface, Task<Rect[]>> _readIcons;
     private readonly Dispatcher _dispatcher;
     private readonly HwndSource _notifications;
     private readonly DispatcherTimer _refresh;
@@ -31,10 +32,12 @@ public sealed class WindowsDesktopHost : IDesktopHost
 
     public WindowsDesktopHost(Func<ShelfView> createShelf) : this(createShelf, ExplorerDesktopSurface.Find) { }
 
-    internal WindowsDesktopHost(Func<ShelfView> createShelf, Func<ExplorerDesktopSurface?> findSurface)
+    internal WindowsDesktopHost(Func<ShelfView> createShelf, Func<ExplorerDesktopSurface?> findSurface,
+        Func<ExplorerDesktopSurface, Task<Rect[]>>? readIcons = null)
     {
         _createShelf = createShelf;
         _findSurface = findSurface;
+        _readIcons = readIcons ?? (surface => Task.Run(surface.ReadIconBounds));
         _dispatcher = Dispatcher.CurrentDispatcher;
         _taskbarCreated = DesktopNative.RegisterWindowMessage("TaskbarCreated");
         // A hidden top-level window receives broadcasts; message-only windows do not.
@@ -168,7 +171,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
         if (_iconQuery is null || _iconQuery.IsCompleted)
         {
             _iconQuerySurface = surface;
-            _iconQuery = Task.Run(surface.ReadIconBounds);
+            _iconQuery = _readIcons(surface);
         }
         else if (_iconQuerySurface != surface)
             throw new InvalidOperationException("The previous desktop icon provider is still unavailable.");
@@ -278,6 +281,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
                 try { await AttachAsync(generation); return; }
                 catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
+                    if (!IsCurrent(generation)) return;
                     lastError = exception;
                     ReleaseDesktop();
                 }
