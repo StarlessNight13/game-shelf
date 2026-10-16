@@ -111,10 +111,14 @@ internal static partial class Program
             Invoke("ShowLaunchFeedback", games[0].Id, CaseLaunchState.Requested);
             Require(FeedbackTimer(preview) && !FeedbackTimer(desktop),
                 "An unloaded previous desktop shelf received terminal feedback.");
-            preview.Menu!.SetHovered(true);
-            await UntilAsync(() => preview.Menu!.Expansion == 1);
+            // Suspend an active clock: waiting for its rendered endpoint depends
+            // on the runner's desktop and finishes the work we need to cancel.
+            var restoredMenu = preview.Menu!;
+            restoredMenu.SetHovered(true);
+            Require(restoredMenu.HasAnimatedProperties,
+                "Restored preview menu did not start an expansion clock.");
             preview.SetSuspended(true);
-            Require(!FeedbackTimer(preview) && !preview.Menu!.HasAnimatedProperties,
+            Require(!FeedbackTimer(preview) && !restoredMenu.HasAnimatedProperties && restoredMenu.Expansion == 0,
                 "Preview suspension retained restored menu/feedback clocks.");
             Console.WriteLine("PASS: resident controller routes feedback only to live shelves; hidden/suspended timers and clocks stop.");
         }
