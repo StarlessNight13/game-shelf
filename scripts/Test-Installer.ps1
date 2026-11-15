@@ -45,9 +45,9 @@ function Read-Startup {
 function Run-Setup([string]$Executable, [string]$Arguments) {
     $options = New-Object Diagnostics.ProcessStartInfo
     $fullExecutable = (Resolve-Path -LiteralPath $Executable).ProviderPath
-    $options.FileName = [IO.Path]::GetFileName($fullExecutable)
+    $options.FileName = $fullExecutable
     $options.WorkingDirectory = [IO.Path]::GetDirectoryName($fullExecutable)
-    $options.Arguments = $Arguments; $options.UseShellExecute = $false
+    $options.Arguments = $Arguments; $options.UseShellExecute = $true
     $owned = [Diagnostics.Process]::Start($options)
     try {
         if (!$owned.WaitForExit(120000)) { $owned.Kill(); $owned.WaitForExit(); throw 'Installer/uninstaller timed out.' }
