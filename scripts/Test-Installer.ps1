@@ -44,8 +44,9 @@ function Read-Startup {
 }
 function Run-Setup([string]$Executable, [string]$Arguments) {
     $options = New-Object Diagnostics.ProcessStartInfo
-    $options.FileName = [IO.Path]::GetFileName($Executable)
-    $options.WorkingDirectory = [IO.Path]::GetDirectoryName($Executable)
+    $fullExecutable = (Resolve-Path -LiteralPath $Executable).ProviderPath
+    $options.FileName = [IO.Path]::GetFileName($fullExecutable)
+    $options.WorkingDirectory = [IO.Path]::GetDirectoryName($fullExecutable)
     $options.Arguments = $Arguments; $options.UseShellExecute = $false
     $owned = [Diagnostics.Process]::Start($options)
     try {
