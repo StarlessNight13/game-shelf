@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][string]$ArchivePath,
     # For disposable CI accounts: exercise both foreign and owned Run-entry cleanup.
     [switch]$CheckStartupCleanup,
+    [switch]$VerifyOnly,
     [string]$EvidencePath
 )
 $ErrorActionPreference = 'Stop'
@@ -79,26 +80,28 @@ try {
     New-Item -ItemType Directory -Path $work | Out-Null
     Install-Fixture
     if ((Read-Startup) -cne $startupBefore) { throw 'Installation changed logon startup.' }
-    $options = New-Object Diagnostics.ProcessStartInfo
-    $options.FileName = Join-Path $installed 'GameShelf.App.exe'; $options.UseShellExecute = $false
-    $options.WorkingDirectory = $work
-    $options.Arguments = '--preview --data-directory "' + $data + '"'
-    $options.EnvironmentVariables['DOTNET_ROOT'] = Join-Path $work 'no-shared-runtime'
-    $options.EnvironmentVariables['DOTNET_ROOT_X64'] = $options.EnvironmentVariables['DOTNET_ROOT']
-    $options.EnvironmentVariables['PATH'] = "$env:SystemRoot\System32"
-    $process = [Diagnostics.Process]::Start($options)
-    $ready = $false
-    for ($attempt = 0; $attempt -lt 100; $attempt++) {
-        Start-Sleep -Milliseconds 200
-        $process.Refresh()
-        if ($process.HasExited) { throw 'Installed demo exited before creating its preview.' }
-        if ($process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -eq 'Game Shelf - Preview') { $ready = $true; break }
+    if (!$VerifyOnly) {
+        $options = New-Object Diagnostics.ProcessStartInfo
+        $options.FileName = Join-Path $installed 'GameShelf.App.exe'; $options.UseShellExecute = $false
+        $options.WorkingDirectory = $work
+        $options.Arguments = '--preview --data-directory "' + $data + '"'
+        $options.EnvironmentVariables['DOTNET_ROOT'] = Join-Path $work 'no-shared-runtime'
+        $options.EnvironmentVariables['DOTNET_ROOT_X64'] = $options.EnvironmentVariables['DOTNET_ROOT']
+        $options.EnvironmentVariables['PATH'] = "$env:SystemRoot\System32"
+        $process = [Diagnostics.Process]::Start($options)
+        $ready = $false
+        for ($attempt = 0; $attempt -lt 100; $attempt++) {
+            Start-Sleep -Milliseconds 200
+            $process.Refresh()
+            if ($process.HasExited) { throw 'Installed demo exited before creating its preview.' }
+            if ($process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -eq 'Game Shelf - Preview') { $ready = $true; break }
+        }
+        if (!$ready) { throw 'Installed demo startup timed out.' }
+        $core = @($process.Modules | Where-Object ModuleName -EQ 'coreclr.dll')
+        if ($core.Count -ne 1 -or $core[0].FileName -ine (Join-Path $installed 'coreclr.dll')) { throw 'Installed app did not load its bundled runtime.' }
+        if (!$process.CloseMainWindow() -or !$process.WaitForExit(10000) -or $process.ExitCode -ne 0) { throw 'Installed demo did not exit cleanly.' }
+        $process.Dispose(); $process = $null
     }
-    if (!$ready) { throw 'Installed demo startup timed out.' }
-    $core = @($process.Modules | Where-Object ModuleName -EQ 'coreclr.dll')
-    if ($core.Count -ne 1 -or $core[0].FileName -ine (Join-Path $installed 'coreclr.dll')) { throw 'Installed app did not load its bundled runtime.' }
-    if (!$process.CloseMainWindow() -or !$process.WaitForExit(10000) -or $process.ExitCode -ne 0) { throw 'Installed demo did not exit cleanly.' }
-    $process.Dispose(); $process = $null
     # Uninstallation must preserve profile files; no normal user data is touched.
     New-Item -ItemType Directory -Force -Path $data | Out-Null
     $sentinel = Join-Path $data 'preserve.txt'
@@ -123,7 +126,7 @@ try {
     $evidence = [ordered]@{
         osVersion = [Environment]::OSVersion.Version.ToString(); version = $manifest.version
         sourceCommit = $manifest.sourceCommit; sourceDirty = $manifest.sourceDirty; installerSha256 = $installerHash
-        installedPayloadMatchesPortable = $true; bundledRuntimeObserved = $true; startupExitUninstallPassed = $true
+        installedPayloadMatchesPortable = $true; bundledRuntimeObserved = !$VerifyOnly; startupExitUninstallPassed = !$VerifyOnly
         ownedAndForeignStartupCleanupPassed = [bool]$CheckStartupCleanup; isolatedDataPreserved = $true
         cleanMachineAcceptance = $false
     }

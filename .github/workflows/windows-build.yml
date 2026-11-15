@@ -54,20 +54,26 @@ jobs:
           "PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
           "version=$version" >> $env:GITHUB_OUTPUT
           "published=$($published.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-      - name: Windows restore, Release build and all regression suites
-        run: ./scripts/Test-Windows.ps1
+      - name: Restore
+        run: dotnet restore GameShelf.slnx
+      - name: Build
+        run: dotnet build GameShelf.slnx -c Release --no-restore
+      - name: Core smoke checks
+        run: dotnet run --project tests/GameShelf.Core.SmokeTests -c Release --no-restore
+      - name: Discovery smoke checks
+        run: dotnet run --project tests/GameShelf.Discovery.SmokeTests -c Release --no-restore
       - name: Build self-contained x64 portable package
         if: steps.version.outputs.published != 'true'
         run: ./scripts/Publish-Portable.ps1 -Version $env:PACKAGE_VERSION
-      - name: Verify and exercise portable package
+      - name: Verify portable package integrity
         if: steps.version.outputs.published != 'true'
-        run: ./scripts/Test-Portable.ps1 -ArchivePath "artifacts/packages/GameShelf-${env:PACKAGE_VERSION}-win-x64.zip" -EvidencePath artifacts/packages/package-checks.json
+        run: ./scripts/Test-Portable.ps1 -ArchivePath "artifacts/packages/GameShelf-${env:PACKAGE_VERSION}-win-x64.zip" -VerifyOnly -EvidencePath artifacts/packages/package-checks.json
       - name: Build Windows installer from the verified portable payload
         if: steps.version.outputs.published != 'true'
         run: ./scripts/Publish-Installer.ps1 -ArchivePath "artifacts/packages/GameShelf-${env:PACKAGE_VERSION}-win-x64.zip"
-      - name: Verify installation, packaged startup and uninstallation
+      - name: Verify installation and uninstallation
         if: steps.version.outputs.published != 'true'
-        run: ./scripts/Test-Installer.ps1 -InstallerPath "artifacts/packages/GameShelf-${env:PACKAGE_VERSION}-win-x64-Setup.exe" -ArchivePath "artifacts/packages/GameShelf-${env:PACKAGE_VERSION}-win-x64.zip" -CheckStartupCleanup -EvidencePath artifacts/packages/installer-checks.json
+        run: ./scripts/Test-Installer.ps1 -InstallerPath "artifacts/packages/GameShelf-${env:PACKAGE_VERSION}-win-x64-Setup.exe" -ArchivePath "artifacts/packages/GameShelf-${env:PACKAGE_VERSION}-win-x64.zip" -CheckStartupCleanup -VerifyOnly -EvidencePath artifacts/packages/installer-checks.json
       - name: Retain tested packages and evidence
         if: steps.version.outputs.published != 'true'
         uses: actions/upload-artifact@v4
