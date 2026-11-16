@@ -55,6 +55,13 @@ internal static partial class Program
         {
             try
             {
+                if (args.Contains("--bubble-only"))
+                {
+                    await CheckBubbleAsync();
+                    result = 0;
+                    window.Close();
+                    return;
+                }
                 await CheckLibraryControllerAsync();
                 await CheckResidentFeedbackAsync();
                 if (args.Contains("--local-discovery"))
@@ -86,6 +93,7 @@ internal static partial class Program
                 await CheckItemSizesAsync(shelf, window, cases);
                 await CheckLaunchFeedbackAsync(shelf, window, cases);
                 await CheckPointerPathAsync(shelf, window, games);
+                await CheckBubbleAsync();
                 cases = Descendants<GameCase>(shelf).ToArray();
                 window.UpdateLayout();
 

@@ -1,0 +1,270 @@
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using GameShelf.App.Presentation;
+using GameShelf.App.Views;
+using GameShelf.Core.Catalog;
+
+namespace GameShelf.App.SmokeTests;
+
+internal static partial class Program
+{
+    private static async Task CheckBubbleAsync()
+    {
+        foreach (var appearance in Enum.GetValues<GameShelf.Core.Settings.BubbleAppearance>())
+        foreach (var count in new[] { 0, 1, 6, 7, 19, 100, 500 })
+        {
+            var points = BubbleLayout.IconCenters(count, appearance);
+            Require(points.Count == count && points.Distinct().Count() == count, "Orbit omitted or duplicated games.");
+            var size = BubbleLayout.ContentSize(count, appearance);
+            var cell = BubbleLayout.CellGeometry(BubbleMetrics.IconDiameter, appearance);
+            for (var i = 0; i < points.Count; i++)
+            {
+                Require(Math.Abs(points[i].X) + 24 <= size.Width / 2 && Math.Abs(points[i].Y) + 24 <= size.Height / 2, "Cell outside content.");
+                var first = cell.Clone(); first.Transform = new TranslateTransform(points[i].X, points[i].Y);
+                var origin = cell.Clone();
+                Require(Geometry.Combine(first, origin, GeometryCombineMode.Intersect, null).GetArea() < 0.01, "Cell overlaps launcher.");
+                for (var j = 0; j < i; j++)
+                {
+                    var second = cell.Clone(); second.Transform = new TranslateTransform(points[j].X, points[j].Y);
+                    Require(Geometry.Combine(first, second, GeometryCombineMode.Intersect, null).GetArea() < 0.01, "Cells overlap.");
+                }
+            }
+            Require(points.SequenceEqual(BubbleLayout.IconCenters(count + 1, appearance).Take(count)), "Adding a game moved stationary cells.");
+        }
+        Require(BubbleLayout.IconCenters(6, GameShelf.Core.Settings.BubbleAppearance.Hexagon).All(p => Math.Abs(((Vector)p).Length - (24 + 4 / Math.Sqrt(3)) * Math.Sqrt(3)) < 0.001), "First hex shell is not six close neighbors.");
+        Console.WriteLine("PASS: stationary rings/honeycomb: coverage, stability, containment and non-overlap.");
+
+        // WPF interaction checks.
+        var window = new Window
+        {
+            Title = "Bubble smoke checks",
+            Width = 304,
+            Height = 336,
+            Background = new SolidColorBrush(Color.FromRgb(32, 37, 44))
+        };
+        var view = new ActionBubbleView { Width = 304, Height = 336 };
+        window.Content = view;
+        try
+        {
+            window.Show();
+            await UntilAsync(() => view.IsLoaded);
+            await Task.Delay(50);
+            window.UpdateLayout();
+
+            var games = await new DemoGameLibrarySource().ScanAsync();
+            var nine = Enumerable.Range(1, 9).Select(i => new GameEntry($"b-{i}", $"Game {i}", "STEAM", "#384F63", IsDemo: true)).ToList();
+
+            // 7. Collapsed bounds only main button; expanded includes icons.
+            {
+                view.SetGames(games);
+                window.UpdateLayout();
+                Require(!view.IsExpanded, "View should start collapsed.");
+                var collapsed = view.GetInteractiveBounds();
+                Require(collapsed.Count == 1, $"Collapsed bounds count {collapsed.Count}, expected 1.");
+                view.SetExpanded(true);
+                await Task.Delay(50);
+                window.UpdateLayout();
+                var expanded = view.GetInteractiveBounds();
+                Require(expanded.Count >= 1 + games.Count, $"Expanded bounds count {expanded.Count}, expected at least {1 + games.Count}.");
+                Require(expanded.All(r => !(r.Width > 250 && r.Height > 250)), "Empty ring square present in interactive bounds.");
+                Console.WriteLine("PASS: BubbleChecks WPF #7 bounds.");
+            }
+
+            // The main bubble opens on hover and on a clean pointer release; a click keeps it open.
+            {
+                view.SetExpanded(false);
+                window.UpdateLayout();
+                var main = (Button)view.FindName("MainButton")!;
+                main.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount)
+                { RoutedEvent = Mouse.MouseEnterEvent });
+                window.UpdateLayout();
+                Require(view.IsExpanded, "Hovering the main bubble did not open the ring.");
+                Require(Descendants<Button>(view).Any(b => b.DataContext is GameCasePresentation),
+                    "Hovering did not reveal the game icons.");
+
+                view.SetExpanded(false);
+                main.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent });
+                window.UpdateLayout();
+                Require(view.IsExpanded, "A clean pointer release did not open the bubble.");
+                view.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount)
+                { RoutedEvent = Mouse.MouseLeaveEvent });
+                Require(view.IsExpanded, "An explicitly opened bubble closed on pointer leave.");
+                main.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent });
+                Require(!view.IsExpanded, "A second explicit activation did not close the bubble.");
+                Console.WriteLine("PASS: BubbleChecks WPF main-button hover and click.");
+            }
+
+            // Capture loss ends the owner's cumulative-delta baseline exactly once.
+            {
+                var main = (Button)view.FindName("MainButton")!;
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                typeof(ActionBubbleView).GetField("_dragging", flags)!.SetValue(view, true);
+                typeof(ActionBubbleView).GetField("_suppressClick", flags)!.SetValue(view, true);
+                var completed = 0;
+                EventHandler onCompleted = (_, _) => completed++;
+                view.DragCompleted += onCompleted;
+                main.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount)
+                { RoutedEvent = Mouse.LostMouseCaptureEvent });
+                Require(completed == 1, "Capture loss did not complete the active drag exactly once.");
+                main.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount)
+                { RoutedEvent = Mouse.LostMouseCaptureEvent });
+                Require(completed == 1, "Repeated capture loss completed an inactive drag.");
+                view.DragCompleted -= onCompleted;
+                Console.WriteLine("PASS: BubbleChecks WPF drag capture cancellation.");
+            }
+
+            // Selection click: clicking an icon selects, no launch.
+            {
+                view.SetExpanded(true);
+                window.UpdateLayout();
+                var launched = 0;
+                view.GameLaunchRequested += (_, _) => launched++;
+                var btns = Descendants<Button>(view).Where(b => b.DataContext is GameCasePresentation).ToArray();
+                Require(btns.Length > 0, "No icon buttons.");
+                var btn = btns[0];
+                var pres = (GameCasePresentation)btn.DataContext;
+                btn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.UpdateLayout();
+                Require(launched == 0, "Icon click raised launch.");
+                var label = view.FindName("SelectionLabel") as TextBlock;
+                Require(label is not null && label.Visibility == Visibility.Visible && label.Text == pres.Title,
+                    "Selection label did not show clicked game title.");
+
+                // second icon: selection changes, no launch
+                var btn2 = btns[1];
+                var pres2 = (GameCasePresentation)btn2.DataContext;
+                btn2.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.UpdateLayout();
+                Require(launched == 0, "Second icon click raised launch.");
+                Require(label!.Text == pres2.Title, "Selection did not follow second icon.");
+                Console.WriteLine("PASS: BubbleChecks WPF selection click.");
+            }
+
+            // Keyboard launch: Enter and Space each raise exactly one GameLaunchRequested.
+            {
+                view.SetExpanded(true);
+                window.UpdateLayout();
+                var btns = Descendants<Button>(view).Where(b => b.DataContext is GameCasePresentation).ToArray();
+                Require(btns.Length > 0, "No icon buttons.");
+                var btn = btns[0];
+                var pres = (GameCasePresentation)btn.DataContext;
+                btn.Focus();
+                window.UpdateLayout();
+                var source = PresentationSource.FromVisual(view);
+                Require(source is not null, "No PresentationSource for view.");
+
+                var launched = new List<string>();
+                view.GameLaunchRequested += (_, g) => launched.Add(g.Id);
+
+                var enterArgs = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Enter)
+                { RoutedEvent = UIElement.PreviewKeyDownEvent, Source = btn };
+                btn.RaiseEvent(enterArgs);
+                window.UpdateLayout();
+                Require(launched.Count == 1 && launched[0] == pres.Game.Id, "Enter did not raise exactly one launch for focused game.");
+
+                // Space in a separate case
+                launched.Clear();
+                var btn2 = btns.Length > 1 ? btns[1] : btns[0];
+                var pres2 = (GameCasePresentation)btn2.DataContext;
+                btn2.Focus();
+                window.UpdateLayout();
+                var spaceArgs = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Space)
+                { RoutedEvent = UIElement.PreviewKeyDownEvent, Source = btn2 };
+                btn2.RaiseEvent(spaceArgs);
+                window.UpdateLayout();
+                Require(launched.Count == 1 && launched[0] == pres2.Game.Id, "Space did not raise exactly one launch for focused game.");
+                Console.WriteLine("PASS: BubbleChecks WPF keyboard launch.");
+            }
+
+            // Escape collapses.
+            {
+                view.SetExpanded(true);
+                await Task.Delay(50);
+                window.UpdateLayout();
+                Require(view.IsExpanded, "View not expanded before escape.");
+                var source = PresentationSource.FromVisual(view);
+                var escArgs = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Escape)
+                { RoutedEvent = UIElement.PreviewKeyDownEvent };
+                view.RaiseEvent(escArgs);
+                window.UpdateLayout();
+                Require(!view.IsExpanded, "Escape did not collapse view.");
+                var collapsed = view.GetInteractiveBounds();
+                Require(collapsed.Count == 1, $"Collapsed bounds after escape: {collapsed.Count}, expected 1.");
+                Console.WriteLine("PASS: BubbleChecks WPF escape collapse.");
+            }
+
+            // Every game is retained, and switching appearance replaces the shape without changing selection.
+            {
+                view.SetGames(nine);
+                view.SetExpanded(true);
+                window.UpdateLayout();
+                var buttons = Descendants<Button>(view).Where(b => b.DataContext is GameCasePresentation).ToArray();
+                Require(buttons.Length == nine.Count, "Orbit omitted games.");
+                buttons[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                view.Appearance = GameShelf.Core.Settings.BubbleAppearance.Hexagon;
+                window.UpdateLayout();
+                buttons = Descendants<Button>(view).Where(b => b.DataContext is GameCasePresentation).ToArray();
+                Require(buttons.Length == nine.Count && buttons.All(b => b.Clip is StreamGeometry), "Hex appearance did not update all cells.");
+                view.Appearance = GameShelf.Core.Settings.BubbleAppearance.Circle;
+                window.UpdateLayout();
+                Require(Descendants<Button>(view).Where(b => b.DataContext is GameCasePresentation).All(b => b.Clip is EllipseGeometry), "Circle appearance did not restore circles.");
+            }
+
+            // A small viewport retains a large library and keyboard focus scrolls its final cell into view.
+            {
+                var many = Enumerable.Range(0, 200).Select(i => new GameEntry($"many-{i}", $"Game {i}", "STEAM", "#384F63", IsDemo: true)).ToArray();
+                view.SetGames(many);
+                view.SetExpanded(true);
+                await Task.Delay(250);
+                window.UpdateLayout();
+                var buttons = Descendants<Button>(view).Where(b => b.DataContext is GameCasePresentation).ToArray();
+                Require(buttons.Length == many.Length, "Large library silently truncated.");
+                buttons[^1].Focus();
+                await Task.Delay(100);
+                window.UpdateLayout();
+                var rect = buttons[^1].TransformToAncestor(view).TransformBounds(new Rect(buttons[^1].RenderSize));
+                Require(rect.Left >= -1 && rect.Top >= -1 && rect.Right <= view.ActualWidth + 1 && rect.Bottom <= view.ActualHeight + 1, "Keyboard could not reach final game in bounded viewport.");
+                Require(view.PreferredWindowSize.Width <= BubbleMetrics.MaximumViewport && view.PreferredWindowSize.Height <= BubbleMetrics.MaximumViewport, "Unbounded preferred window.");
+                Console.WriteLine("PASS: bounded viewport retains and reaches all 200 games.");
+            }
+
+            // 10. Selection stability/clear across SetGames.
+            {
+                view.SetExpanded(false);
+                await Task.Delay(50);
+                window.UpdateLayout();
+                view.SetGames(games);
+                view.SetExpanded(true);
+                window.UpdateLayout();
+                var btns = Descendants<Button>(view).Where(b => b.DataContext is GameCasePresentation).ToArray();
+                btns[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.UpdateLayout();
+                var pres0 = (GameCasePresentation)btns[0].DataContext;
+                var label = view.FindName("SelectionLabel") as TextBlock;
+                Require(label is not null && label.Visibility == Visibility.Visible, "Selection label not visible.");
+                var labelBefore = label!.Text;
+
+                view.SetGames(games);
+                window.UpdateLayout();
+                Require(label!.Visibility == Visibility.Visible && label!.Text == labelBefore, "Selection not preserved across SetGames.");
+
+                var without = games.Where(g => g.Id != pres0.Game.Id).ToList();
+                view.SetGames(without);
+                window.UpdateLayout();
+                Require(label.Visibility == Visibility.Collapsed, "Selection not cleared when game disappears.");
+                Console.WriteLine("PASS: BubbleChecks WPF selection stability.");
+            }
+
+            Console.WriteLine("PASS: BubbleChecks all WPF interaction checks.");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+}

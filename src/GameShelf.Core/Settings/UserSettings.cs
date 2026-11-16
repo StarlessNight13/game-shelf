@@ -16,6 +16,10 @@ public sealed record UserSettings
     public double HorizontalPosition { get; init; } = 0.5;
     public double BottomOffset { get; init; } = 12;
     public double ShelfItemScale { get; init; } = 1;
+    public LayoutMode Layout { get; init; } = LayoutMode.Shelf;
+    public BubbleAppearance BubbleAppearance { get; init; } = BubbleAppearance.Circle;
+    public double BubbleHorizontalPosition { get; init; } = 1;
+    public double BubbleVerticalPosition { get; init; } = 0;
     public bool LaunchAtLogon { get; init; }
     public string[] GameOrder { get; init; } = [];
     public string[] HiddenGames { get; init; } = [];
@@ -23,9 +27,12 @@ public sealed record UserSettings
 
     public void Validate()
     {
-        if (Version != 1 || !double.IsFinite(HorizontalPosition) || HorizontalPosition is < 0 or > 1
+        if (Version != 1 || !Enum.IsDefined(Layout) || !Enum.IsDefined(BubbleAppearance)
+            || !double.IsFinite(HorizontalPosition) || HorizontalPosition is < 0 or > 1
             || !double.IsFinite(BottomOffset) || BottomOffset is < 0 or > 200
             || !double.IsFinite(ShelfItemScale) || ShelfItemScale is < MinimumShelfItemScale or > MaximumShelfItemScale
+            || !double.IsFinite(BubbleHorizontalPosition) || BubbleHorizontalPosition is < 0 or > 1
+            || !double.IsFinite(BubbleVerticalPosition) || BubbleVerticalPosition is < 0 or > 1
             || MonitorDevice is { Length: > 128 } || MonitorDevice?.Any(char.IsControl) == true)
             throw new InvalidDataException("Unsupported settings values.");
         foreach (var ids in new[] { GameOrder, HiddenGames })

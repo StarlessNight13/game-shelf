@@ -19,9 +19,9 @@ internal sealed class DesktopShelfWindow : Window
     private HwndSource? _source;
     private bool _closing;
 
-    internal DesktopShelfWindow(ShelfView shelf)
+    internal DesktopShelfWindow(IDesktopContentView content)
     {
-        Shelf = shelf;
+        HostedContent = content;
         Style = null; // This transparent physical shelf has its own window surface.
         Title = "Game Shelf - Desktop";
         WindowStyle = WindowStyle.None;
@@ -32,17 +32,29 @@ internal sealed class DesktopShelfWindow : Window
         ShowActivated = false;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
-        Width = 1040 * shelf.ItemScale;
-        Height = shelf.Height + 8; // Drawing gutter for the existing case shadows/focus ring.
-        shelf.VerticalAlignment = VerticalAlignment.Top;
-        Content = shelf;
-        shelf.InteractiveBoundsInvalidated += InvalidateInputRegion;
+        var size = content.PreferredWindowSize;
+        Width = size.Width;
+        Height = size.Height;
+        // Content alignment is content-specific (shelf = Top, bubble = Stretch) and is
+        // configured by each adapter; do not force it here.
+        Content = content.View;
+        content.InteractiveBoundsInvalidated += InvalidateInputRegion;
         SizeChanged += InvalidateInputRegion;
         LayoutUpdated += OnLayoutUpdated;
         ContentRendered += (_, _) => SetIconBounds(_iconBounds);
     }
 
-    internal ShelfView Shelf { get; }
+    /// <summary>Backward-compatible constructor for the existing Shelf view.</summary>
+    internal DesktopShelfWindow(ShelfView shelf) : this(new ShelfDesktopContentView(shelf)) { }
+
+    /// <summary>Constructor for the Action Bubble view.</summary>
+    internal DesktopShelfWindow(ActionBubbleView bubble) : this(new ActionBubbleDesktopContentView(bubble)) { }
+
+    internal IDesktopContentView HostedContent { get; }
+
+    /// <summary>Compatibility alias used by existing callers/tests; typed as the content abstraction.</summary>
+    internal IDesktopContentView Shelf => HostedContent;
+
     internal nint Handle { get; private set; }
     internal event EventHandler? SurfaceLost;
     internal event EventHandler? DesktopDpiChanged;
@@ -65,7 +77,7 @@ internal sealed class DesktopShelfWindow : Window
 
     internal void SetSuspended(bool suspended)
     {
-        Shelf.SetSuspended(suspended);
+        HostedContent.SetSuspended(suspended);
         if (suspended)
         {
             Hide();
@@ -93,7 +105,7 @@ internal sealed class DesktopShelfWindow : Window
 
     private void UpdateInputRegion(object? sender, EventArgs e)
     {
-        if (!_regionDirty || _closing || Shelf.IsSuspended || Handle == 0 || !DesktopNative.IsWindow(Handle)) return;
+        if (!_regionDirty || _closing || HostedContent.IsSuspended || Handle == 0 || !DesktopNative.IsWindow(Handle)) return;
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
         using var measurement = DesktopRegionDiagnostics.Measure(DesktopRegionDiagnostics.Operation.Update);
 #endif
@@ -101,7 +113,7 @@ internal sealed class DesktopShelfWindow : Window
         if (!DesktopNative.GetWindowRect(Handle, out var windowRect)) return;
         _regionWindowBounds = windowRect.ToRect();
         _regionDirty = false;
-        var bounds = Shelf.GetInteractiveBounds();
+        var bounds = HostedContent.GetInteractiveBounds();
         var faces = new Rect[bounds.Count];
         for (var index = 0; index < bounds.Count; index++)
         {
@@ -198,7 +210,7 @@ internal sealed class DesktopShelfWindow : Window
         _closing = true;
         _pendingRegionUpdate?.Abort();
         _pendingRegionUpdate = null;
-        Shelf.InteractiveBoundsInvalidated -= InvalidateInputRegion;
+        HostedContent.InteractiveBoundsInvalidated -= InvalidateInputRegion;
         SizeChanged -= InvalidateInputRegion;
         LayoutUpdated -= OnLayoutUpdated;
         if (_source is { IsDisposed: false }) _source.RemoveHook(WindowMessage);

@@ -31,4 +31,4 @@ Read `README.md`, `docs/REFERENCE.md`, and `docs/releases/MANUAL_REGRESSION.md` 
 
 ## Current implementation
 
-Use the README for current capabilities and the release checklist for remaining acceptance. Extend the existing shelf and service boundaries; preserve the physical DVD-case **Shelf mode** and safe preview fallback. Alternative modes are future planned work and must stay opt-in. Placeholder artwork, synthetic tests and developer-host package checks do not establish final visual, real-game or clean-machine acceptance.
+Use the README for current capabilities and the release checklist for remaining acceptance. Extend the existing shelf and service boundaries; preserve the physical DVD-case **Shelf mode** and safe preview fallback. Action Bubble is implemented as an opt-in layout but is not yet accepted on a real Windows desktop; Dock and Carousel remain planned. Every alternative mode must stay opt-in. Placeholder artwork, synthetic tests and developer-host package checks do not establish final visual, real-game or clean-machine acceptance.

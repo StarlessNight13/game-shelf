@@ -22,6 +22,11 @@ public partial class SettingsWindow : Window
     private bool _startupReadable;
     private readonly ArtworkConnection? _connection;
     private readonly AutomaticArtworkQueue? _artworkQueue;
+    private double _bubbleH = 1;
+    private double _bubbleV = 0;
+    // XAML selections (for example the artwork filter) raise Changed handlers while
+    // InitializeComponent is still creating the remaining named controls.
+    private bool _ready;
     private readonly Action<string?>? _editArtwork;
     private CancellationTokenSource? _keyWork;
     public bool IsSaving => _saving;
@@ -34,6 +39,7 @@ public partial class SettingsWindow : Window
         _session = session; _applied = applied; _games = games; _monitors = monitors;
         _connection = connection; _artworkQueue = artworkQueue; _editArtwork = editArtwork;
         _rows = [];
+        _ready = true;
         Games.ItemsSource = _rows;
         Populate();
         SourcesStatus.Text = sources ?? "Source details become available after refreshing the library.";
@@ -58,6 +64,17 @@ public partial class SettingsWindow : Window
         Desktop.IsChecked = current.DesktopMode;
         Dragging.IsChecked = current.EnableShelfDragging;
         AutomaticArtwork.IsChecked = current.AutomaticArtwork;
+        BubbleCircle.IsChecked = current.BubbleAppearance == BubbleAppearance.Circle;
+        BubbleHexagon.IsChecked = current.BubbleAppearance == BubbleAppearance.Hexagon;
+        _bubbleH = current.BubbleHorizontalPosition;
+        _bubbleV = current.BubbleVerticalPosition;
+        var layout = current.Layout;
+        var unsupportedSaved = layout is LayoutMode.Dock or LayoutMode.Carousel;
+        if (unsupportedSaved) layout = LayoutMode.Shelf;
+        LayoutShelf.IsChecked = layout == LayoutMode.Shelf;
+        LayoutBubble.IsChecked = layout == LayoutMode.ActionBubble;
+        BubbleOptions.Visibility = LayoutBubble.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        if (unsupportedSaved) Status.Text += " Saved layout is a planned mode currently shown as Shelf.";
         Horizontal.Value = current.HorizontalPosition;
         Bottom.Value = current.BottomOffset;
         ItemSize.Value = current.ShelfItemScale * 100;
@@ -96,6 +113,9 @@ public partial class SettingsWindow : Window
     private void Up_Click(object sender, RoutedEventArgs e) => Move(-1);
     private void Down_Click(object sender, RoutedEventArgs e) => Move(1);
     private void ResetItemSize_Click(object sender, RoutedEventArgs e) => ItemSize.Value = 100;
+    private void ResetBubble_Click(object sender, RoutedEventArgs e) { _bubbleH = 1; _bubbleV = 0; Status.Text = "Bubble position reset to top-right. Select Save to keep the change."; }
+    private void LayoutMode_Checked(object sender, RoutedEventArgs e)
+    { if (_ready && BubbleOptions is not null) BubbleOptions.Visibility = LayoutBubble.IsChecked == true ? Visibility.Visible : Visibility.Collapsed; }
 
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
@@ -110,6 +130,10 @@ public partial class SettingsWindow : Window
                 InstalledLibrary = Installed.IsChecked == true, DesktopMode = Desktop.IsChecked == true,
                 EnableShelfDragging = Dragging.IsChecked == true,
                 AutomaticArtwork = AutomaticArtwork.IsChecked == true,
+                Layout = LayoutBubble.IsChecked == true ? LayoutMode.ActionBubble : LayoutMode.Shelf,
+                BubbleAppearance = BubbleHexagon.IsChecked == true ? BubbleAppearance.Hexagon : BubbleAppearance.Circle,
+                BubbleHorizontalPosition = _bubbleH,
+                BubbleVerticalPosition = _bubbleV,
                 MonitorDevice = monitor, HorizontalPosition = Horizontal.Value, BottomOffset = Bottom.Value,
                 ShelfItemScale = ItemSize.Value / 100,
                 LaunchAtLogon = _startupReadable ? Startup.IsChecked == true : _session.Current.LaunchAtLogon,
@@ -148,7 +172,7 @@ public partial class SettingsWindow : Window
     public void ShowCategory(int index)
     {
         Categories.SelectedIndex = index;
-        var pages = new[] { GeneralPage, LayoutPage, LibraryPage, ArtworkPage };
+        var pages = new[] { GeneralPage, LayoutPage, LibraryPage, ArtworkPage, AppearancePage };
         for (var i = 0; i < pages.Length; i++) pages[i].Visibility = i == index ? Visibility.Visible : Visibility.Collapsed;
         if (IsLoaded) _ = CheckSavedConnectionAsync();
     }
@@ -159,6 +183,7 @@ public partial class SettingsWindow : Window
     private void ArtworkState_Changed(object? sender, EventArgs e) => UpdateArtworkState();
     private void UpdateArtworkState()
     {
+        if (!_ready) return;
         ConnectionStatus.Text = _connection?.State switch
         {
             ArtworkConnectionState.Connected => "Connected",
@@ -232,7 +257,10 @@ public partial class SettingsWindow : Window
     private void ArtworkFilter_Changed(object sender, SelectionChangedEventArgs e) => UpdateArtworkState();
     private void ArtworkSort_Changed(object sender, SelectionChangedEventArgs e) => UpdateArtworkState();
     private void ArtworkResult_Changed(object sender, SelectionChangedEventArgs e)
-        => ArtworkDetail.Text = (ArtworkResults.SelectedItem as ArtworkJobResult)?.Detail ?? "Select a result to review or edit its artwork.";
+    {
+        if (!_ready) return;
+        ArtworkDetail.Text = (ArtworkResults.SelectedItem as ArtworkJobResult)?.Detail ?? "Select a result to review or edit its artwork.";
+    }
     private void EditArtwork_Click(object sender, RoutedEventArgs e)
         => _editArtwork?.Invoke((ArtworkResults.SelectedItem as ArtworkJobResult)?.GameId);
     private void ArtworkResult_DoubleClick(object sender, MouseButtonEventArgs e)

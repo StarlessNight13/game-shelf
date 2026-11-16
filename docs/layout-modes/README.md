@@ -1,12 +1,13 @@
 # Game Shelf — alternate layout modes (design reference)
 
-**Status: approved design direction / specification only. Not implemented.**  
-**Owner decision: 2026-11-16.** The existing **Shelf** stays supported and remains the default. Three radically different, opt-in layouts are planned. These are different interface structures and interaction models, **not palette/theme skins**.
+**Status:** **Action Bubble is implemented as an opt-in layout** (automated smoke checks pass on Windows; desktop acceptance pending). **Dock and Carousel remain approved design direction / specification only, not implemented.**
+
+**Owner decision: 2026-11-16.** The existing **Shelf** stays supported and remains the default. Alternative layouts are different interface structures and interaction models, **not palette/theme skins**.
 
 | Mode | Structure | Activation | Reference |
 | --- | --- | --- | --- |
 | **Shelf** (existing) | Vertical physical DVD spines, widening to front covers | Current validated click/keyboard launch | [Existing visual contract](../REFERENCE.md) |
-| **Action Bubble** (planned) | Draggable floating circular button with a radial ring of game icons | Single click game icon shows label; **double-click launches** | [Spec](action-bubble.md) · [image](images/action-bubble.svg) |
+| **Action Bubble** (implemented, pending Windows acceptance) | Draggable launcher with stationary Circle rings or flat-top Hexagon honeycomb shells; scrollable viewport capped at 640 DIP per dimension | Settings → Appearance, opt-in; hover reveals the ring, click pins it open, click again collapses it, drag beyond the system threshold moves the bubble; single click selects/shows label, double-click launches | [Spec](action-bubble.md) · [image](images/action-bubble.svg) |
 | **Dock** (planned) | Horizontal desktop dock of game icons | Hover enlarges icon to **120%** and raises it; click launches | [Spec](dock.md) · [image](images/dock.svg) |
 | **Carousel** (planned) | Center-dominant layered landscape artwork cards, side cards behind and faded | Navigate focus; activate centered game | [Spec](carousel.md) · [image](images/carousel.svg) |
 
@@ -33,6 +34,8 @@ The vector compositions below are **new layout diagrams**, not screenshots of th
 
 ## Implementation and review boundaries
 
-This documentation does **not** add the mode selector or views to the executable. Implement them as separately testable UI components over shared services, one mode at a time, with the existing Shelf regression suite remaining green. A future task should verify animation, drag/resize, hit-testing, monitor changes, preview/Desktop hosting, 100%/125%/150% DPI, Windows 10/11, fullscreen behavior, input, reduced motion, and launch validation. Any ambiguous gestures or layout parameters not explicitly chosen in the individual spec remain adjustable design choices, not shipped behavior.
+Action Bubble's mode selector (Settings → Appearance, opt-in), view and desktop-host adapters are implemented over shared services; Dock and Carousel are not. Before the stationary-layout change, on 2026-11-16 restore, Release build (zero warnings/errors) and all seven full interactive Windows suites pass. Focused physical desktop checks at 100% cover drag displacement/edge reversal, hover gaps, selection, click pin/collapse and local-disk position restart. Raw evidence remains under `artifacts/bubble-drag-fix/`; see [recorded results and limitations](action-bubble.md). On the tested WSL UNC share, replacement of an existing settings file fails because `File.Replace` is not supported; Windows-local persistence passes. This does not establish a failure on all UNC paths. Windows 10, actual higher/mixed DPI, multi-monitor/negative origins, bubble-specific lifecycle/input matrix, real-game launch and final visual acceptance remain pending. The shared runner's Hosting checks do not include its separate `--desktop` path. Placeholder art and synthetic checks cannot establish final desktop acceptance.
 
 Keep the [Shelf-specific visual reference](../REFERENCE.md) and [release acceptance matrix](../releases/MANUAL_REGRESSION.md) intact. Add mode-specific desktop captures and acceptance evidence before calling new layouts complete.
+
+The stationary-layout revision removes paging, keeps every game reachable through two-axis scrolling, and saves Circle/Hexagon in Settings → Appearance. Targeted geometry/WPF checks and a Settings-only Release check pass; the earlier seven-suite result is historical, not a full regression of this revision. Current captures and limits are recorded in [Action Bubble](action-bubble.md).

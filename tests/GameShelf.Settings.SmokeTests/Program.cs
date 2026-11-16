@@ -24,6 +24,13 @@ internal static class Program
             Directory.CreateDirectory(root);
             try
             {
+                if (args.Contains("--bubble-settings-only", StringComparer.Ordinal))
+                {
+                    await DialogAsync(root);
+                    Console.WriteLine("PASS: focused Bubble settings choice, visibility, save and restore.");
+                    result = 0;
+                    return;
+                }
                 await StorageAsync(root);
                 ProjectionAndPlacement();
                 await CoordinatorAsync(root);
@@ -280,6 +287,23 @@ internal static class Program
             ((CheckBox)dialog.FindName("Dragging")).IsChecked = true;
             Check(((CheckBox)dialog.FindName("AutomaticArtwork")).IsChecked == true, "Automatic artwork must default to enabled.");
             ((CheckBox)dialog.FindName("AutomaticArtwork")).IsChecked = false;
+            Check(((RadioButton)dialog.FindName("LayoutShelf")).IsChecked == true, "Shelf must remain the default layout choice.");
+            Check(!((RadioButton)dialog.FindName("LayoutDock")).IsEnabled && !((RadioButton)dialog.FindName("LayoutCarousel")).IsEnabled,
+                "Planned layouts must stay unavailable.");
+            Check(((StackPanel)dialog.FindName("BubbleOptions")).Visibility == Visibility.Collapsed,
+                "Shelf must hide Bubble appearance options.");
+            Check(((RadioButton)dialog.FindName("BubbleCircle")).IsChecked == true,
+                "Settings must select Circle by default.");
+            ((RadioButton)dialog.FindName("LayoutBubble")).IsChecked = true;
+            Check(((StackPanel)dialog.FindName("BubbleOptions")).Visibility == Visibility.Visible,
+                "Choosing Action Bubble did not reveal its options.");
+            ((RadioButton)dialog.FindName("BubbleHexagon")).IsChecked = true;
+            ((RadioButton)dialog.FindName("LayoutShelf")).IsChecked = true;
+            Check(((StackPanel)dialog.FindName("BubbleOptions")).Visibility == Visibility.Collapsed,
+                "Returning to Shelf must hide Bubble appearance options.");
+            ((RadioButton)dialog.FindName("LayoutBubble")).IsChecked = true;
+            Check(((RadioButton)dialog.FindName("BubbleHexagon")).IsChecked == true,
+                "Switching layouts discarded the unsaved appearance choice.");
             ((Slider)dialog.FindName("Bottom")).Value = 55;
             ((Slider)dialog.FindName("ItemSize")).Value = 75;
             ((Button)dialog.FindName("Save")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -293,9 +317,22 @@ internal static class Program
         Check((await new JsonSettingsStore(Path.Combine(root, "dialog.json")).LoadAsync()).Settings.EnableShelfDragging,
             "Actual movement checkbox did not survive restart.");
         Check(!session.Current.AutomaticArtwork, "Automatic artwork preference was not saved.");
-        var reopened = new SettingsWindow(session, [], [], () => Task.CompletedTask);
+        Check(session.Current.Layout == LayoutMode.ActionBubble
+            && (await new JsonSettingsStore(Path.Combine(root, "dialog.json")).LoadAsync()).Settings.Layout == LayoutMode.ActionBubble,
+            "Action Bubble layout choice did not survive saving and restart.");
+        var reloaded = new SettingsSession(new JsonSettingsStore(Path.Combine(root, "dialog.json")), new FixtureStartup());
+        await reloaded.LoadAsync();
+        Check(reloaded.Current.BubbleAppearance == BubbleAppearance.Hexagon
+            && reloaded.Current.BubbleHorizontalPosition == 1 && reloaded.Current.BubbleVerticalPosition == 0,
+            "Saved Hexagon appearance or existing Bubble placement was lost.");
+        var reopened = new SettingsWindow(reloaded, [], [], () => Task.CompletedTask);
+        Check(((RadioButton)reopened.FindName("BubbleHexagon")).IsChecked == true,
+            "Reopened settings did not restore Hexagon.");
         Check(((Slider)reopened.FindName("ItemSize")).Value == 75 && session.Current.ShelfItemScale == 0.75,
             "Saved item size was not restored in Settings.");
+        Check(((RadioButton)reopened.FindName("LayoutBubble")).IsChecked == true
+            && ((StackPanel)reopened.FindName("BubbleOptions")).Visibility == Visibility.Visible,
+            "Reopened settings lost the saved Action Bubble layout choice.");
         reopened.Close();
     }
 

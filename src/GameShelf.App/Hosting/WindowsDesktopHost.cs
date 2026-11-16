@@ -11,7 +11,8 @@ namespace GameShelf.App.Hosting;
 /// <summary>Owns only the disposable shelf child; the normal control window survives shell failure.</summary>
 public sealed class WindowsDesktopHost : IDesktopHost
 {
-    private readonly Func<ShelfView> _createShelf;
+    private readonly Func<IDesktopContentView> _createContent;
+    private readonly bool _bubble;
     private readonly Func<ExplorerDesktopSurface?> _findSurface;
     private readonly Func<ExplorerDesktopSurface, Task<Rect[]>> _readIcons;
     private readonly Dispatcher _dispatcher;
@@ -25,6 +26,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
     private ExplorerDesktopSurface? _surface;
     private string? _monitorDevice;
     private int _generation;
+    private double _lastDpiScale = 1.0;
     private bool _requestedDesktop, _disposed, _rebuild, _refreshing, _pendingRefresh;
     private string _refreshReason = "Desktop changed";
     private Task<Rect[]>? _iconQuery;
@@ -34,8 +36,19 @@ public sealed class WindowsDesktopHost : IDesktopHost
 
     internal WindowsDesktopHost(Func<ShelfView> createShelf, Func<ExplorerDesktopSurface?> findSurface,
         Func<ExplorerDesktopSurface, Task<Rect[]>>? readIcons = null)
+        : this(() => new ShelfDesktopContentView(createShelf()), false, findSurface, readIcons) { }
+
+    public WindowsDesktopHost(Func<ActionBubbleView> createBubble) : this(createBubble, ExplorerDesktopSurface.Find) { }
+
+    internal WindowsDesktopHost(Func<ActionBubbleView> createBubble, Func<ExplorerDesktopSurface?> findSurface,
+        Func<ExplorerDesktopSurface, Task<Rect[]>>? readIcons = null)
+        : this(() => new ActionBubbleDesktopContentView(createBubble()), true, findSurface, readIcons) { }
+
+    internal WindowsDesktopHost(Func<IDesktopContentView> createContent, bool bubble, Func<ExplorerDesktopSurface?> findSurface,
+        Func<ExplorerDesktopSurface, Task<Rect[]>>? readIcons = null)
     {
-        _createShelf = createShelf;
+        _createContent = createContent;
+        _bubble = bubble;
         _findSurface = findSurface;
         _readIcons = readIcons ?? (surface => Task.Run(surface.ReadIconBounds));
         _dispatcher = Dispatcher.CurrentDispatcher;
@@ -62,6 +75,8 @@ public sealed class WindowsDesktopHost : IDesktopHost
     internal nint NotificationHandle => _notifications.Handle;
     public double HorizontalPosition { get; set; } = 0.5;
     public double BottomOffset { get; set; } = 12;
+    public double BubbleHorizontalPosition { get; set; } = 1;
+    public double BubbleVerticalPosition { get; set; } = 0;
 
     public async Task SetModeAsync(DesktopHostMode mode, string? monitorDevice = null)
     {
@@ -109,7 +124,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
             if (previousContext == 0) throw new Win32Exception("Could not match the desktop DPI context.");
             try
             {
-                child = new DesktopShelfWindow(_createShelf());
+                child = new DesktopShelfWindow(_createContent());
                 child.CreateHandle();
             }
             finally { DesktopNative.SetThreadDpiAwarenessContext(previousContext); }
@@ -130,6 +145,16 @@ public sealed class WindowsDesktopHost : IDesktopHost
             child.RegionFailed += Child_RegionFailed;
             _desktop = child;
             _surface = surface;
+            if (child.HostedContent.View is ActionBubbleView bubbleView)
+            {
+                var ownedChild = child;
+                bubbleView.PreferredSizeChanged += (_, _) =>
+                {
+                    if (ReferenceEquals(_desktop, ownedChild) && surface.IsAlive)
+                        Position(ownedChild, surface, monitor);
+                };
+            }
+
             HookShell(surface.ProcessId);
             _activity = new(monitor, ActivityChanged);
             if (!IsSuspended) child.Show();
@@ -147,21 +172,52 @@ public sealed class WindowsDesktopHost : IDesktopHost
     {
         var dpi = DesktopNative.GetDpiForWindow(child.Handle);
         var scale = (dpi == 0 ? 96 : dpi) / 96.0;
-        var width = (int)Math.Min(1040 * child.Shelf.ItemScale * scale, monitor.WorkArea.Width);
-        var height = (int)Math.Ceiling(child.Height * scale);
-        if (height + 12 * scale > monitor.WorkArea.Height) throw new InvalidOperationException("This monitor's work area is too short for the shelf.");
-        // Placement refers to the 478-DIP shelf view; the child adds an 8-DIP drawing gutter.
-        var bounds = ShelfPlacement.Calculate(monitor.WorkArea, width, height, scale, HorizontalPosition, Math.Max(0, BottomOffset - 8));
-        var point = new DesktopNative.NativePoint
+        if (dpi != 0) _lastDpiScale = scale;
+        if (!_bubble)
         {
-            X = (int)Math.Round(bounds.Left), Y = (int)Math.Round(bounds.Top)
+            var width = (int)Math.Min(child.Shelf.PreferredWindowSize.Width * scale, monitor.WorkArea.Width);
+            var height = (int)Math.Ceiling(child.Shelf.PreferredWindowSize.Height * scale);
+            if (height + 12 * scale > monitor.WorkArea.Height) throw new InvalidOperationException("This monitor's work area is too short for the shelf.");
+            // Placement refers to the shelf view; the child adds an 8-DIP drawing gutter (included in PreferredWindowSize).
+            var bounds = ShelfPlacement.Calculate(monitor.WorkArea, width, height, scale, HorizontalPosition, Math.Max(0, BottomOffset - 8));
+            var point = new DesktopNative.NativePoint
+            {
+                X = (int)Math.Round(bounds.Left), Y = (int)Math.Round(bounds.Top)
+            };
+            if (!DesktopNative.ScreenToClient(surface.IconView, ref point)) throw new Win32Exception("Could not map desktop coordinates.");
+            if (!DesktopNative.SetWindowPos(child.Handle, 0, point.X, point.Y, width, height, DesktopNative.PositionFlags))
+                throw new Win32Exception("Could not position the desktop shelf.");
+            if (!DesktopNative.GetWindowRect(surface.IconView, out var parentBounds)
+                || !DesktopNative.GetWindowRect(child.Handle, out var childBounds)
+                || !parentBounds.ToRect().Contains(childBounds.ToRect()))
+                throw new InvalidOperationException("Explorer's desktop surface does not cover this monitor.");
+            return;
+        }
+
+        var preferred = child.Shelf.PreferredWindowSize;
+        var bubbleWidth = (int)Math.Round(preferred.Width * scale);
+        var bubbleHeight = (int)Math.Round(preferred.Height * scale);
+        if (bubbleWidth > monitor.WorkArea.Width) bubbleWidth = (int)monitor.WorkArea.Width;
+        if (bubbleHeight > monitor.WorkArea.Height) bubbleHeight = (int)monitor.WorkArea.Height;
+        var anchor = child.Shelf.Anchor;
+        var anchorX = anchor.X * scale;
+        var anchorY = anchor.Y * scale;
+        var targetX = monitor.WorkArea.Left + monitor.WorkArea.Width * Math.Clamp(BubbleHorizontalPosition, 0, 1);
+        var targetY = monitor.WorkArea.Top + monitor.WorkArea.Height * Math.Clamp(BubbleVerticalPosition, 0, 1);
+        var left = targetX - anchorX;
+        var top = targetY - anchorY;
+        left = Math.Clamp(left, monitor.WorkArea.Left, monitor.WorkArea.Right - bubbleWidth);
+        top = Math.Clamp(top, monitor.WorkArea.Top, monitor.WorkArea.Bottom - bubbleHeight);
+        var bubblePoint = new DesktopNative.NativePoint
+        {
+            X = (int)Math.Round(left), Y = (int)Math.Round(top)
         };
-        if (!DesktopNative.ScreenToClient(surface.IconView, ref point)) throw new Win32Exception("Could not map desktop coordinates.");
-        if (!DesktopNative.SetWindowPos(child.Handle, 0, point.X, point.Y, width, height, DesktopNative.PositionFlags))
-            throw new Win32Exception("Could not position the desktop shelf.");
-        if (!DesktopNative.GetWindowRect(surface.IconView, out var parentBounds)
-            || !DesktopNative.GetWindowRect(child.Handle, out var childBounds)
-            || !parentBounds.ToRect().Contains(childBounds.ToRect()))
+        if (!DesktopNative.ScreenToClient(surface.IconView, ref bubblePoint)) throw new Win32Exception("Could not map desktop coordinates.");
+        if (!DesktopNative.SetWindowPos(child.Handle, 0, bubblePoint.X, bubblePoint.Y, bubbleWidth, bubbleHeight, DesktopNative.PositionFlags))
+            throw new Win32Exception("Could not position the desktop bubble.");
+        if (!DesktopNative.GetWindowRect(surface.IconView, out var bubbleParentBounds)
+            || !DesktopNative.GetWindowRect(child.Handle, out var bubbleChildBounds)
+            || !bubbleParentBounds.ToRect().Contains(bubbleChildBounds.ToRect()))
             throw new InvalidOperationException("Explorer's desktop surface does not cover this monitor.");
     }
 
@@ -334,6 +390,84 @@ public sealed class WindowsDesktopHost : IDesktopHost
         if (_eventHook == 0) return;
         DesktopNative.UnhookWinEvent(_eventHook);
         _eventHook = 0;
+    }
+
+    public Rect GetActiveWorkArea()
+    {
+        var monitor = Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice) ?? Monitors.FirstOrDefault();
+        return monitor?.WorkArea ?? Rect.Empty;
+    }
+
+    /// <summary>
+    /// Return the bubble's actual clamped anchor, not the requested preference. Near an edge those differ,
+    /// and starting a drag from the preference would leave a dead zone before the window begins to move.
+    /// </summary>
+    public (double Horizontal, double Vertical) GetCurrentBubbleAnchor()
+    {
+        if (_desktop is { } child && DesktopNative.IsWindow(child.Handle)
+            && DesktopNative.GetWindowRect(child.Handle, out var bounds))
+        {
+            var workArea = GetActiveWorkArea();
+            if (workArea.Width > 0 && workArea.Height > 0)
+            {
+                var anchor = child.Shelf.Anchor;
+                var scale = ActiveDpiScale;
+                return (Math.Clamp((bounds.Left + anchor.X * scale - workArea.Left) / workArea.Width, 0, 1),
+                    Math.Clamp((bounds.Top + anchor.Y * scale - workArea.Top) / workArea.Height, 0, 1));
+            }
+        }
+        return (BubbleHorizontalPosition, BubbleVerticalPosition);
+    }
+
+    /// <summary>Live child-window DPI scale, with the last known good value and a 1.0 fallback before first attach.</summary>
+    internal double ActiveDpiScale
+    {
+        get
+        {
+            if (_desktop is { } child)
+            {
+                try
+                {
+                    if (DesktopNative.IsWindow(child.Handle))
+                    {
+                        var dpi = DesktopNative.GetDpiForWindow(child.Handle);
+                        if (dpi > 0) { _lastDpiScale = dpi / 96.0; return _lastDpiScale; }
+                    }
+                }
+                catch { }
+            }
+            return _lastDpiScale;
+        }
+    }
+
+    public Rect ActiveWorkArea => GetActiveWorkArea();
+
+    /// <summary>
+    /// Live reposition used while dragging: moves the hosted bubble to a new normalized anchor.
+    /// Transient failures keep the last good position; the attachment is escalated to the
+    /// existing fallback only when it is genuinely lost.
+    /// </summary>
+    public void MoveBubbleAnchor(double horizontal, double vertical)
+    {
+        var previousH = BubbleHorizontalPosition;
+        var previousV = BubbleVerticalPosition;
+        BubbleHorizontalPosition = Math.Clamp(horizontal, 0, 1);
+        BubbleVerticalPosition = Math.Clamp(vertical, 0, 1);
+        if (_desktop is not { } child || _surface is not { IsAlive: true }) return;
+        try
+        {
+            var monitor = Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice) ?? Monitors.FirstOrDefault();
+            if (monitor is not null) Position(child, _surface, monitor);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Keep the last good saved position on transient failures.
+            BubbleHorizontalPosition = previousH;
+            BubbleVerticalPosition = previousV;
+            if (_disposed || !_requestedDesktop) return;
+            if (_surface is not { IsAlive: true } || !DesktopNative.IsWindow(child.Handle))
+                FallBack(exception.Message);
+        }
     }
 
     public void Dispose()
