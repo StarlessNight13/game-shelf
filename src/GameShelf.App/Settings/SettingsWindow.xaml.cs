@@ -181,8 +181,9 @@ public partial class SettingsWindow : Window
         TestKey.IsEnabled = RemoveKey.IsEnabled = idle && _connection?.HasKey == true;
         ArtworkProgress.Text = _artworkQueue?.Status ?? "No automatic artwork job.";
         var selected = (ArtworkResults.SelectedItem as ArtworkJobResult)?.GameId;
-        ArtworkResults.ItemsSource = _artworkQueue?.Results ?? [];
-        ArtworkResults.SelectedItem = ArtworkResults.Items.Cast<ArtworkJobResult>().FirstOrDefault(result => result.GameId == selected);
+        var filtered = FilteredArtworkResults(_artworkQueue?.Results ?? []);
+        ArtworkResults.ItemsSource = filtered;
+        ArtworkResults.SelectedItem = filtered.FirstOrDefault(result => result.GameId == selected);
         RetryArtwork.IsEnabled = _connection?.CanRequest == true && _session.Current.AutomaticArtwork;
         CancelArtwork.IsEnabled = _artworkQueue?.IsRunning == true || _artworkQueue?.Results.Any(result => result.State == "Queued") == true;
         EditArtwork.IsEnabled = _games.Count > 0 && _editArtwork is not null;
@@ -219,6 +220,17 @@ public partial class SettingsWindow : Window
     }
     private void RetryArtwork_Click(object sender, RoutedEventArgs e) => _artworkQueue?.Retry();
     private void CancelArtwork_Click(object sender, RoutedEventArgs e) => _artworkQueue?.Cancel();
+    private IReadOnlyList<ArtworkJobResult> FilteredArtworkResults(IEnumerable<ArtworkJobResult> results)
+    {
+        var filter = (ArtworkFilter?.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "All";
+        var sort = (ArtworkSort?.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Title";
+        var filtered = filter == "All" ? results : results.Where(result => result.State == filter);
+        return (sort == "State"
+            ? filtered.OrderBy(result => result.State, StringComparer.OrdinalIgnoreCase).ThenBy(result => result.Title, StringComparer.OrdinalIgnoreCase)
+            : filtered.OrderBy(result => result.Title, StringComparer.OrdinalIgnoreCase)).ToArray();
+    }
+    private void ArtworkFilter_Changed(object sender, SelectionChangedEventArgs e) => UpdateArtworkState();
+    private void ArtworkSort_Changed(object sender, SelectionChangedEventArgs e) => UpdateArtworkState();
     private void ArtworkResult_Changed(object sender, SelectionChangedEventArgs e)
         => ArtworkDetail.Text = (ArtworkResults.SelectedItem as ArtworkJobResult)?.Detail ?? "Select a result to review or edit its artwork.";
     private void EditArtwork_Click(object sender, RoutedEventArgs e)

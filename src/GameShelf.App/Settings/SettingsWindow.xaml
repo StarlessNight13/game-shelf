@@ -114,7 +114,25 @@
             <TextBlock Text="Confident matches receive a cover and a derived spine with a readable title. Manual choices are retained. Ambiguous matches need your review." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
             <TextBlock x:Name="ArtworkProgress" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,0,0,8"/>
             <WrapPanel><Button x:Name="RetryArtwork" Content="Retry missing artwork" Click="RetryArtwork_Click" Margin="0,0,8,8"/><Button x:Name="CancelArtwork" Content="Cancel fetching" Click="CancelArtwork_Click" Margin="0,0,0,8"/></WrapPanel>
-            <ListBox x:Name="ArtworkResults" Height="140" DisplayMemberPath="Label" AutomationProperties.Name="Artwork results" SelectionChanged="ArtworkResult_Changed" MouseDoubleClick="ArtworkResult_DoubleClick" PreviewKeyDown="ArtworkResult_KeyDown"/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+              <TextBlock Text="Filter" VerticalAlignment="Center" Margin="0,0,8,0"/>
+              <ComboBox x:Name="ArtworkFilter" Width="160" SelectionChanged="ArtworkFilter_Changed" AutomationProperties.Name="Artwork filter">
+                <ComboBoxItem Content="All" IsSelected="True"/>
+                <ComboBoxItem Content="Needs review"/>
+                <ComboBoxItem Content="Failed"/>
+                <ComboBoxItem Content="Queued"/>
+                <ComboBoxItem Content="Fetching"/>
+                <ComboBoxItem Content="Completed"/>
+                <ComboBoxItem Content="Cached"/>
+                <ComboBoxItem Content="Cancelled"/>
+              </ComboBox>
+              <TextBlock Text="Sort" VerticalAlignment="Center" Margin="16,0,8,0"/>
+              <ComboBox x:Name="ArtworkSort" Width="120" SelectionChanged="ArtworkSort_Changed" AutomationProperties.Name="Artwork sort">
+                <ComboBoxItem Content="Title" IsSelected="True"/>
+                <ComboBoxItem Content="State"/>
+              </ComboBox>
+            </StackPanel>
+            <ListBox x:Name="ArtworkResults" Height="260" DisplayMemberPath="Label" AutomationProperties.Name="Artwork results" SelectionChanged="ArtworkResult_Changed" MouseDoubleClick="ArtworkResult_DoubleClick" PreviewKeyDown="ArtworkResult_KeyDown"/>
             <TextBlock x:Name="ArtworkDetail" TextWrapping="Wrap" Margin="0,8,0,8"/>
             <Button x:Name="EditArtwork" Content="Edit game artwork…" Click="EditArtwork_Click" HorizontalAlignment="Left"/>
           </StackPanel>
