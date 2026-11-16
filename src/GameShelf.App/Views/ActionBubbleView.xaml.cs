@@ -27,6 +27,9 @@ public sealed partial class ActionBubbleView : UserControl
     public bool CanEditGames { get; set; }
     public event EventHandler? PreferredSizeChanged;
 
+    private readonly List<Button> _animatedButtons = new();
+    private bool _animationActive;
+    private int _animationGeneration;
     private bool _isExpanded;
     // Hover opens temporarily; a click or keyboard activation keeps it open until dismissed.
     private bool _keepExpanded;
@@ -67,6 +70,9 @@ public sealed partial class ActionBubbleView : UserControl
     private readonly Dictionary<string, GameCasePresentation> _presentations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Button> _iconButtons = new(StringComparer.Ordinal);
     private BubbleOutsideClick? _outsideClick;
+    private ControlTemplate? _scrollBarTemplate;
+    private ScrollBar? _horizontalScrollBar;
+    private ScrollBar? _verticalScrollBar;
 
     private string? _selectedId;
 
@@ -98,7 +104,7 @@ public sealed partial class ActionBubbleView : UserControl
 
         SizeChanged += (_, _) => { Relayout(); CenterViewport(); };
         Loaded += (_, _) => { Relayout(); CenterViewport(); if (!_isSuspended) _hoverLeave.Start(); };
-        Unloaded += (_, _) => { _feedbackClear.Stop(); _hoverLeave.Stop(); _outsideClick?.Dispose(); _outsideClick = null; };
+        Unloaded += (_, _) => { StopTransition(); _feedbackClear.Stop(); _hoverLeave.Stop(); _outsideClick?.Dispose(); _outsideClick = null; };
 
         // Position initial
         Relayout();
@@ -181,58 +187,144 @@ public sealed partial class ActionBubbleView : UserControl
         ClearSelectionVisuals();
         // collapse
         SetExpanded(false, animate: false);
-        _iconButtons.Clear();
+        // Retain the same hidden cells and lookup together for resume.
     }
 
     public void SetExpanded(bool expanded) => SetExpanded(expanded, animate: true);
 
     private void SetExpanded(bool expanded, bool animate)
     {
+        if (_isExpanded == expanded && animate)
+        {
+            if (!SystemParameters.ClientAreaAnimation && _animationActive) FinishTransition();
+            return;
+        }
+        StopTransition(preserveCurrent: true);
         _isExpanded = expanded;
         if (!expanded)
         {
-            CenterViewport();
             _keepExpanded = false;
             _hoverExpanded = false;
             _feedbackClear.Stop();
             ClearLaunchFeedback();
         }
-        UpdateOutsideClick();
-
-        RingContainer.Visibility = Visibility.Visible;
-        var toScale = expanded ? 1.0 : 0.0;
-        if (!SystemParameters.ClientAreaAnimation || !animate)
+        else if (_iconButtons.Count == 0)
         {
-            ((ScaleTransform)RingContainer.RenderTransform).ScaleX = toScale;
-            ((ScaleTransform)RingContainer.RenderTransform).ScaleY = toScale;
-            RingContainer.Opacity = toScale;
-            if (!expanded && !_isExpanded) RingContainer.Visibility = Visibility.Collapsed;
-            Relayout();
-            InvalidateInteractiveBounds();
-            return;
+            RebuildIcons();
+            CenterViewport();
+            Viewport.UpdateLayout();
+            foreach (var button in _iconButtons.Values)
+            {
+                var group = (TransformGroup)button.RenderTransform;
+                var scale = (ScaleTransform)group.Children[0];
+                scale.ScaleX = scale.ScaleY = Appearance == BubbleAppearance.Circle ? 0.45 : 0;
+                if (Appearance == BubbleAppearance.Circle)
+                {
+                    var translate = (TranslateTransform)group.Children[1];
+                    translate.X = (_anchor.X - Canvas.GetLeft(button) - button.Width / 2) * BubbleMetrics.CircleStartOffset;
+                    translate.Y = (_anchor.Y - Canvas.GetTop(button) - button.Height / 2) * BubbleMetrics.CircleStartOffset;
+                }
+            }
         }
+        UpdateOutsideClick();
+        RingContainer.Visibility = Visibility.Visible;
+        var motion = animate && IsLoaded && !_isSuspended && SystemParameters.ClientAreaAnimation;
+        var generation = ++_animationGeneration;
+        foreach (var button in _iconButtons.Values)
+        {
+            var group = (TransformGroup)button.RenderTransform;
+            var scale = (ScaleTransform)group.Children[0];
+            var translate = (TranslateTransform)group.Children[1];
+            var dx = _anchor.X - (Canvas.GetLeft(button) + BubbleMetrics.IconDiameter / 2);
+            var dy = _anchor.Y - (Canvas.GetTop(button) + BubbleMetrics.IconDiameter / 2);
+            var circle = Appearance == BubbleAppearance.Circle;
+            var viewport = new Rect(Viewport.HorizontalOffset, Viewport.VerticalOffset,
+                Math.Max(0, Viewport.ViewportWidth), Math.Max(0, Viewport.ViewportHeight));
+            var cell = new Rect(Canvas.GetLeft(button), Canvas.GetTop(button), button.Width, button.Height);
+            // Offscreen cells have endpoints, never animation clocks. Scrolling reveals them immediately.
+            if (!motion || !viewport.IntersectsWith(cell))
+            {
+                scale.ScaleX = scale.ScaleY = expanded ? 1 : 0;
+                translate.X = expanded || !circle ? 0 : dx * BubbleMetrics.CircleStartOffset;
+                translate.Y = expanded || !circle ? 0 : dy * BubbleMetrics.CircleStartOffset;
+                continue;
+            }
+            _animatedButtons.Add(button);
+            void Animate(Animatable target, DependencyProperty property, double to, bool overshoot = false)
+            {
+                var from = (double)target.GetValue(property);
+                target.SetValue(property, from);
+                var animation = new DoubleAnimation(from, to,
+                    expanded ? BubbleMetrics.TransitionDuration : BubbleMetrics.CloseDuration)
+                {
+                    EasingFunction = overshoot
+                        ? new BackEase { Amplitude = BubbleMetrics.PopAmplitude, EasingMode = EasingMode.EaseOut }
+                        : new CubicEase { EasingMode = EasingMode.EaseOut }
+                };
+                target.BeginAnimation(property, animation, HandoffBehavior.SnapshotAndReplace);
+            }
+            Animate(scale, ScaleTransform.ScaleXProperty, expanded ? 1 : 0, expanded && circle);
+            Animate(scale, ScaleTransform.ScaleYProperty, expanded ? 1 : 0, expanded && circle);
+            if (circle)
+            {
+                Animate(translate, TranslateTransform.XProperty, expanded ? 0 : dx * BubbleMetrics.CircleStartOffset, expanded);
+                Animate(translate, TranslateTransform.YProperty, expanded ? 0 : dy * BubbleMetrics.CircleStartOffset, expanded);
+            }
+        }
+        if (_animatedButtons.Count == 0) { FinishTransition(); return; }
+        _animationActive = true;
+        CompositionTarget.Rendering += TransitionRendering;
+        // One completion clock for the bounded batch; all property clocks are detached together.
+        var completion = new DoubleAnimation(1, 1, expanded ? BubbleMetrics.TransitionDuration : BubbleMetrics.CloseDuration);
+        completion.Completed += (_, _) => { if (generation == _animationGeneration) FinishTransition(); };
+        RingContainer.BeginAnimation(OpacityProperty, completion);
+        InvalidateInteractiveBounds();
+    }
 
-        var sx = new DoubleAnimation(((ScaleTransform)RingContainer.RenderTransform).ScaleX, toScale, BubbleMetrics.TransitionDuration)
+    private void TransitionRendering(object? sender, EventArgs e) => InvalidateInteractiveBounds();
+
+    private void StopTransition(bool preserveCurrent = false)
+    {
+        ++_animationGeneration;
+        if (_animationActive) CompositionTarget.Rendering -= TransitionRendering;
+        _animationActive = false;
+        RingContainer.BeginAnimation(OpacityProperty, null);
+        foreach (var button in _animatedButtons)
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        var sy = new DoubleAnimation(((ScaleTransform)RingContainer.RenderTransform).ScaleY, toScale, BubbleMetrics.TransitionDuration)
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        var op = new DoubleAnimation(RingContainer.Opacity, toScale, BubbleMetrics.TransitionDuration);
-        sx.Completed += (_, _) =>
-        {
-            if (!expanded && !_isExpanded) RingContainer.Visibility = Visibility.Collapsed;
-            // Render transforms do not request layout. The host consumes dirty input
-            // bounds on LayoutUpdated, so schedule that pass for the animation endpoint.
-            InvalidateArrange();
-            InvalidateInteractiveBounds();
-        };
-        ((ScaleTransform)RingContainer.RenderTransform).BeginAnimation(ScaleTransform.ScaleXProperty, sx);
-        ((ScaleTransform)RingContainer.RenderTransform).BeginAnimation(ScaleTransform.ScaleYProperty, sy);
-        RingContainer.BeginAnimation(OpacityProperty, op);
-        Relayout();
+            var group = (TransformGroup)button.RenderTransform;
+            foreach (var transform in group.Children)
+            {
+                var properties = transform is ScaleTransform
+                    ? new[] { ScaleTransform.ScaleXProperty, ScaleTransform.ScaleYProperty }
+                    : new[] { TranslateTransform.XProperty, TranslateTransform.YProperty };
+                foreach (var property in properties)
+                {
+                    var value = (double)transform.GetValue(property);
+                    transform.BeginAnimation(property, null);
+                    if (!preserveCurrent)
+                    {
+                        if (transform is ScaleTransform) value = _isExpanded ? 1 : 0;
+                        else
+                        {
+                            var center = property == TranslateTransform.XProperty
+                                ? Canvas.GetLeft(button) + button.Width / 2 : Canvas.GetTop(button) + button.Height / 2;
+                            var anchor = property == TranslateTransform.XProperty ? _anchor.X : _anchor.Y;
+                            value = _isExpanded || Appearance != BubbleAppearance.Circle ? 0 : (anchor - center) * BubbleMetrics.CircleStartOffset;
+                        }
+                    }
+                    transform.SetValue(property, value);
+                }
+            }
+        }
+        _animatedButtons.Clear();
+    }
+
+    private void FinishTransition()
+    {
+        StopTransition();
+        RingContainer.Visibility = _isExpanded ? Visibility.Visible : Visibility.Collapsed;
+        if (!_isExpanded) CenterViewport();
+        InvalidateArrange();
         InvalidateInteractiveBounds();
     }
 
@@ -263,11 +355,13 @@ public sealed partial class ActionBubbleView : UserControl
         }
 
         Add(MainButton);
-        if (_isExpanded)
+        if (_isExpanded || _animationActive)
         {
             foreach (var btn in _iconButtons.Values) Add(btn);
             Add(SelectionLabel.IsVisible ? SelectionLabel : null);
-            foreach (var bar in FindScrollBars(Viewport)) Add(bar);
+            CacheScrollBars();
+            Add(_horizontalScrollBar);
+            Add(_verticalScrollBar);
 
         }
         return bounds;
@@ -287,6 +381,7 @@ public sealed partial class ActionBubbleView : UserControl
 
     private void RebuildIcons()
     {
+        StopTransition();
         IconLayer.Children.Clear();
         _iconButtons.Clear();
         if (!_isExpanded) return;
@@ -300,6 +395,8 @@ public sealed partial class ActionBubbleView : UserControl
             var pres = _presentations[game.Id];
             var btn = new Button
             {
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = new TransformGroup { Children = { new ScaleTransform(1, 1), new TranslateTransform() } },
                 Width = BubbleMetrics.IconDiameter,
                 Height = BubbleMetrics.IconDiameter,
                 DataContext = pres,
@@ -376,8 +473,25 @@ public sealed partial class ActionBubbleView : UserControl
         Canvas.SetLeft(RingContainer, 0);
         Canvas.SetTop(RingContainer, 0);
 
-        if (_isExpanded)
-            RebuildIcons();
+        // Geometry changes do not replace controls, focus, selection or bindings.
+        if (_animationActive) FinishTransition();
+        var centers = BubbleLayout.IconCenters(_games.Count, Appearance);
+        for (var i = 0; i < _games.Count; i++)
+        {
+            if (!_iconButtons.TryGetValue(_games[i].Id, out var button)) continue;
+            Canvas.SetLeft(button, centers[i].X + _anchor.X - button.Width / 2);
+            Canvas.SetTop(button, centers[i].Y + _anchor.Y - button.Height / 2);
+            if ((button.Clip is EllipseGeometry) != (Appearance == BubbleAppearance.Circle))
+            {
+                button.Tag = BubbleLayout.CellGeometry(BubbleMetrics.IconDiameter, Appearance);
+                button.Clip = BubbleLayout.CellGeometry(BubbleMetrics.IconDiameter, Appearance);
+            }
+            var group = (TransformGroup)button.RenderTransform;
+            var translate = (TranslateTransform)group.Children[1];
+            translate.X = _isExpanded || Appearance != BubbleAppearance.Circle ? 0 : -centers[i].X * BubbleMetrics.CircleStartOffset;
+            translate.Y = _isExpanded || Appearance != BubbleAppearance.Circle ? 0 : -centers[i].Y * BubbleMetrics.CircleStartOffset;
+        }
+        UpdateSelectionLabel();
         InvalidateInteractiveBounds();
     }
 
@@ -451,14 +565,13 @@ public sealed partial class ActionBubbleView : UserControl
 
     private void Viewport_ScrollChanged(object sender, ScrollChangedEventArgs e) => InvalidateInteractiveBounds();
 
-    private static IEnumerable<ScrollBar> FindScrollBars(DependencyObject root)
+    private void CacheScrollBars()
     {
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is ScrollBar bar && bar.IsVisible) yield return bar;
-            foreach (var nested in FindScrollBars(child)) yield return nested;
-        }
+        Viewport.ApplyTemplate();
+        if (ReferenceEquals(_scrollBarTemplate, Viewport.Template)) return;
+        _scrollBarTemplate = Viewport.Template;
+        _horizontalScrollBar = _scrollBarTemplate?.FindName("PART_HorizontalScrollBar", Viewport) as ScrollBar;
+        _verticalScrollBar = _scrollBarTemplate?.FindName("PART_VerticalScrollBar", Viewport) as ScrollBar;
     }
 
     private void MainButton_MouseEnter(object sender, MouseEventArgs e)
@@ -476,6 +589,7 @@ public sealed partial class ActionBubbleView : UserControl
     private void CheckHoverLeave()
     {
         if (_isSuspended || !IsLoaded || !IsHitTestVisible || MainButton.IsMouseCaptured) return;
+        if (_isExpanded && (!_hoverExpanded || _keepExpanded || (IsKeyboardFocusWithin && !MainButton.IsKeyboardFocused))) return;
         // Native regions deliberately exclude empty desktop gaps. WPF therefore reports
         // MouseLeave while travelling to an icon; keep hover alive within the view envelope.
         try

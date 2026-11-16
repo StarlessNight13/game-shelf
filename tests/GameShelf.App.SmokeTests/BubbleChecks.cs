@@ -193,6 +193,7 @@ internal static partial class Program
                 view.RaiseEvent(escArgs);
                 window.UpdateLayout();
                 Require(!view.IsExpanded, "Escape did not collapse view.");
+                await Task.Delay(220);
                 var collapsed = view.GetInteractiveBounds();
                 Require(collapsed.Count == 1, $"Collapsed bounds after escape: {collapsed.Count}, expected 1.");
                 Console.WriteLine("PASS: BubbleChecks WPF escape collapse.");
@@ -233,6 +234,76 @@ internal static partial class Program
                 Console.WriteLine("PASS: bounded viewport retains and reaches all 200 games.");
             }
 
+            // Count/identity checks cover refresh, geometry, repeated state and retained suspension.
+            foreach (var count in new[] { 200, 500 })
+            {
+                view.SetExpanded(true);
+                await Task.Delay(280);
+                var entries = Enumerable.Range(0, count).Select(i => new GameEntry($"identity-{i}", $"Identity {i}", "STEAM", "#384F63", IsDemo: true)).ToArray();
+                var layer = (Canvas)view.FindName("IconLayer")!;
+                Button[] Cells() => layer.Children.Cast<Button>().ToArray();
+                var allocated = GC.GetAllocatedBytesForCurrentThread();
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                view.SetGames(entries);
+                timer.Stop();
+                allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+                var original = Cells();
+                Require(original.Length == count && original.Select(b => ((GameCasePresentation)b.DataContext).Game.Id).SequenceEqual(entries.Select(g => g.Id)), "Refresh count/order differs from catalog.");
+                original[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var beforeGeometry = GC.GetAllocatedBytesForCurrentThread();
+                var geometryTimer = System.Diagnostics.Stopwatch.StartNew();
+                for (var iteration = 0; iteration < 10; iteration++)
+                {
+                    view.Width = iteration % 2 == 0 ? 303 : 304;
+                    window.UpdateLayout();
+                    view.SetExpanded(true);
+                }
+                geometryTimer.Stop();
+                beforeGeometry = GC.GetAllocatedBytesForCurrentThread() - beforeGeometry;
+                Require(original.SequenceEqual(Cells()), "Resize or same-state expansion replaced controls.");
+                foreach (var shape in Enum.GetValues<GameShelf.Core.Settings.BubbleAppearance>())
+                {
+                    view.Appearance = shape;
+                    window.UpdateLayout();
+                    Require(original.SequenceEqual(Cells()), "Appearance geometry replaced controls.");
+                }
+                view.SetExpanded(false);
+                await Task.Delay(220);
+                view.SetExpanded(true);
+                await Task.Delay(280);
+                Require(original.SequenceEqual(Cells()), "Close/reopen replaced retained controls.");
+                view.SetSuspended(true);
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var lookup = (System.Collections.IDictionary)typeof(ActionBubbleView).GetField("_iconButtons", flags)!.GetValue(view)!;
+                Require(lookup.Count == count && original.SequenceEqual(Cells()), "Suspension broke dictionary/children retention.");
+                Require(view.GetInteractiveBounds().Count == 0, "Suspended view exposes bounds.");
+                Require(original.All(b => ((TransformGroup)b.RenderTransform).Children.All(t => !t.HasAnimatedProperties)), "Suspension retained clocks.");
+                view.SetSuspended(false);
+                view.SetExpanded(true);
+                await Task.Delay(280);
+                Require(original.SequenceEqual(Cells()) && lookup.Count == count, "Resume replaced or duplicated controls.");
+                view.SetGames(entries.Take(count - 1).Reverse().ToArray());
+                Require(Cells().Length == count - 1 && lookup.Count == count - 1, "Refresh retained stale cells after removal.");
+                Console.WriteLine($"MEASURE: {count} games: synchronous SetGames {timer.Elapsed.TotalMilliseconds:F2} ms / {allocated} managed bytes; 10 resize/layout + same-state calls {geometryTimer.Elapsed.TotalMilliseconds:F2} ms / {beforeGeometry} managed bytes; {count}/{count} identities retained through geometry, close/reopen and suspension. Includes fixture/WPF work; no frame/CPU claim.");
+            }
+
+            // Scrollbar bounds use current template parts, including after template replacement.
+            {
+                var viewport = (ScrollViewer)view.FindName("Viewport")!;
+                var originalTemplate = viewport.Template;
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                view.GetInteractiveBounds();
+                Require(ReferenceEquals(typeof(ActionBubbleView).GetField("_horizontalScrollBar", flags)!.GetValue(view), viewport.Template.FindName("PART_HorizontalScrollBar", viewport)), "Horizontal scrollbar cache differs from template.");
+                viewport.Template = (ControlTemplate)System.Windows.Markup.XamlReader.Parse("<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='ScrollViewer'><Grid><ScrollContentPresenter Name='PART_ScrollContentPresenter'/><ScrollBar Name='PART_VerticalScrollBar'/><ScrollBar Name='PART_HorizontalScrollBar' Orientation='Horizontal'/></Grid></ControlTemplate>");
+                window.UpdateLayout();
+                view.GetInteractiveBounds();
+                Require(ReferenceEquals(typeof(ActionBubbleView).GetField("_verticalScrollBar", flags)!.GetValue(view), viewport.Template.FindName("PART_VerticalScrollBar", viewport)), "Template replacement retained old scrollbar.");
+                viewport.Template = originalTemplate;
+                window.UpdateLayout();
+                view.GetInteractiveBounds();
+                Console.WriteLine("PASS: scrollbar template cache replacement.");
+            }
+
             // 10. Selection stability/clear across SetGames.
             {
                 view.SetExpanded(false);
@@ -258,6 +329,53 @@ internal static partial class Program
                 window.UpdateLayout();
                 Require(label.Visibility == Visibility.Collapsed, "Selection not cleared when game disappears.");
                 Console.WriteLine("PASS: BubbleChecks WPF selection stability.");
+            }
+
+            // Render-only transitions: bounded clocks, distinct motion, reversal and lifecycle cleanup.
+            foreach (var shape in Enum.GetValues<GameShelf.Core.Settings.BubbleAppearance>())
+            {
+                view.SetExpanded(false);
+                await Task.Delay(280);
+                view.Appearance = shape;
+                view.SetGames(Enumerable.Range(0, 1000).Select(i => new GameEntry($"anim-{i}", $"Demo {i}", "STEAM", "#384F63", IsDemo: true)).ToArray());
+                window.UpdateLayout();
+                view.SetExpanded(true);
+                var buttons = Descendants<Button>(view).Where(b => b.DataContext is GameCasePresentation).ToArray();
+                TransformGroup Transform(Button b) => (TransformGroup)b.RenderTransform;
+                bool Animated(Button b) => Transform(b).Children.Any(t => t.HasAnimatedProperties);
+                var animated = buttons.Where(Animated).ToArray();
+                if (SystemParameters.ClientAreaAnimation)
+                {
+                    Require(animated.Length > 0 && animated.Length < 100, $"Unbounded animation batch: {animated.Length}/1000.");
+                    var button = animated[0];
+                    var transform = Transform(button);
+                    await Task.Delay(30);
+                    var translation = (TranslateTransform)transform.Children[1];
+                    Require(shape == GameShelf.Core.Settings.BubbleAppearance.Circle
+                        ? Math.Abs(translation.X) + Math.Abs(translation.Y) > 0.1
+                        : translation.X == 0 && translation.Y == 0, "Shape motion was not distinct.");
+                    view.SetExpanded(true);
+                    Require(ReferenceEquals(button, Descendants<Button>(view).First(b => ReferenceEquals(b, button))), "Repeated expansion rebuilt cells.");
+                    await Task.Delay(70);
+                    var scale = (ScaleTransform)transform.Children[0];
+                    var current = scale.ScaleX;
+                    view.SetExpanded(false);
+                    Require(Math.Abs(scale.ScaleX - current) < 0.001, "Reversal jumped from current scale.");
+                    Require(view.GetInteractiveBounds().Count > 1, "Closing dropped native icon bounds early.");
+                    view.SetExpanded(true);
+                }
+                await Task.Delay(320);
+                Require(buttons.All(b => !Animated(b)), "Endpoint retained cell clocks.");
+                Require(buttons.All(b => ((ScaleTransform)Transform(b).Children[0]).ScaleX == 1), "Open endpoint incorrect.");
+                view.SetExpanded(false);
+                view.SetSuspended(true);
+                Require(buttons.All(b => !Animated(b)), "Suspension retained clocks.");
+                view.SetSuspended(false);
+                view.SetExpanded(true);
+                view.Appearance = shape == GameShelf.Core.Settings.BubbleAppearance.Circle
+                    ? GameShelf.Core.Settings.BubbleAppearance.Hexagon : GameShelf.Core.Settings.BubbleAppearance.Circle;
+                Require(Descendants<Button>(view).Where(b => b.DataContext is GameCasePresentation).All(b => !Animated(b)), "Appearance change retained clocks.");
+                Console.WriteLine($"PASS: {shape} bounded animation batch {animated.Length}/1000, reversal, endpoint and suspension/appearance cleanup.");
             }
 
             Console.WriteLine("PASS: BubbleChecks all WPF interaction checks.");

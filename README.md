@@ -1,6 +1,6 @@
 # Game Shelf
 
-> **Layout modes:** [Action Bubble](docs/layout-modes/action-bubble.md) is implemented as an opt-in layout (stationary Circle rings or Hexagon honeycomb, saved appearance and scrolling; targeted Windows checks pass; full acceptance pending). [Dock and Carousel](docs/layout-modes/README.md) remain design-only. The DVD-case Shelf remains the default and unchanged.
+> **Layout modes:** [Action Bubble](docs/layout-modes/action-bubble.md) is implemented as an opt-in layout (stationary Circle rings with outward pop or Hexagon honeycomb with in-place scaling, saved appearance and scrolling; focused Windows integration checks pass; full acceptance pending). [Dock and Carousel](docs/layout-modes/README.md) remain design-only. The DVD-case Shelf remains the default and unchanged.
 
 A Windows desktop game shelf inspired by the physical DVD-case display in the [original Reddit post](https://www.reddit.com/r/desktops/s/z3bRaxvbXV).
 

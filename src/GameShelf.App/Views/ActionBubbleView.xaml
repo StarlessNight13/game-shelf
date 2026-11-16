@@ -107,9 +107,6 @@
             </Button.Template>
         </Button>
         <Grid x:Name="RingContainer" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5">
-            <Grid.RenderTransform>
-                <ScaleTransform ScaleX="0" ScaleY="0"/>
-            </Grid.RenderTransform>
             <Canvas x:Name="IconLayer"/>
         </Grid>
     </Canvas>

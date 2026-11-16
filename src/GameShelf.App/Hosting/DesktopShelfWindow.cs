@@ -38,7 +38,7 @@ internal sealed class DesktopShelfWindow : Window
         // Content alignment is content-specific (shelf = Top, bubble = Stretch) and is
         // configured by each adapter; do not force it here.
         Content = content.View;
-        content.InteractiveBoundsInvalidated += InvalidateInputRegion;
+        content.InteractiveBoundsInvalidated += OnInteractiveBoundsInvalidated;
         SizeChanged += InvalidateInputRegion;
         LayoutUpdated += OnLayoutUpdated;
         ContentRendered += (_, _) => SetIconBounds(_iconBounds);
@@ -150,6 +150,14 @@ internal sealed class DesktopShelfWindow : Window
 
     private void InvalidateInputRegion(object? sender, EventArgs e) => _regionDirty = true;
 
+    private void OnInteractiveBoundsInvalidated(object? sender, EventArgs e)
+    {
+        // Bubble transforms animate without layout. Consume their rendered bounds through
+        // the existing coalesced dispatcher update; keep Shelf's layout-driven path intact.
+        if (HostedContent.View is ActionBubbleView) ScheduleInputRegionUpdate();
+        else InvalidateInputRegion(sender, e);
+    }
+
     private void ScheduleInputRegionUpdate()
     {
         _regionDirty = true;
@@ -210,7 +218,7 @@ internal sealed class DesktopShelfWindow : Window
         _closing = true;
         _pendingRegionUpdate?.Abort();
         _pendingRegionUpdate = null;
-        HostedContent.InteractiveBoundsInvalidated -= InvalidateInputRegion;
+        HostedContent.InteractiveBoundsInvalidated -= OnInteractiveBoundsInvalidated;
         SizeChanged -= InvalidateInputRegion;
         LayoutUpdated -= OnLayoutUpdated;
         if (_source is { IsDisposed: false }) _source.RemoveHook(WindowMessage);
