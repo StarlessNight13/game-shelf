@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="Game Shelf Carousel concept: one large fully opaque central artwork card with smaller translucent cards layered behind it at either side"><title>Game Shelf Carousel concept: one large fully opaque central artwork card with smaller translucent cards layered behind it at either side</title><defs>
+  <linearGradient id="sky" x1="0" y1="0" x2="0.7" y2="1"><stop stop-color="#0d112c"/><stop offset=".52" stop-color="#182950"/><stop offset="1" stop-color="#090d1d"/></linearGradient>
+  <linearGradient id="panel" x1="0" x2="0.8" y1="0" y2="1"><stop stop-color="#28324d" stop-opacity=".93"/><stop offset="1" stop-color="#101729" stop-opacity=".94"/></linearGradient>
+  <linearGradient id="purple" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ec9bff"/><stop offset=".55" stop-color="#995bff"/><stop offset="1" stop-color="#4454e9"/></linearGradient>
+  <linearGradient id="teal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#32d5f3"/><stop offset="1" stop-color="#294696"/></linearGradient>
+  <linearGradient id="ember" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#e99d87"/><stop offset=".6" stop-color="#773c83"/><stop offset="1" stop-color="#1c294d"/></linearGradient>
+  <linearGradient id="green" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#a8e7bd"/><stop offset=".7" stop-color="#246e83"/><stop offset="1" stop-color="#1c3552"/></linearGradient>
+  <linearGradient id="night" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#5671b4"/><stop offset=".45" stop-color="#243566"/><stop offset="1" stop-color="#11162b"/></linearGradient>
+  <radialGradient id="glow"><stop stop-color="#c084fc" stop-opacity=".65"/><stop offset="1" stop-color="#7b4ee9" stop-opacity="0"/></radialGradient>
+  <filter id="soft"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="shadow" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="0" dy="12" stdDeviation="18" flood-color="#020611" flood-opacity=".8"/></filter>
+  <clipPath id="screen"><rect x="0" y="0" width="1600" height="900"/></clipPath>
+  </defs><rect width="1600" height="900" fill="url(#sky)"/>
+  <circle cx="1070" cy="110" r="300" fill="#688fe4" opacity=".075"/><circle cx="1120" cy="105" r="245" fill="none" stroke="#85a6ff" opacity=".26" stroke-width="2"/>
+  <circle cx="1130" cy="90" r="247" fill="none" stroke="#a08cf9" opacity=".15" stroke-width="5" filter="url(#soft)"/>
+  <path d="M0 540 L190 390 340 485 540 315 715 495 875 400 1030 490 1220 320 1430 480 1600 340 V900 H0 Z" fill="#141e39" opacity=".75"/>
+  <path d="M0 670 L185 540 350 630 540 490 780 655 1000 510 1250 660 1430 565 1600 700 V900 H0Z" fill="#0b132b" opacity=".9"/>
+  <path d="M0 780 Q450 680 800 785T1600 760 V900 H0Z" fill="#080c1d" opacity=".94"/>
+  <g fill="#dbe5ff" opacity=".45"><circle cx="90" cy="88" r="1.2"/><circle cx="278" cy="130" r="1"/><circle cx="446" cy="83" r="1.2"/><circle cx="723" cy="152" r="1"/><circle cx="885" cy="55" r="1.4"/><circle cx="1515" cy="115" r="1.1"/><circle cx="1350" cy="63" r="1.3"/></g>
+  <text x="72" y="75" font-family="Segoe UI,Arial" font-size="14" letter-spacing="3" fill="#b9c5ee">GAME SHELF  /  LAYOUT CONCEPT</text><text x="72" y="116" font-family="Segoe UI,Arial" font-size="39" font-weight="700" fill="#f3f4ff">Carousel</text><text x="73" y="143" font-family="Segoe UI,Arial" font-size="17" fill="#b4c2e4">Focused artwork in front • layered side cards • progressive fade</text>
+  <text x="800" y="145" text-anchor="middle" font-family="Segoe UI,Arial" font-size="47" font-weight="700" fill="#f6f0ff">Eclipse Frontier</text>
+  <text x="800" y="183" text-anchor="middle" font-family="Segoe UI,Arial" font-size="18" fill="#c5cfed">Recently played   •   Space exploration</text>
+  <rect x="712" y="205" width="176" height="55" rx="25" fill="url(#purple)" stroke="#d3b5ff" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="800" y="239" text-anchor="middle" font-family="Segoe UI,Arial" font-size="21" font-weight="700" fill="#fff">▶  Play</text>
+  <ellipse cx="800" cy="732" rx="520" ry="40" fill="#7761fc" opacity=".27" filter="url(#soft)"/>
+  <g opacity="0.25" filter="url(#shadow)"><rect x="85" y="442" width="296" height="244" rx="26" fill="url(#teal)" stroke="#a5a7e8" stroke-opacity=".65" stroke-width="2"/>
+      <circle cx="301.08" cy="510.32" r="48.800000000000004" fill="#f6d4e9" opacity=".57"/>
+      <path d="M88 625 L138.28 571.3199999999999 L203.4 607.9200000000001 L265.56 520.08 L330.67999999999995 583.52 L378 559.12 V683 H88Z" fill="#0d1831" opacity=".89"/>
+      <rect x="87" y="625" width="292" height="58.559999999999995" rx="22" fill="#090d20" opacity=".55"/>
+      <text x="233" y="657.94" text-anchor="middle" font-family="Segoe UI,Arial" font-size="21" font-weight="650" letter-spacing="2" fill="#f7f2ff">TIDAL FALL</text>
+      </g>
+  <g opacity="0.25" filter="url(#shadow)"><rect x="1218" y="442" width="296" height="244" rx="26" fill="url(#purple)" stroke="#a5a7e8" stroke-opacity=".65" stroke-width="2"/>
+      <circle cx="1434.08" cy="510.32" r="48.800000000000004" fill="#f6d4e9" opacity=".57"/>
+      <path d="M1221 625 L1271.28 571.3199999999999 L1336.4 607.9200000000001 L1398.56 520.08 L1463.68 583.52 L1511 559.12 V683 H1221Z" fill="#0d1831" opacity=".89"/>
+      <rect x="1220" y="625" width="292" height="58.559999999999995" rx="22" fill="#090d20" opacity=".55"/>
+      <text x="1366" y="657.94" text-anchor="middle" font-family="Segoe UI,Arial" font-size="21" font-weight="650" letter-spacing="2" fill="#f7f2ff">VOID CITY</text>
+      </g>
+  <g opacity="0.57" filter="url(#shadow)"><rect x="211" y="399" width="394" height="322" rx="26" fill="url(#ember)" stroke="#a5a7e8" stroke-opacity=".65" stroke-width="2"/>
+      <circle cx="498.62" cy="489.16" r="64.4" fill="#f6d4e9" opacity=".57"/>
+      <path d="M214 640.5 L281.92 569.66 L368.6 617.96 L451.34000000000003 502.04 L538.02 585.76 L602 553.56 V718 H214Z" fill="#0d1831" opacity=".89"/>
+      <rect x="213" y="640.5" width="390" height="77.28" rx="22" fill="#090d20" opacity=".55"/>
+      <text x="408" y="683.97" text-anchor="middle" font-family="Segoe UI,Arial" font-size="21" font-weight="650" letter-spacing="2" fill="#f7f2ff">CRIMSON BLADE</text>
+      </g>
+  <g opacity="0.57" filter="url(#shadow)"><rect x="995" y="399" width="394" height="322" rx="26" fill="url(#green)" stroke="#a5a7e8" stroke-opacity=".65" stroke-width="2"/>
+      <circle cx="1282.62" cy="489.16" r="64.4" fill="#f6d4e9" opacity=".57"/>
+      <path d="M998 640.5 L1065.92 569.66 L1152.6 617.96 L1235.34 502.04 L1322.02 585.76 L1386 553.56 V718 H998Z" fill="#0d1831" opacity=".89"/>
+      <rect x="997" y="640.5" width="390" height="77.28" rx="22" fill="#090d20" opacity=".55"/>
+      <text x="1192" y="683.97" text-anchor="middle" font-family="Segoe UI,Arial" font-size="21" font-weight="650" letter-spacing="2" fill="#f7f2ff">VERIDIAN REALMS</text>
+      </g>
+  <g opacity="1" filter="url(#shadow)"><rect x="470" y="337" width="660" height="405" rx="26" fill="url(#night)" stroke="#a5a7e8" stroke-opacity=".65" stroke-width="2"/>
+      <circle cx="951.8" cy="450.4" r="81" fill="#f6d4e9" opacity=".57"/>
+      <path d="M473 640.75 L588.8 551.65 L734 612.4000000000001 L872.5999999999999 466.6 L1017.8 571.9 L1127 531.4 V739 H473Z" fill="#0d1831" opacity=".89"/>
+      <rect x="472" y="640.75" width="656" height="97.2" rx="22" fill="#090d20" opacity=".55"/>
+      <text x="800" y="695.425" text-anchor="middle" font-family="Segoe UI,Arial" font-size="37" font-weight="650" letter-spacing="2" fill="#f7f2ff">ECLIPSE FRONTIER</text>
+      </g>
+  <rect x="475" y="342" width="650" height="395" rx="24" fill="none" stroke="#cca5ff" stroke-width="4"/>
+  <path d="M450 777 l-15 14 15 14" fill="none" stroke="#e7dcff" stroke-width="4" stroke-linecap="round"/>
+  <path d="M1150 777 l15 14 -15 14" fill="none" stroke="#e7dcff" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="775" cy="791" r="5" fill="#6c6693"/><circle cx="798" cy="791" r="8" fill="#c5a0ff"/><circle cx="826" cy="791" r="5" fill="#6c6693"/>
+  <text x="800" y="832" text-anchor="middle" font-family="Segoe UI,Arial" font-size="15" fill="#c0c9e5">Side cards recede behind center: lower z-order, scale, and opacity</text><rect x="0" y="845" width="1600" height="55" fill="#070d1c" opacity=".87"/><path d="M0 845H1600" stroke="#63749d" stroke-opacity=".4"/>
+ <g transform="translate(745 862)" fill="#4bb7ff"><rect width="15" height="15"/><rect x="19" width="15" height="15"/><rect y="19" width="15" height="15"/><rect x="19" y="19" width="15" height="15"/></g>
+ <circle cx="826" cy="882" r="13" fill="none" stroke="#dbe5fd" stroke-width="3"/><path d="M837 892l10 10" stroke="#dbe5fd" stroke-width="3"/>
+ <rect x="875" y="870" width="31" height="25" rx="5" fill="#e8ba63"/><path d="M875 873h16l5 5" stroke="#f9d28b" stroke-width="3"/>
+ <text x="1530" y="880" font-family="Segoe UI,Arial" font-size="15" fill="#d5dff8" text-anchor="end">10:24</text></svg>

@@ -1,5 +1,7 @@
 # Game Shelf
 
+> **Planned layout redesigns:** [Action Bubble, Dock, and Carousel](docs/layout-modes/README.md) are documented visual concepts, **not yet implemented**. The current DVD-case Shelf remains the default and unchanged.
+
 A Windows desktop game shelf inspired by the physical DVD-case display in the [original Reddit post](https://www.reddit.com/r/desktops/s/z3bRaxvbXV).
 
 **Goal:** closely reproduce the reference's slim, unselected game spines, expanding front covers, spacing, shelf and desktop placement. Do not replace the design with a conventional game grid.
