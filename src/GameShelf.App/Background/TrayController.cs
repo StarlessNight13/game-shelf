@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -13,6 +14,7 @@ public sealed class TrayController : IDisposable
     private readonly ContextMenu _menu = new();
     private readonly uint _taskbarCreated;
     private NotifyIconData _data;
+    private nint _ownedIcon;
     private bool _disposed;
     public bool IsAvailable { get; private set; }
     public event EventHandler? AvailabilityChanged;
@@ -35,13 +37,26 @@ public sealed class TrayController : IDisposable
         _menu.Items.Add(new Separator());
         Add("Exit", exit);
         _menu.Closed += (_, _) => PostMessage(_source.Handle, 0, 0, 0);
+        // The app's own icon, read from the exe; the stock application icon is only a fallback
+        // (for example when hosted by dotnet.exe during development).
+        _ownedIcon = LoadAppIcon();
         _data = new NotifyIconData
         {
             Size = Marshal.SizeOf<NotifyIconData>(), Window = _source.Handle, Id = 1,
-            Flags = 1 | 2 | 4 | 128, Callback = CallbackMessage, Icon = LoadIcon(0, (nint)32512),
+            Flags = 1 | 2 | 4 | 128, Callback = CallbackMessage, Icon = _ownedIcon != 0 ? _ownedIcon : LoadIcon(0, (nint)32512),
             Tip = "Game Shelf", Info = "", InfoTitle = ""
         };
         Recreate();
+    }
+
+    /// <summary>Small (system tray size) icon embedded in the running exe, or 0 when it has none.</summary>
+    private static nint LoadAppIcon()
+    {
+        var path = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(path) || !string.Equals(Path.GetFileName(path), "GameShelf.App.exe", StringComparison.OrdinalIgnoreCase))
+            return 0;
+        nint[] small = [0];
+        return ExtractIconEx(path, 0, null, small, 1) >= 1 ? small[0] : 0;
     }
 
     private void Add(string text, Action action)
@@ -89,7 +104,8 @@ public sealed class TrayController : IDisposable
         IsAvailable = false;
         _source.RemoveHook(Message);
         _source.Dispose();
-        // LoadIcon returns a shared system icon; it must not be destroyed.
+        // LoadIcon returns a shared system icon (never destroyed); the extracted app icon is ours to release.
+        if (_ownedIcon != 0) { DestroyIcon(_ownedIcon); _ownedIcon = 0; }
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -112,6 +128,9 @@ public sealed class TrayController : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)] private static extern bool ShellNotifyIcon(uint action, ref NotifyIconData data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string message);
     [DllImport("user32.dll")] private static extern nint LoadIcon(nint instance, nint name);
+    [DllImport("shell32.dll", EntryPoint = "ExtractIconExW", CharSet = CharSet.Unicode)]
+    private static extern uint ExtractIconEx(string file, int index, nint[]? large, nint[]? small, uint count);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool DestroyIcon(nint icon);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
     [DllImport("user32.dll")] private static extern bool PostMessage(nint window, int message, nint wParam, nint lParam);
 }

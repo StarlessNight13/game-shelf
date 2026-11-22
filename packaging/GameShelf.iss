@@ -28,6 +28,7 @@ OutputDir=..\artifacts\packages
 OutputBaseFilename=GameShelf-{#AppVersion}-win-x64-Setup
 VersionInfoVersion={#NumericVersion}
 VersionInfoTextVersion={#AppVersion}
+SetupIconFile=..\GameShelf-icon.ico
 UninstallDisplayIcon={app}\GameShelf.App.exe
 CloseApplications=yes
 RestartApplications=no
