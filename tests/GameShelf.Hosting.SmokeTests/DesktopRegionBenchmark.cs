@@ -46,8 +46,6 @@ internal static partial class Program
                     var target = Descendants<GameCase>(shelf).First();
                     target.SetExpanded(true); await Task.Delay(280);
                     target.SetExpanded(false); await Task.Delay(280);
-                    shelf.Menu.SetHovered(true); await Task.Delay(280);
-                    shelf.Menu.SetHovered(false); await Task.Delay(280);
                     for (var repetition = 1; repetition <= 3; repetition++)
                     {
                         await Sample("idle", () => Task.Delay(2000));
@@ -63,14 +61,7 @@ internal static partial class Program
                                 target.SetExpanded(false); await UntilAsync(() => target.Expansion == 0, 3000);
                             }
                         });
-                        await Sample("menu-hover", async () =>
-                        {
-                            for (var cycle = 0; cycle < 10; cycle++)
-                            {
-                                shelf.Menu.SetHovered(true); await UntilAsync(() => shelf.Menu.Expansion == 1, 3000);
-                                shelf.Menu.SetHovered(false); await UntilAsync(() => shelf.Menu.Expansion == 0, 3000);
-                            }
-                        });
+                        // The shelf board opens a dropdown popup instead of resizing, so it has no hover scenario.
                         await Sample("resize-scroll-move", async () =>
                         {
                             var viewport = (ScrollViewer)shelf.FindName("Viewport");

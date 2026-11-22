@@ -9,5 +9,7 @@ public static class ShelfMetrics
     public const double Gap = 2;
     public const double RowHeight = 450;
     public const double ViewHeight = RowHeight + 28;
+    /// <summary>How far a case-fitted shelf board extends past the outer spines on each side.</summary>
+    public const double BoardOverhang = 12;
     public static readonly TimeSpan TransitionDuration = TimeSpan.FromMilliseconds(240);
 }

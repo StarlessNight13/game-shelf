@@ -37,7 +37,7 @@
         <RowDefinition Height="*"/>
       </Grid.RowDefinitions>
       <TextBlock x:Name="WindowLabel" Text="GAME SHELF · DEMO" FontSize="12" FontWeight="SemiBold"
-                 Margin="0,0,0,10" AutomationProperties.Name="Shelf movement handle"/>
+                 Margin="0,0,0,10" Foreground="#B3BAC4"/>
       <StackPanel Grid.Row="1">
         <Button x:Name="RefreshButton" Content="Refresh library" Click="Refresh_Click"/>
         <Button x:Name="AddButton" Content="Add game (.exe)…" Click="Add_Click"/>

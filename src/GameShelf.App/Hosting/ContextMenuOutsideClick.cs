@@ -5,17 +5,25 @@ using GameShelf.App.Views;
 
 namespace GameShelf.App.Hosting;
 
-/// <summary>Dismisses an open menu even when an outside click goes directly to Explorer.</summary>
+/// <summary>Dismisses an open menu or dropdown even when an outside click goes directly to Explorer.</summary>
 internal sealed class ContextMenuOutsideClick : IDisposable
 {
-    private readonly ContextMenu _menu;
+    private readonly System.Windows.Media.Visual _popup;
+    private readonly Func<bool> _isOpen;
+    private readonly Action _close;
     private readonly ShelfView _shelf;
     private readonly MouseCallback _callback;
     private nint _hook;
 
     internal ContextMenuOutsideClick(ContextMenu menu, ShelfView shelf)
+        : this(menu, () => menu.IsOpen, () => menu.IsOpen = false, shelf) { }
+
+    /// <param name="popup">Any visual hosted in the popup window whose bounds count as inside.</param>
+    internal ContextMenuOutsideClick(System.Windows.Media.Visual popup, Func<bool> isOpen, Action close, ShelfView shelf)
     {
-        _menu = menu;
+        _popup = popup;
+        _isOpen = isOpen;
+        _close = close;
         _shelf = shelf;
         _callback = OnMouseInput;
         _hook = SetWindowsHookEx(14, _callback, GetModuleHandle(null), 0); // WH_MOUSE_LL
@@ -28,10 +36,10 @@ internal sealed class ContextMenuOutsideClick : IDisposable
         // Observe only button-down while this popup exists. Never consume clicks.
         try
         {
-            if (code >= 0 && message is 0x0201 or 0x0204 or 0x0207 or 0x020B && _menu.IsOpen)
+            if (code >= 0 && message is 0x0201 or 0x0204 or 0x0207 or 0x020B && _isOpen())
             {
                 var point = Marshal.PtrToStructure<MouseData>(data).Point;
-                if (System.Windows.PresentationSource.FromVisual(_menu) is HwndSource source
+                if (System.Windows.PresentationSource.FromVisual(_popup) is HwndSource source
                     && DesktopNative.GetWindowRect(source.Handle, out var bounds)
                     && (point.X < bounds.Left || point.X >= bounds.Right || point.Y < bounds.Top || point.Y >= bounds.Bottom))
                 {
@@ -45,7 +53,7 @@ internal sealed class ContextMenuOutsideClick : IDisposable
                             return CallNextHookEx(0, code, message, data);
                     }
                     // Release the popup's capture before Windows routes the outside button-down.
-                    _menu.IsOpen = false;
+                    _close();
                 }
             }
         }

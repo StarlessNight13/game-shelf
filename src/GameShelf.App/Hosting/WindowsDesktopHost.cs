@@ -154,6 +154,18 @@ public sealed class WindowsDesktopHost : IDesktopHost
                         Position(ownedChild, surface, monitor);
                 };
             }
+            else if (child.HostedContent.View is ShelfView shelfView)
+            {
+                // Catalog, item-size or board changes resize the shelf so hover stays scrollbar-free when it fits.
+                var ownedChild = child;
+                shelfView.PreferredSizeChanged += (_, _) =>
+                {
+                    if (!ReferenceEquals(_desktop, ownedChild) || !surface.IsAlive) return;
+                    // A failed resize keeps the previous bounds; the scrollbar remains the overflow path.
+                    try { Position(ownedChild, surface, monitor); }
+                    catch (Exception error) when (error is Win32Exception or InvalidOperationException) { }
+                };
+            }
 
             HookShell(surface.ProcessId);
             _activity = new(monitor, ActivityChanged);

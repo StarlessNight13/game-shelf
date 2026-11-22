@@ -33,9 +33,9 @@ internal sealed class ShelfDragController : IDisposable
         {
             _enabled = value;
             if (!value) EndDrag();
-            _grip.Cursor = value ? Cursors.SizeAll : Cursors.Arrow;
-            _grip.ToolTip = value ? "Drag to move the shelf within this monitor."
-                : "Position locked. Enable shelf dragging in Settings to move it.";
+            // Clearing the local cursor restores the grip's own (the shelf board shows a hand).
+            _grip.Cursor = value ? Cursors.SizeAll : null;
+            _grip.ToolTip = value ? "Click for options. Drag to move the shelf within this monitor." : null;
         }
     }
 

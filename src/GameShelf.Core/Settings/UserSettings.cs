@@ -7,6 +7,16 @@ public sealed record UserSettings
 {
     public const double MinimumShelfItemScale = 0.5;
     public const double MaximumShelfItemScale = 1.5;
+    public const double MinimumBoardHeight = 8;
+    public const double MaximumBoardHeight = 120;
+    public const double MinimumBoardWidth = 200;
+    public const double MaximumBoardWidth = 4000;
+    public const int MaximumBoardTextLength = 64;
+    public const double MaximumBoardCornerRadius = 60;
+    public const double MinimumDropdownFontSize = 10;
+    public const double MaximumDropdownFontSize = 28;
+    public const double DefaultDropdownFontSize = 14;
+    public const int MaximumBoardImagePathLength = 1024;
     public int Version { get; init; } = 1;
     public bool InstalledLibrary { get; init; }
     public bool DesktopMode { get; init; } = true;
@@ -16,6 +26,22 @@ public sealed record UserSettings
     public double HorizontalPosition { get; init; } = 0.5;
     public double BottomOffset { get; init; } = 12;
     public double ShelfItemScale { get; init; } = 1;
+    /// <summary>Shelf board under the cases, in units at 100% item size.</summary>
+    public double BoardHeight { get; init; } = 28;
+    /// <summary>0 fits the board to the cases; otherwise a fixed width at 100% item size.</summary>
+    public double BoardWidth { get; init; }
+    public string BoardColor { get; init; } = "#3A2D23";
+    /// <summary>Optional local PNG/JPEG drawn over the board color; only ever decoded as an image.</summary>
+    public string? BoardImagePath { get; init; }
+    public string BoardText { get; init; } = "GAME SHELF";
+    public string BoardTextColor { get; init; } = "#F2F0E9";
+    /// <summary>Per-corner board radii, in units at 100% item size.</summary>
+    public double BoardRadiusTopLeft { get; init; } = 2;
+    public double BoardRadiusTopRight { get; init; } = 2;
+    public double BoardRadiusBottomRight { get; init; } = 2;
+    public double BoardRadiusBottomLeft { get; init; } = 2;
+    /// <summary>Option text size in the board's dropdown; independent of Item size and the board.</summary>
+    public double DropdownFontSize { get; init; } = DefaultDropdownFontSize;
     public LayoutMode Layout { get; init; } = LayoutMode.Shelf;
     public BubbleAppearance BubbleAppearance { get; init; } = BubbleAppearance.Circle;
     public double BubbleHorizontalPosition { get; init; } = 1;
@@ -35,6 +61,16 @@ public sealed record UserSettings
             || !double.IsFinite(BubbleVerticalPosition) || BubbleVerticalPosition is < 0 or > 1
             || MonitorDevice is { Length: > 128 } || MonitorDevice?.Any(char.IsControl) == true)
             throw new InvalidDataException("Unsupported settings values.");
+        if (!double.IsFinite(BoardHeight) || BoardHeight is < MinimumBoardHeight or > MaximumBoardHeight
+            || !double.IsFinite(BoardWidth) || (BoardWidth != 0 && BoardWidth is < MinimumBoardWidth or > MaximumBoardWidth)
+            || !IsHexColor(BoardColor) || !IsHexColor(BoardTextColor)
+            || new[] { BoardRadiusTopLeft, BoardRadiusTopRight, BoardRadiusBottomRight, BoardRadiusBottomLeft }
+                .Any(radius => !double.IsFinite(radius) || radius is < 0 or > MaximumBoardCornerRadius)
+            || !double.IsFinite(DropdownFontSize) || DropdownFontSize is < MinimumDropdownFontSize or > MaximumDropdownFontSize
+            || BoardText is null || BoardText.Length > MaximumBoardTextLength || BoardText.Any(char.IsControl)
+            || BoardImagePath is not null && (BoardImagePath.Length is 0 or > MaximumBoardImagePathLength
+                || BoardImagePath.Any(char.IsControl) || !Path.IsPathFullyQualified(BoardImagePath)))
+            throw new InvalidDataException("Unsupported shelf board values.");
         foreach (var ids in new[] { GameOrder, HiddenGames })
             if (ids is null || ids.Length > 10000 || ids.Any(id => string.IsNullOrWhiteSpace(id)
                 || id.Length > 256 || id.Any(char.IsControl)) || ids.Distinct(StringComparer.Ordinal).Count() != ids.Length)
@@ -48,6 +84,10 @@ public sealed record UserSettings
             metadata.Validate();
         }
     }
+
+    /// <summary>#RRGGBB or #AARRGGBB.</summary>
+    public static bool IsHexColor(string? value) => value is { Length: 7 or 9 } && value[0] == '#'
+        && value.AsSpan(1).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0;
 
     public GameEntry ApplyMetadata(GameEntry game) => Metadata.TryGetValue(game.Id, out var metadata)
         ? game with { Title = metadata.Title } : game;

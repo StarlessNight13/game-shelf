@@ -91,6 +91,7 @@ internal static partial class Program
                 cases = Descendants<GameCase>(shelf).ToArray();
                 await CheckShelfMenuAsync(shelf, window, cases);
                 await CheckItemSizesAsync(shelf, window, cases);
+                await CheckPreferredWidthAsync();
                 await CheckLaunchFeedbackAsync(shelf, window, cases);
                 await CheckPointerPathAsync(shelf, window, games);
                 await CheckBubbleAsync();
@@ -256,10 +257,6 @@ internal static partial class Program
                 await UntilAsync(() => target.Expansion == 1);
                 target.SetExpanded(false);
                 await UntilAsync(() => target.Expansion == 0);
-                menu.SetHovered(true);
-                await UntilAsync(() => menu.Expansion == 1);
-                menu.SetHovered(false);
-                await UntilAsync(() => menu.Expansion == 0);
             }
 
             for (var repetition = 1; repetition <= repetitions; repetition++)
@@ -267,9 +264,6 @@ internal static partial class Program
                 results.Add(await MeasureAnimationScenarioAsync(
                     process, count, repetition, cyclesPerRepetition, "case-width",
                     () => target.SetExpanded(true), () => target.SetExpanded(false), () => target.Expansion));
-                results.Add(await MeasureAnimationScenarioAsync(
-                    process, count, repetition, cyclesPerRepetition, "menu-width",
-                    () => menu.SetHovered(true), () => menu.SetHovered(false), () => menu.Expansion));
             }
         }
 
@@ -395,19 +389,13 @@ internal static partial class Program
             Require(shelf.GetInteractiveBounds().Any(rect => Math.Abs(rect.Width - bounds.Width) < 1),
                 "Scaled cases lost their native interactive bounds.");
             var menu = shelf.Menu!;
-            var menuSpine = menu.TransformToAncestor(shelf).TransformBounds(new Rect(menu.RenderSize));
-            menu.SetHovered(true);
-            HoldPartialClock(menu, ShelfMenu.ExpansionProperty);
-            window.UpdateLayout();
-            RequireFixedVerticalBounds(menu, shelf, menuSpine);
-            menu.SetHovered(false);
-            await UntilAsync(() => menu.Expansion == 0);
-            menu.SetHovered(true);
-            await UntilAsync(() => menu.Expansion == 1);
-            window.UpdateLayout();
-            RequireFixedVerticalBounds(menu, shelf, menuSpine);
-            menu.SetHovered(false);
-            await UntilAsync(() => menu.Expansion == 0);
+            var board = menu.TransformToAncestor(shelf).TransformBounds(new Rect(menu.RenderSize));
+            Require(Math.Abs(board.Height - menu.Appearance.Height * scale) < 1
+                    && Math.Abs(board.Width - ShelfView.BoardWidth(cases.Length, menu.Appearance) * scale) < 1,
+                "Item sizing did not scale the shelf board with the cases.");
+            Require(Math.Abs(board.Top - bounds.Bottom) < 1, "Scaled cases no longer stand on the shelf board.");
+            Require(shelf.GetInteractiveBounds().Any(rect => Math.Abs(rect.Width - board.Width) < 1),
+                "Scaled shelf board lost its native interactive bounds.");
             var spine = cases[^1].TransformToAncestor(shelf).TransformBounds(new Rect(cases[^1].RenderSize));
             cases[^1].SetExpanded(true);
             HoldPartialClock(cases[^1], GameCase.ExpansionProperty);
@@ -498,31 +486,31 @@ internal static partial class Program
         Require(cases[0].ContextMenu!.IsOpen && !shelf.IsPointerTracking, "Game popup should pin its cover without polling.");
         cases[0].SetExpanded(true);
         HoldPartialClock(cases[0], GameCase.ExpansionProperty);
-        menu.SetHovered(true);
-        HoldPartialClock(menu, ShelfMenu.ExpansionProperty);
+        menu.Open();
+        await UntilAsync(() => menu.IsOpen);
         shelf.SetSuspended(true);
         await UntilAsync(() => !shelf.IsWatchingOutsideClicks);
         Require(shelf.IsSuspended && !shelf.IsPointerTracking && !shelf.IsHitTestVisible
             && shelf.GetInteractiveBounds().Count == 0, "Suspended shelf retains input or its pointer timer.");
-        Require(!cases[0].ContextMenu.IsOpen && menu.Expansion == 0 && !menu.HasAnimatedProperties
+        Require(!cases[0].ContextMenu.IsOpen && !menu.IsOpen
             && cases.All(c => c.Expansion == 0 && !c.HasAnimatedProperties), "Suspension retained a popup or an animation clock.");
-        menu.SetHovered(true);
+        menu.Open();
         var invocations = 0;
         shelf.CaseInvoked += CountInvocation;
         cases[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         OpenContextMenu(cases[0]);
         shelf.CaseInvoked -= CountInvocation;
         await Task.Delay(350);
-        Require(menu.Expansion == 0 && cases.All(c => c.Expansion == 0) && !cases[0].ContextMenu.IsOpen
+        Require(!menu.IsOpen && cases.All(c => c.Expansion == 0) && !cases[0].ContextMenu.IsOpen
             && !shelf.IsPointerTracking && invocations == 0, "A suspended shelf reacted to stale input or animation completion.");
         shelf.SetSuspended(false);
         Require(!shelf.IsSuspended && !shelf.IsPointerTracking && shelf.IsHitTestVisible, "Resume started an idle pointer loop.");
         // Keep physical pointer activity out of the remaining deterministic fixture.
         shelf.IsHitTestVisible = false;
-        menu.SetHovered(true);
-        await UntilAsync(() => menu.Expansion == 1);
-        menu.SetHovered(false);
-        await UntilAsync(() => menu.Expansion == 0);
+        menu.Open();
+        await UntilAsync(() => menu.IsOpen);
+        menu.Dismiss();
+        Require(!menu.IsOpen, "Shelf board dropdown did not dismiss.");
         cases[0].RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
             { RoutedEvent = Mouse.PreviewMouseDownEvent });
         Require(shelf.IsPointerTracking, "Resumed shelf cannot track input.");
@@ -550,39 +538,72 @@ internal static partial class Program
         content.Children.Add(action);
         content.Children.Add(picker);
         var menu = new ShelfMenu { MenuContent = content };
+        var restHeight = shelf.Height;
         shelf.Menu = menu;
         window.UpdateLayout();
-        Require(menu.ActualWidth == 50 && menu.ActualHeight == 430, "Menu is not a packed case spine.");
-        Require(!action.IsVisible && !action.Focus(), "Hidden menu actions can receive keyboard focus.");
-        menu.SetHovered(true);
-        var intermediate = HoldPartialClock(menu, ShelfMenu.ExpansionProperty);
-        menu.SetHovered(false);
-        Require(Math.Abs(menu.Expansion - intermediate) < 0.02, "Menu reversal snapped.");
-        await UntilAsync(() => menu.Expansion == 0);
-        menu.SetHovered(true);
-        await UntilAsync(() => menu.Expansion == 1);
-        window.UpdateLayout();
-        Require(menu.ActualWidth == 294 && menu.ActualHeight == 430, "Menu does not match fixed-height cover proportions.");
-        var menuRight = menu.TransformToAncestor(shelf).Transform(new Point(menu.ActualWidth, 0)).X;
-        var caseLeft = cases[0].TransformToAncestor(shelf).Transform(new Point()).X;
-        Require(Math.Abs(caseLeft - menuRight - 2) < 0.1 && cases.All(c => c.Expansion == 0),
-            "Menu expansion overlaps cases or changes their packed layout.");
+        await UntilAsync(() => menu.IsLoaded); // WPF defers opening a popup until its owner is loaded.
+        var defaults = ShelfBoardAppearance.Default;
+        Require(menu.ActualHeight == defaults.Height && Math.Abs(menu.ActualWidth - ShelfView.BoardWidth(cases.Length, defaults)) < 0.5,
+            "Shelf board does not use its default size.");
+        Require(Math.Abs(shelf.Height - restHeight - defaults.Height) < 0.5, "Shelf view did not make room for the board.");
+        var board = menu.TransformToAncestor(shelf).TransformBounds(new Rect(menu.RenderSize));
+        var spine = cases[0].TransformToAncestor(shelf).TransformBounds(new Rect(cases[0].RenderSize));
+        Require(Math.Abs(board.Top - spine.Bottom) < 0.5 && board.Left < spine.Left && Descendants<GameCase>(shelf).Last()
+                .TransformToAncestor(shelf).TransformBounds(new Rect(cases[^1].RenderSize)).Right < board.Right,
+            "Cases do not stand on the shelf board.");
+        Require(!menu.IsOpen && !action.IsVisible && !action.Focus(), "Closed dropdown actions can receive keyboard focus.");
+
+        // Keyboard: Enter on the focused board opens the dropdown into its first action; Escape returns.
         window.Activate();
-        Require(action.Focus(), "Visible menu action cannot be focused.");
-        menu.SetHovered(false);
-        await Task.Delay(300);
-        Require(menu.Expansion == 1, "Menu collapsed while using its keyboard controls.");
+        Require(menu.Focus(), "Shelf board is not keyboard focusable.");
+        menu.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(menu), Environment.TickCount, Key.Enter)
+            { RoutedEvent = Keyboard.KeyDownEvent });
+        await UntilAsync(() => menu.IsOpen);
+        await UntilAsync(() => action.IsKeyboardFocused);
+        Require(cases.All(c => c.Expansion == 0) && Math.Abs(menu.ActualWidth - board.Width) < 0.5,
+            "Opening the dropdown resized the board or opened a case.");
         picker.IsDropDownOpen = true;
-        Keyboard.ClearFocus();
-        await Task.Delay(300);
-        Require(menu.Expansion == 1, "Menu collapsed with a selector popup open.");
+        await Task.Delay(100);
+        Require(menu.IsOpen, "A selector popup closed the shelf board dropdown.");
         picker.IsDropDownOpen = false;
-        cases[0].Focus();
-        await UntilAsync(() => menu.Expansion == 0);
-        Require(!action.IsVisible, "Closed menu leaves actions visible.");
+        action.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(action), Environment.TickCount, Key.Escape)
+            { RoutedEvent = Keyboard.KeyDownEvent });
+        Require(!menu.IsOpen && menu.IsKeyboardFocused, "Escape did not close the dropdown back to the board.");
+
+        // Appearance: size, text and colors apply live and resize the view.
+        var custom = new ShelfBoardAppearance(60, 900, Brushes.SteelBlue, "My games", Brushes.White) { CornerRadius = new(0, 8, 16, 24) };
+        menu.Appearance = custom;
+        window.UpdateLayout();
+        Require(((Border)menu.FindName("Board")).CornerRadius == new CornerRadius(0, 8, 16, 24)
+                && ((Border)menu.FindName("HoverShade")).CornerRadius == new CornerRadius(0, 7, 15, 23),
+            "Custom board corner radii were not applied to every layer.");
+        Require(menu.ActualHeight == 60 && menu.ActualWidth == 900 && Math.Abs(shelf.Height - restHeight - 60) < 0.5,
+            "Custom board size was not applied.");
+        Require(Descendants<TextBlock>(menu).Any(text => text.Text == "My games"), "Custom board text was not applied.");
+        menu.Appearance = defaults;
+        window.UpdateLayout();
         Keyboard.ClearFocus();
-        cases[0].SetExpanded(false);
-        await UntilAsync(() => cases[0].Expansion == 0);
+
+        // The dropdown ignores Item size (popups inherit their target's scale) and follows its own text size.
+        var face = (FrameworkElement)menu.FindName("DropdownFace");
+        foreach (var (itemScale, fontSize) in new[] { (1.0, 14.0), (1.5, 14.0), (0.5, 14.0), (1.5, 21.0), (1.0, 10.0) })
+        {
+            shelf.ItemScale = itemScale;
+            menu.Appearance = defaults with { DropdownFontSize = fontSize };
+            window.UpdateLayout();
+            menu.Open();
+            await UntilAsync(() => menu.IsOpen && face.IsLoaded);
+            face.UpdateLayout();
+            var dpi = VisualTreeHelper.GetDpi(face).DpiScaleX;
+            var onScreen = (face.PointToScreen(new Point(face.ActualWidth, 0)) - face.PointToScreen(new Point())).Length / dpi;
+            var expected = face.ActualWidth * fontSize / 14;
+            Require(Math.Abs(onScreen - expected) < 1.5,
+                $"Dropdown is {onScreen:F1} units wide at {itemScale:P0} item size and text size {fontSize}; expected {expected:F1}.");
+            menu.Dismiss();
+        }
+        shelf.ItemScale = 1;
+        menu.Appearance = defaults;
+        window.UpdateLayout();
     }
 
     private static async Task CheckLibraryControllerAsync()

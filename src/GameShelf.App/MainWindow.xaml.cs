@@ -62,6 +62,7 @@ public partial class MainWindow : Window
     private bool _lastHostDesktopMode;
     private bool _previewBubbleDragging;
     private double _previewBubbleDragStartLeft, _previewBubbleDragStartTop;
+    private string? _boardWarning;
     private UserSettings Preferences => _settings?.Current ?? new();
 
     public MainWindow()
@@ -72,7 +73,7 @@ public partial class MainWindow : Window
         if (_layoutMode == LayoutMode.Shelf)
         {
             Shelf.ItemScale = Preferences.ShelfItemScale;
-            Width = 1040 * Shelf.ItemScale;
+            Width = Shelf.PreferredWidth;
             Height = Shelf.Height + 8;
         }
         else
@@ -92,8 +93,11 @@ public partial class MainWindow : Window
         Root.Children.Remove(MenuContent);
         Root.Children.Remove(Menu);
         Menu.MenuContent = MenuContent;
+        ApplyBoardAppearance();
         Shelf.Menu = Menu;
-        _drag = new(WindowLabel, () => _host?.Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice)?.WorkArea)
+        Shelf.PreferredSizeChanged += Shelf_PreferredSizeChanged;
+        // The shelf board is the movement handle; a press without movement opens its dropdown.
+        _drag = new(Menu, () => _host?.Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice)?.WorkArea)
         { IsEnabled = Preferences.EnableShelfDragging };
         Closed += (_, _) => _drag.Dispose();
         Loaded += MainWindow_Loaded;
@@ -192,7 +196,7 @@ public partial class MainWindow : Window
             // already moved out of the preview before it is suspended here.
             Shelf.SetSuspended(desktop || waitingForDesktop || _host.IsSuspended);
             Shelf.ItemScale = Preferences.ShelfItemScale;
-            Width = 1040 * Shelf.ItemScale;
+            Width = Shelf.PreferredWidth;
             Height = Shelf.Height + 8; // Preserve the case/menu shadow below the row.
         }
         else if (_previewBubble is not null)
@@ -211,30 +215,44 @@ public partial class MainWindow : Window
         _monitorDevice = _host.Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice)?.DeviceName ?? _host.Monitors.FirstOrDefault()?.DeviceName;
         if (desktop) { Hide(); return; }
         if (waitingForDesktop) return;
+        if (_layoutMode == LayoutMode.Shelf) PlaceShelfPreviewWindow();
+        else if (_previewBubble is not null && _host.Monitors.Any()) PlaceBubblePreviewWindow();
+    }
+
+    private void PlaceShelfPreviewWindow()
+    {
+        if (_host is null || _layoutMode != LayoutMode.Shelf) return;
         // Keep the independent controller reachable, including after monitor removal.
         var handle = new WindowInteropHelper(this).Handle;
         DesktopNative.GetWindowRect(handle, out var currentRect);
         var monitor = _host.Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice)
             ?? _host.Monitors.FirstOrDefault(m => m.WorkArea.Contains(new Point(currentRect.Left, currentRect.Top)))
             ?? _host.Monitors.FirstOrDefault();
-        if (monitor is not null)
-        {
-            var scale = DesktopNative.GetDpiForWindow(handle) / 96.0;
-            int width, height;
-            if (_layoutMode == LayoutMode.Shelf)
-            {
-                width = (int)Math.Min(1040 * Shelf.ItemScale * scale, monitor.WorkArea.Width);
-                height = (int)Math.Round(Height * scale);
-                var placement = ShelfPlacement.Calculate(monitor.WorkArea, width, height, scale, Preferences.HorizontalPosition, Preferences.BottomOffset);
-                var x = (int)Math.Round(placement.Left);
-                var y = (int)Math.Round(placement.Top);
-                DesktopNative.SetWindowPos(handle, 0, x, y, width, height, 0x0014); // NOACTIVATE | NOZORDER
-            }
-            else if (_previewBubble is not null)
-            {
-                PlaceBubblePreviewWindow();
-            }
-        }
+        if (monitor is null) return;
+        var scale = DesktopNative.GetDpiForWindow(handle) / 96.0;
+        // Widen to fit an expanded cover so hover does not need the scrollbar when the work area allows it.
+        var width = (int)Math.Min(Shelf.PreferredWidth * scale, monitor.WorkArea.Width);
+        var height = (int)Math.Round(Height * scale);
+        var placement = ShelfPlacement.Calculate(monitor.WorkArea, width, height, scale, Preferences.HorizontalPosition, Preferences.BottomOffset);
+        var x = (int)Math.Round(placement.Left);
+        var y = (int)Math.Round(placement.Top);
+        DesktopNative.SetWindowPos(handle, 0, x, y, width, height, 0x0014); // NOACTIVATE | NOZORDER
+    }
+
+    private void Shelf_PreferredSizeChanged(object? sender, EventArgs e)
+    {
+        // Only the visible preview shelf owns this window's bounds; desktop mode resizes its own child.
+        if (_closing || _initializing || _host is null || _layoutMode != LayoutMode.Shelf
+            || _host.Mode == DesktopHostMode.Desktop || _host.IsAttaching || !IsVisible) return;
+        Height = Shelf.Height + 8;
+        PlaceShelfPreviewWindow();
+    }
+
+    /// <summary>Applies the saved board size, colors, image and text to the single shared shelf board.</summary>
+    private void ApplyBoardAppearance()
+    {
+        Menu.Appearance = ShelfBoardAppearance.From(Preferences, out var warning);
+        _boardWarning = warning;
     }
 
     private async Task ChangeModeAsync(DesktopHostMode mode)
@@ -294,6 +312,7 @@ public partial class MainWindow : Window
     {
         HostStatus.Text = $"{_host?.Status ?? "Preview mode"} · {_launchStatus ?? _library?.Status ?? "Demo data"}";
         if (_settingsStatus is not null) HostStatus.Text += " · " + _settingsStatus;
+        if (_boardWarning is not null) HostStatus.Text += " · " + _boardWarning;
         if (_cachedArtwork.Values.Any(value => value.HasError)) HostStatus.Text += " · Some cached artwork is unreadable; fallback shown";
         HostStatus.ToolTip = HostStatus.Text;
     }
@@ -332,8 +351,8 @@ public partial class MainWindow : Window
             }
             else
             {
-                // Reveal only the Explorer child; do not activate/raise a normal owner or popup.
-                Menu.SetHovered(true);
+                // Open the board's dropdown in the Explorer child; do not activate/raise a normal owner.
+                Menu.Open();
             }
             return;
         }
@@ -391,6 +410,7 @@ public partial class MainWindow : Window
         var layoutChanged = newLayout != _layoutMode;
         _layoutMode = newLayout;
         _drag.IsEnabled = Preferences.EnableShelfDragging;
+        ApplyBoardAppearance();
         EnsurePreviewContent();
         if (_previewBubble is not null) _previewBubble.Appearance = Preferences.BubbleAppearance;
         if (_desktopBubble?.TryGetTarget(out var appearanceBubble) == true) appearanceBubble.Appearance = Preferences.BubbleAppearance;

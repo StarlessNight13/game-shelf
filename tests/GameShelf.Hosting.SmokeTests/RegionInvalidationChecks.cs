@@ -4,6 +4,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using GameShelf.App.Controls;
 using GameShelf.App.Hosting;
+using GameShelf.App.Presentation;
 using GameShelf.App.Views;
 using GameShelf.Core.Catalog;
 
@@ -72,10 +73,13 @@ internal static partial class Program
                 var oldMenu = shelf.Menu;
                 shelf.Menu = new ShelfMenu { MenuContent = new Button { Content = "Replacement fixture" } };
                 child.UpdateLayout(); await Task.Delay(100);
-                oldMenu.SetHovered(true); // Detached visuals must not affect the current input region.
-                shelf.Menu.SetHovered(true); await Task.Delay(300);
+                // Detached visuals must not affect the current input region.
+                oldMenu!.Appearance = oldMenu.Appearance with { Height = 90 };
+                shelf.Menu.Appearance = shelf.Menu.Appearance with { Height = 44 };
+                child.Height = shelf.Height + 8; child.UpdateLayout(); await Task.Delay(100); // Normally resized by the host.
                 Require(FindCoverageFailure(child, shelf) is null, "Replacement menu escaped its native region.");
-                shelf.Menu.Dismiss(); await Task.Delay(300);
+                shelf.Menu.Appearance = ShelfBoardAppearance.Default;
+                child.Height = shelf.Height + 8; child.UpdateLayout(); await Task.Delay(100);
 
                 var viewport = (ScrollViewer)shelf.FindName("Viewport");
                 child.Width = 360 * itemScale; child.UpdateLayout(); await Task.Delay(100);

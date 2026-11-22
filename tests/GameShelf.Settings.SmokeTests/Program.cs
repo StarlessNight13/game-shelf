@@ -306,6 +306,23 @@ internal static class Program
                 "Switching layouts discarded the unsaved appearance choice.");
             ((Slider)dialog.FindName("Bottom")).Value = 55;
             ((Slider)dialog.FindName("ItemSize")).Value = 75;
+            Check(((TextBox)dialog.FindName("BoardText")).Text == "GAME SHELF" && ((CheckBox)dialog.FindName("BoardFit")).IsChecked == true
+                && !((Slider)dialog.FindName("BoardWidth")).IsEnabled, "Shelf board settings did not start at their defaults.");
+            ((TextBox)dialog.FindName("BoardText")).Text = "Owned\tboard";
+            ((TextBox)dialog.FindName("BoardColor")).Text = "#112233";
+            ((TextBox)dialog.FindName("BoardTextColor")).Text = "#FFEEDD";
+            ((Slider)dialog.FindName("BoardHeight")).Value = 40;
+            ((CheckBox)dialog.FindName("BoardFit")).IsChecked = false;
+            Check(((Slider)dialog.FindName("BoardWidth")).IsEnabled, "Unchecking Fit did not enable the board width.");
+            ((Slider)dialog.FindName("BoardWidth")).Value = 1200;
+            ((Slider)dialog.FindName("BoardRadiusTopLeft")).Value = 0;
+            ((Slider)dialog.FindName("BoardRadiusTopRight")).Value = 10;
+            ((Slider)dialog.FindName("BoardRadiusBottomRight")).Value = 20;
+            ((Slider)dialog.FindName("BoardRadiusBottomLeft")).Value = 30;
+            Check(((Slider)dialog.FindName("DropdownFontSize")).Value == 14, "Dropdown text size did not default to 14.");
+            ((Slider)dialog.FindName("DropdownFontSize")).Value = 20;
+            Check(((Border)dialog.FindName("BoardPreview")).CornerRadius == new CornerRadius(0, 10, 20, 30),
+                "The board preview did not follow the corner radii.");
             ((Button)dialog.FindName("Save")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         };
         // A bounded fail-safe prevents a broken async save from leaving CI in a modal window.
@@ -317,6 +334,9 @@ internal static class Program
         Check((await new JsonSettingsStore(Path.Combine(root, "dialog.json")).LoadAsync()).Settings.EnableShelfDragging,
             "Actual movement checkbox did not survive restart.");
         Check(!session.Current.AutomaticArtwork, "Automatic artwork preference was not saved.");
+        Check(session.Current is { BoardText: "Ownedboard", BoardColor: "#112233", BoardTextColor: "#FFEEDD", BoardHeight: 40, BoardWidth: 1200, BoardImagePath: null,
+            BoardRadiusTopLeft: 0, BoardRadiusTopRight: 10, BoardRadiusBottomRight: 20, BoardRadiusBottomLeft: 30, DropdownFontSize: 20 },
+            "Shelf board choices were not saved (control characters must be removed from the text).");
         Check(session.Current.Layout == LayoutMode.ActionBubble
             && (await new JsonSettingsStore(Path.Combine(root, "dialog.json")).LoadAsync()).Settings.Layout == LayoutMode.ActionBubble,
             "Action Bubble layout choice did not survive saving and restart.");

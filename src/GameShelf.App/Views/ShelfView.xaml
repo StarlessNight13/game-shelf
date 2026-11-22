@@ -11,10 +11,9 @@
     <ScrollViewer x:Name="Viewport" HorizontalScrollBarVisibility="Auto"
                   VerticalScrollBarVisibility="Disabled" CanContentScroll="False"
                   Focusable="False" Padding="8,8,8,0">
-      <controls:LayoutMeasuredStackPanel x:Name="ShelfRow" DiagnosticRole="ShelfRow" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom" Height="{x:Static presentation:ShelfMetrics.RowHeight}">
-        <ContentPresenter x:Name="MenuPresenter" VerticalAlignment="Bottom"
-                          Content="{Binding Menu, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
-        <ItemsControl x:Name="Cases" VerticalAlignment="Bottom">
+      <!-- Cases stand on the shelf board; the board never takes part in case expansion. -->
+      <controls:LayoutMeasuredStackPanel x:Name="ShelfRow" DiagnosticRole="ShelfRow" Orientation="Vertical" HorizontalAlignment="Center" VerticalAlignment="Bottom">
+        <ItemsControl x:Name="Cases" HorizontalAlignment="Center" VerticalAlignment="Bottom" Height="{x:Static presentation:ShelfMetrics.CaseHeight}">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>
               <controls:LayoutMeasuredStackPanel DiagnosticRole="CaseItems" Orientation="Horizontal" VerticalAlignment="Bottom"/>
@@ -26,6 +25,8 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
+        <ContentPresenter x:Name="MenuPresenter" HorizontalAlignment="Center"
+                          Content="{Binding Menu, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
       </controls:LayoutMeasuredStackPanel>
     </ScrollViewer>
   </Grid>

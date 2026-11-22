@@ -91,11 +91,47 @@ try
     // Undefined enum value.
     try { new UserSettings { Layout = (LayoutMode)999 }.Validate(); throw new Exception("Expected validation failure."); }
     catch (InvalidDataException) { }
+
+    // Shelf board: defaults validate, saved choices round-trip, and out-of-range/unsafe values are rejected.
+    new UserSettings().Validate();
+    var board = new UserSettings
+    {
+        BoardHeight = 64, BoardWidth = 1800, BoardColor = "#80112233", BoardTextColor = "#ffffff",
+        BoardText = "My shelf", BoardImagePath = Path.Combine(settingsRoot, "board.png"),
+        BoardRadiusTopLeft = 0, BoardRadiusTopRight = 12, BoardRadiusBottomRight = 60, BoardRadiusBottomLeft = 4.5,
+        DropdownFontSize = 22
+    };
+    board.Validate();
+    var boardStore = new JsonSettingsStore(Path.Combine(settingsRoot, "board.json"));
+    await boardStore.LoadAsync();
+    await boardStore.SaveAsync(board);
+    var boardLoaded = (await boardStore.LoadAsync()).Settings;
+    Require(boardLoaded.BoardHeight == 64 && boardLoaded.BoardWidth == 1800 && boardLoaded.BoardColor == "#80112233"
+        && boardLoaded.BoardTextColor == "#ffffff" && boardLoaded.BoardText == "My shelf" && boardLoaded.BoardImagePath == board.BoardImagePath
+        && boardLoaded is { BoardRadiusTopLeft: 0, BoardRadiusTopRight: 12, BoardRadiusBottomRight: 60, BoardRadiusBottomLeft: 4.5, DropdownFontSize: 22 },
+        "Shelf board preferences did not round-trip.");
+    new UserSettings { BoardText = "" }.Validate();
+    foreach (var bad in new UserSettings[]
+    {
+        new() { BoardHeight = 7 }, new() { BoardHeight = 121 }, new() { BoardHeight = double.NaN },
+        new() { BoardWidth = 199 }, new() { BoardWidth = 4001 }, new() { BoardWidth = -1 }, new() { BoardWidth = double.PositiveInfinity },
+        new() { BoardColor = "red" }, new() { BoardColor = "#12345" }, new() { BoardColor = "#GGGGGG" }, new() { BoardTextColor = "" },
+        new() { BoardText = new string('x', 65) }, new() { BoardText = "a\nb" }, new() { BoardText = null! },
+        new() { BoardRadiusTopLeft = -1 }, new() { BoardRadiusTopRight = 61 }, new() { BoardRadiusBottomRight = double.NaN },
+        new() { BoardRadiusBottomLeft = double.PositiveInfinity },
+        new() { DropdownFontSize = 9 }, new() { DropdownFontSize = 29 }, new() { DropdownFontSize = double.NaN },
+        new() { BoardImagePath = "" }, new() { BoardImagePath = "relative.png" }, new() { BoardImagePath = "C:\\a\tb.png" }
+    })
+    {
+        try { bad.Validate(); throw new Exception("Expected shelf board validation failure."); }
+        catch (InvalidDataException) { }
+    }
 }
 finally { Directory.Delete(settingsRoot, true); }
 
 Console.WriteLine($"PASS: demo library contract ({games.Count} sample entries).");
 Console.WriteLine("PASS: layout-mode preference contract.");
+Console.WriteLine("PASS: shelf board preference contract.");
 
 static void Require(bool condition, string message)
 {

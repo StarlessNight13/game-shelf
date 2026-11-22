@@ -14,6 +14,8 @@ Shelf layout now saves a 50–150% Item size preference with a reset to 100%. It
 
 Cases and the shelf menu now have flat faces without inset shading. Hover expands their width while keeping the same height and vertical position at every item size; the artwork editor matches those dimensions.
 
+The left-hand menu spine is replaced by a shelf board under the cases. Clicking it (or Enter/Space/Down) opens a dropdown with Refresh, Add game, Settings and Exit instead of expanding. Settings → Shelf layout → Shelf board customizes its text, text color, height, width (fit to the games or fixed), the radius of each corner and background color or local PNG/JPEG image; the dropdown has its own text size and no longer scales with Item size. The shelf window also widens to fit an opened cover, so hovering no longer shows a scrollbar while the library fits on the monitor. Desktop-mode and visual acceptance remain pending.
+
 Left-clicking a case or pressing Enter/Space now requests a launch directly. Right-click opens its actions menu; the context-menu key and Shift+F10 retain keyboard access. Menu Play uses the same validated launch path, and demos remain inert.
 
 The selected cover now shows animated **Launching…** feedback during validation/dispatch, followed by green **Launch requested** or red **Launch failed**. The outline, spinner and progress line respect Windows animation preferences and preserve fixed case height. Clicking outside game actions closes the menu in preview and desktop modes and passes the click through to its target.

@@ -69,9 +69,94 @@
             </DockPanel>
             <Slider x:Name="ItemSize" Minimum="50" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" Value="100" AutomationProperties.Name="Shelf item size" Margin="0,8,0,8"/>
             <Button Content="Reset size to 100%" Click="ResetItemSize_Click" HorizontalAlignment="Left" Margin="0,0,0,8"/>
-            <TextBlock Text="Scales the spines, covers and shelf menu together. Select Save to apply." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,20"/>
+            <TextBlock Text="Scales the spines, covers and shelf board together. Select Save to apply." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,20"/>
+            <TextBlock Text="Shelf board" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="The board under the cases. Click it on the shelf to open Refresh, Add game, Settings and Exit." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,10"/>
+            <Border x:Name="BoardPreview" Height="28" CornerRadius="2" BorderBrush="#B0121418" BorderThickness="1" Margin="0,0,0,14"
+                    AutomationProperties.Name="Shelf board preview">
+              <TextBlock x:Name="BoardPreviewText" FontFamily="Segoe UI" FontWeight="Bold" TextTrimming="CharacterEllipsis"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" Margin="12,0"/>
+            </Border>
+            <TextBlock Text="Text" Margin="0,0,0,6"/>
+            <TextBox x:Name="BoardText" MaxLength="64" AutomationProperties.Name="Shelf board text" Margin="0,0,0,12" TextChanged="Board_Changed"/>
+            <TextBlock Text="Text color (#RRGGBB)" Margin="0,0,0,6"/>
+            <DockPanel Margin="0,0,0,12">
+              <Border x:Name="BoardTextColorSwatch" DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="4" BorderBrush="#66FFFFFF" BorderThickness="1" Margin="0,0,8,0"/>
+              <TextBox x:Name="BoardTextColor" MaxLength="9" AutomationProperties.Name="Shelf board text color" TextChanged="Board_Changed"/>
+            </DockPanel>
+            <DockPanel>
+              <TextBlock Text="Height" VerticalAlignment="Center"/>
+              <TextBlock Text="{Binding ElementName=BoardHeight, Path=Value, StringFormat={}{0:0}}" HorizontalAlignment="Right"/>
+            </DockPanel>
+            <Slider x:Name="BoardHeight" Minimum="8" Maximum="120" TickFrequency="2" IsSnapToTickEnabled="True" Value="28" AutomationProperties.Name="Shelf board height" Margin="0,8,0,12" ValueChanged="Board_ValueChanged"/>
+            <CheckBox x:Name="BoardFit" Content="Fit width to the games" Margin="0,0,0,8" Checked="Board_Toggled" Unchecked="Board_Toggled"/>
+            <DockPanel>
+              <TextBlock Text="Width" VerticalAlignment="Center"/>
+              <TextBlock Text="{Binding ElementName=BoardWidth, Path=Value, StringFormat={}{0:0}}" HorizontalAlignment="Right"/>
+            </DockPanel>
+            <Slider x:Name="BoardWidth" Minimum="200" Maximum="4000" TickFrequency="10" IsSnapToTickEnabled="True" Value="1000" AutomationProperties.Name="Shelf board width" Margin="0,8,0,12"/>
+            <TextBlock Text="Corner radius" Margin="0,0,0,6"/>
+            <Grid Margin="0,0,0,12">
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <StackPanel Grid.Column="0" Grid.Row="0" Margin="0,0,12,8">
+                <DockPanel>
+                  <TextBlock Text="Top left" VerticalAlignment="Center"/>
+                  <TextBlock Text="{Binding ElementName=BoardRadiusTopLeft, Path=Value, StringFormat={}{0:0}}" HorizontalAlignment="Right"/>
+                </DockPanel>
+                <Slider x:Name="BoardRadiusTopLeft" Minimum="0" Maximum="60" TickFrequency="1" IsSnapToTickEnabled="True" Value="2"
+                        AutomationProperties.Name="Shelf board top left corner radius" Margin="0,6,0,0" ValueChanged="Board_ValueChanged"/>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Grid.Row="0" Margin="12,0,0,8">
+                <DockPanel>
+                  <TextBlock Text="Top right" VerticalAlignment="Center"/>
+                  <TextBlock Text="{Binding ElementName=BoardRadiusTopRight, Path=Value, StringFormat={}{0:0}}" HorizontalAlignment="Right"/>
+                </DockPanel>
+                <Slider x:Name="BoardRadiusTopRight" Minimum="0" Maximum="60" TickFrequency="1" IsSnapToTickEnabled="True" Value="2"
+                        AutomationProperties.Name="Shelf board top right corner radius" Margin="0,6,0,0" ValueChanged="Board_ValueChanged"/>
+              </StackPanel>
+              <StackPanel Grid.Column="0" Grid.Row="1" Margin="0,0,12,8">
+                <DockPanel>
+                  <TextBlock Text="Bottom left" VerticalAlignment="Center"/>
+                  <TextBlock Text="{Binding ElementName=BoardRadiusBottomLeft, Path=Value, StringFormat={}{0:0}}" HorizontalAlignment="Right"/>
+                </DockPanel>
+                <Slider x:Name="BoardRadiusBottomLeft" Minimum="0" Maximum="60" TickFrequency="1" IsSnapToTickEnabled="True" Value="2"
+                        AutomationProperties.Name="Shelf board bottom left corner radius" Margin="0,6,0,0" ValueChanged="Board_ValueChanged"/>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Grid.Row="1" Margin="12,0,0,8">
+                <DockPanel>
+                  <TextBlock Text="Bottom right" VerticalAlignment="Center"/>
+                  <TextBlock Text="{Binding ElementName=BoardRadiusBottomRight, Path=Value, StringFormat={}{0:0}}" HorizontalAlignment="Right"/>
+                </DockPanel>
+                <Slider x:Name="BoardRadiusBottomRight" Minimum="0" Maximum="60" TickFrequency="1" IsSnapToTickEnabled="True" Value="2"
+                        AutomationProperties.Name="Shelf board bottom right corner radius" Margin="0,6,0,0" ValueChanged="Board_ValueChanged"/>
+              </StackPanel>
+            </Grid>
+            <TextBlock Text="Background color (#RRGGBB)" Margin="0,0,0,6"/>
+            <DockPanel Margin="0,0,0,12">
+              <Border x:Name="BoardColorSwatch" DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="4" BorderBrush="#66FFFFFF" BorderThickness="1" Margin="0,0,8,0"/>
+              <TextBox x:Name="BoardColor" MaxLength="9" AutomationProperties.Name="Shelf board background color" TextChanged="Board_Changed"/>
+            </DockPanel>
+            <TextBlock Text="Background image (PNG or JPEG, optional)" Margin="0,0,0,6"/>
+            <TextBlock x:Name="BoardImageName" Text="None" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,6"/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+              <Button Content="Choose image…" Click="ChooseBoardImage_Click" Margin="0,0,8,0"/>
+              <Button x:Name="RemoveBoardImage" Content="Remove image" Click="RemoveBoardImage_Click" Margin="0,0,8,0"/>
+              <Button Content="Reset board" Click="ResetBoard_Click"/>
+            </StackPanel>
+            <TextBlock Text="An image covers the board and is cropped to fit; the color shows through transparent areas. Select Save to apply." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,20"/>
+            <TextBlock Text="Dropdown" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <DockPanel>
+              <TextBlock Text="Text size" VerticalAlignment="Center"/>
+              <TextBlock Text="{Binding ElementName=DropdownFontSize, Path=Value, StringFormat={}{0:0}}" HorizontalAlignment="Right"/>
+            </DockPanel>
+            <Slider x:Name="DropdownFontSize" Minimum="10" Maximum="28" TickFrequency="1" IsSnapToTickEnabled="True" Value="14"
+                    AutomationProperties.Name="Dropdown text size" Margin="0,8,0,8"/>
+            <TextBlock Text="Refresh library" FontSize="{Binding ElementName=DropdownFontSize, Path=Value}" Margin="0,0,0,8"
+                       AutomationProperties.Name="Dropdown text sample"/>
+            <TextBlock Text="Sets the size of the options in the board's dropdown; its header, status line and width grow in proportion. Item size and the board's height do not affect it. Select Save to apply." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,20"/>
             <CheckBox x:Name="Dragging" Content="Enable shelf dragging"/>
-            <TextBlock Text="Position is locked by default. When enabled, drag the menu title. Movement stops at the display work-area edges." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,20"/>
+            <TextBlock Text="Position is locked by default. When enabled, drag the shelf board; a click without moving still opens its options. Movement stops at the display work-area edges." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,20"/>
             <TextBlock Text="Horizontal position (left to right)"/>
             <Slider x:Name="Horizontal" Minimum="0" Maximum="1" TickFrequency="0.1" AutomationProperties.Name="Horizontal position" Margin="0,8,0,20"/>
             <TextBlock Text="Distance above the taskbar work area (0–200)"/>

@@ -301,18 +301,17 @@ internal static partial class Program
             gameCase.SetExpanded(false);
             var menu = new ShelfMenu { MenuContent = new Button { Content = "Menu action" } };
             shelf.Menu = menu;
+            child.Height = shelf.Height + 8; // The host grows the window for the board; this fixture has no host.
             child.UpdateLayout();
             await Task.Delay(350);
+            // The shelf board is the widest interactive face, below the cases.
             var menuFace = shelf.GetInteractiveBounds()[0];
-            Require(menuFace.Width == 50 && InRegion(child, Center(menuFace)), "Idle menu spine is missing from the native region.");
-            menu.SetHovered(true);
-            await Task.Delay(350);
-            menuFace = shelf.GetInteractiveBounds()[0];
-            Require(menuFace.Width == 294 && InRegion(child, new Point(menuFace.Right - 4, menuFace.Top + 20)),
-                "Expanded menu controls escaped the native region.");
+            Require(Math.Abs(menuFace.Height - menu.Appearance.Height) < 1 && InRegion(child, Center(menuFace))
+                    && InRegion(child, new Point(menuFace.Right - 4, menuFace.Top + 4)),
+                "The shelf board is missing from the native region.");
             child.SetIconBounds([new Rect(rect.Left + (menuFace.Left + 10) * scale,
-                rect.Top + (menuFace.Top + 20) * scale, 20 * scale, 20 * scale)]);
-            Require(!InRegion(child, new Point(menuFace.Left + 15, menuFace.Top + 25)), "Menu overrides desktop icon priority.");
+                rect.Top + (menuFace.Top + 4) * scale, 20 * scale, 20 * scale)]);
+            Require(!InRegion(child, new Point(menuFace.Left + 15, menuFace.Top + 9)), "Shelf board overrides desktop icon priority.");
         }
         finally { child.Release(); }
         Require(!DesktopNative.IsWindow(child.Handle), "Release left an orphan shelf HWND.");

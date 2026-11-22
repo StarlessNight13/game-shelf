@@ -19,12 +19,13 @@ public partial class ShelfView : UserControl
 {
     public static readonly DependencyProperty MenuProperty = DependencyProperty.Register(
         nameof(Menu), typeof(ShelfMenu), typeof(ShelfView),
-        new PropertyMetadata(null, (sender, _) => ((ShelfView)sender).InvalidateInteractiveVisuals()));
+        new PropertyMetadata(null, Menu_Changed));
     public static readonly DependencyProperty ItemScaleProperty = DependencyProperty.Register(
         nameof(ItemScale), typeof(double), typeof(ShelfView), new PropertyMetadata(1.0, ItemScale_Changed),
         value => value is double scale && double.IsFinite(scale)
             && scale is >= UserSettings.MinimumShelfItemScale and <= UserSettings.MaximumShelfItemScale);
     private GameCase? _activeCase;
+    private Size _notifiedPreferredSize = new(double.NaN, double.NaN);
     private GameCase? _focusedCase;
     private Point? _lastPointer;
     private GameCase? _mouseFocusedCase, _actionCase;
@@ -45,6 +46,7 @@ public partial class ShelfView : UserControl
     public ShelfView()
     {
         InitializeComponent();
+        UpdateGeometry();
         SizeChanged += InteractiveVisual_SizeChanged;
         ShelfRow.SizeChanged += InteractiveVisual_SizeChanged;
         MenuPresenter.SizeChanged += InteractiveVisual_SizeChanged;
@@ -77,6 +79,33 @@ public partial class ShelfView : UserControl
     internal bool IsPointerTracking => _pointerCheck.IsEnabled;
     internal bool IsWatchingOutsideClicks => _outsideClick?.IsActive == true;
     internal event EventHandler? InteractiveBoundsInvalidated;
+    /// <summary>Raised when <see cref="PreferredWidth"/> or <see cref="Height"/> changes (catalog size, item scale or board).</summary>
+    internal event EventHandler? PreferredSizeChanged;
+
+    /// <summary>
+    /// Width in DIPs that fits every case spine with one cover fully expanded, and the shelf board,
+    /// so hover never needs the scrollbar when the work area is wide enough. Never narrower than the
+    /// original 1040-DIP shelf; hosts clamp it to the work area, where the scrollbar remains the overflow path.
+    /// </summary>
+    public double PreferredWidth => CalculatePreferredWidth(Cases.Items.Count, ItemScale, Menu?.Appearance);
+
+    internal static double CalculatePreferredWidth(int caseCount, double itemScale, ShelfBoardAppearance? board)
+    {
+        var row = Math.Max(ExpandedRowWidth(caseCount), board is null ? 0 : BoardWidth(caseCount, board));
+        // The 8-DIP viewport padding on each side is not scaled; 2 DIPs of slack keep
+        // device-pixel rounding from tipping an exact fit into overflow.
+        return Math.Max(1040 * itemScale, row * itemScale + 16 + 2);
+    }
+
+    /// <summary>Unscaled width of all spines with one of them opened to a cover.</summary>
+    internal static double ExpandedRowWidth(int caseCount) => caseCount <= 0 ? 0
+        : caseCount * (ShelfMetrics.SpineWidth + ShelfMetrics.Gap) + ShelfMetrics.CoverWidth - ShelfMetrics.SpineWidth;
+
+    /// <summary>Unscaled board width: fixed, or the expanded row plus a small overhang on each side.</summary>
+    internal static double BoardWidth(int caseCount, ShelfBoardAppearance board) => board.FitsCases
+        ? Math.Max(ShelfMetrics.CoverWidth, ExpandedRowWidth(caseCount)) + 2 * ShelfMetrics.BoardOverhang
+        : board.Width;
+
     public ShelfMenu? Menu { get => (ShelfMenu?)GetValue(MenuProperty); set => SetValue(MenuProperty, value); }
     public double ItemScale { get => (double)GetValue(ItemScaleProperty); set => SetValue(ItemScaleProperty, value); }
 
@@ -109,9 +138,37 @@ public partial class ShelfView : UserControl
         var shelf = (ShelfView)sender;
         var scale = (double)e.NewValue;
         shelf.ShelfRow.LayoutTransform = new ScaleTransform(scale, scale);
-        // Keep viewport padding and the scrollbar usable at every item size.
-        shelf.Height = ShelfMetrics.RowHeight * scale + ShelfMetrics.ViewHeight - ShelfMetrics.RowHeight;
+        shelf.UpdateGeometry();
         shelf.InvalidateInteractiveBounds();
+    }
+
+    private static void Menu_Changed(DependencyObject sender, DependencyPropertyChangedEventArgs e)
+    {
+        var shelf = (ShelfView)sender;
+        if (e.OldValue is ShelfMenu previous) previous.AppearanceChanged -= shelf.Menu_AppearanceChanged;
+        if (e.NewValue is ShelfMenu current) current.AppearanceChanged += shelf.Menu_AppearanceChanged;
+        shelf.UpdateGeometry();
+        shelf.InvalidateInteractiveVisuals();
+    }
+
+    private void Menu_AppearanceChanged(object? sender, EventArgs e)
+    {
+        UpdateGeometry();
+        InvalidateInteractiveBounds();
+    }
+
+    /// <summary>Sizes the board and the view's height from the catalog, item scale and board appearance.</summary>
+    private void UpdateGeometry()
+    {
+        var board = Menu?.Appearance;
+        var boardHeight = board?.Height ?? 0;
+        MenuPresenter.Width = board is null ? double.NaN : BoardWidth(Cases.Items.Count, board);
+        // Keep the case headroom, viewport padding and scrollbar usable at every item and board size.
+        Height = (ShelfMetrics.RowHeight + boardHeight) * ItemScale + ShelfMetrics.ViewHeight - ShelfMetrics.RowHeight;
+        var size = new Size(PreferredWidth, Height);
+        if (size == _notifiedPreferredSize) return;
+        _notifiedPreferredSize = size;
+        PreferredSizeChanged?.Invoke(this, EventArgs.Empty);
     }
 
     internal void SetSuspended(bool suspended)
@@ -243,6 +300,7 @@ public partial class ShelfView : UserControl
         { LaunchState = game.Id == _launchGameId ? _launchState : CaseLaunchState.None }).ToArray();
         _presentations.Clear();
         foreach (var item in Cases.Items.Cast<GameCasePresentation>()) _presentations[item.Game.Id] = item;
+        UpdateGeometry();
         Dispatcher.BeginInvoke(() => { if (!IsSuspended && _launchGameId is not null) Activate(null); });
     }
 
@@ -272,13 +330,12 @@ public partial class ShelfView : UserControl
         _lastPointer = pointer;
         _focusedCase = null; // Physical pointer motion takes over from keyboard navigation.
         if (_actionCase is not null) return;
+        // The board never expands; standing over it simply closes any open cover.
         if (Menu is { } menu && menu.TransformToAncestor(this).TransformBounds(new Rect(menu.RenderSize)).Contains(pointer))
         {
             Activate(null);
-            menu.SetHovered(true);
             return;
         }
-        Menu?.SetHovered(false);
         GameCase? gameCase;
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
         using (PointerPathDiagnostics.Measure(PointerPathDiagnostics.Operation.HitTest))
@@ -305,7 +362,6 @@ public partial class ShelfView : UserControl
             || DesktopNative.WindowFromPoint(screen) != source.Handle)
         {
             _lastPointer = null;
-            Menu?.SetHovered(false);
             Activate(_focusedCase);
             _pointerCheck.Stop();
             return;
@@ -314,7 +370,6 @@ public partial class ShelfView : UserControl
         if (!new Rect(RenderSize).Contains(point))
         {
             _lastPointer = null;
-            Menu?.SetHovered(false);
             Activate(_focusedCase);
             _pointerCheck.Stop();
         }
@@ -324,6 +379,14 @@ public partial class ShelfView : UserControl
     private void Shelf_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (IsSuspended) return;
+        // A press on a case while the board dropdown is open only dismisses the dropdown;
+        // it must never launch or open the case underneath.
+        if (Menu is { IsOpen: true } menu && !menu.Contains(e.OriginalSource))
+        {
+            menu.Dismiss();
+            e.Handled = true;
+            return;
+        }
         _focusedCase = null;
         _mouseFocusedCase = FindCase(e.OriginalSource as DependencyObject);
         _pointerCheck.Start();
@@ -367,7 +430,6 @@ public partial class ShelfView : UserControl
     private void Shelf_MouseLeave(object sender, MouseEventArgs e)
     {
         _lastPointer = null;
-        Menu?.SetHovered(false);
         if (_actionCase is null) Activate(_focusedCase);
     }
 
@@ -425,7 +487,6 @@ public partial class ShelfView : UserControl
         if (_actions is not null) _actions.IsOpen = false;
         _actionCase = gameCase;
         var mouseOpened = ReferenceEquals(_mouseFocusedCase, gameCase);
-        Menu?.SetHovered(false);
         Activate(gameCase);
         var menu = new ContextMenu { PlacementTarget = gameCase, Placement = PlacementMode.Top, MinWidth = 240, StaysOpen = false };
         menu.Opened += (_, _) =>

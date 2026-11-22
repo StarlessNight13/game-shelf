@@ -8,6 +8,8 @@ using GameShelf.App.Artwork;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using GameShelf.App.Presentation;
+using Microsoft.Win32;
 
 namespace GameShelf.App.Settings;
 
@@ -24,6 +26,7 @@ public partial class SettingsWindow : Window
     private readonly AutomaticArtworkQueue? _artworkQueue;
     private double _bubbleH = 1;
     private double _bubbleV = 0;
+    private string? _boardImagePath;
     // XAML selections (for example the artwork filter) raise Changed handlers while
     // InitializeComponent is still creating the remaining named controls.
     private bool _ready;
@@ -78,6 +81,16 @@ public partial class SettingsWindow : Window
         Horizontal.Value = current.HorizontalPosition;
         Bottom.Value = current.BottomOffset;
         ItemSize.Value = current.ShelfItemScale * 100;
+        BoardText.Text = current.BoardText;
+        BoardTextColor.Text = current.BoardTextColor;
+        BoardColor.Text = current.BoardColor;
+        BoardHeight.Value = current.BoardHeight;
+        SetBoardRadii(current);
+        DropdownFontSize.Value = current.DropdownFontSize;
+        BoardFit.IsChecked = current.BoardWidth == 0;
+        BoardWidth.Value = current.BoardWidth == 0 ? 1000 : current.BoardWidth;
+        _boardImagePath = current.BoardImagePath;
+        UpdateBoardPreview();
         var choices = _monitors.Select(monitor => new MonitorChoice(monitor.DeviceName, monitor.ToString())).ToList();
         if (current.MonitorDevice is { } missing && !_monitors.Any(monitor => monitor.DeviceName == missing))
             choices.Add(new(missing, missing + " (unavailable; using primary)"));
@@ -113,6 +126,85 @@ public partial class SettingsWindow : Window
     private void Up_Click(object sender, RoutedEventArgs e) => Move(-1);
     private void Down_Click(object sender, RoutedEventArgs e) => Move(1);
     private void ResetItemSize_Click(object sender, RoutedEventArgs e) => ItemSize.Value = 100;
+
+    private void Board_Changed(object sender, TextChangedEventArgs e) => UpdateBoardPreview();
+    private void Board_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateBoardPreview();
+    private void Board_Toggled(object sender, RoutedEventArgs e) => UpdateBoardPreview();
+
+    /// <summary>Unsaved board choices, with the defaults standing in for unparseable colors.</summary>
+    private UserSettings BoardDraft() => new()
+    {
+        BoardHeight = BoardHeight.Value,
+        BoardWidth = BoardFit.IsChecked == true ? 0 : BoardWidth.Value,
+        BoardColor = UserSettings.IsHexColor(BoardColor.Text.Trim()) ? BoardColor.Text.Trim() : new UserSettings().BoardColor,
+        BoardTextColor = UserSettings.IsHexColor(BoardTextColor.Text.Trim()) ? BoardTextColor.Text.Trim() : new UserSettings().BoardTextColor,
+        BoardText = CleanBoardText(),
+        BoardImagePath = _boardImagePath,
+        BoardRadiusTopLeft = BoardRadiusTopLeft.Value, BoardRadiusTopRight = BoardRadiusTopRight.Value,
+        BoardRadiusBottomRight = BoardRadiusBottomRight.Value, BoardRadiusBottomLeft = BoardRadiusBottomLeft.Value
+    };
+
+    private void SetBoardRadii(UserSettings source)
+    {
+        BoardRadiusTopLeft.Value = source.BoardRadiusTopLeft;
+        BoardRadiusTopRight.Value = source.BoardRadiusTopRight;
+        BoardRadiusBottomRight.Value = source.BoardRadiusBottomRight;
+        BoardRadiusBottomLeft.Value = source.BoardRadiusBottomLeft;
+    }
+
+    /// <summary>Pasted tabs/newlines are not valid board text.</summary>
+    private string CleanBoardText() => new(BoardText.Text.Where(c => !char.IsControl(c)).ToArray());
+
+    private void UpdateBoardPreview()
+    {
+        // Text/value change handlers fire while InitializeComponent is still creating controls.
+        if (!_ready || BoardPreview is null || BoardImageName is null) return;
+        var appearance = ShelfBoardAppearance.From(BoardDraft(), out var warning);
+        BoardPreview.Height = appearance.Height;
+        BoardPreview.CornerRadius = appearance.CornerRadius;
+        BoardPreview.Background = appearance.Background;
+        BoardPreviewText.Text = appearance.Text;
+        BoardPreviewText.Foreground = appearance.Foreground;
+        BoardPreviewText.FontSize = Math.Clamp(appearance.Height * 0.5, 8, 22);
+        BoardWidth.IsEnabled = BoardFit.IsChecked != true;
+        BoardColorSwatch.Background = new SolidColorBrush(ShelfBoardAppearance.ParseColor(BoardColor.Text.Trim()) ?? Colors.Transparent);
+        BoardTextColorSwatch.Background = new SolidColorBrush(ShelfBoardAppearance.ParseColor(BoardTextColor.Text.Trim()) ?? Colors.Transparent);
+        BoardImageName.Text = _boardImagePath is null ? "None" : System.IO.Path.GetFileName(_boardImagePath) + (warning is null ? "" : " (unreadable)");
+        BoardImageName.ToolTip = _boardImagePath;
+        RemoveBoardImage.IsEnabled = _boardImagePath is not null;
+    }
+
+    private void ChooseBoardImage_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Title = "Choose a shelf board image", Filter = "PNG or JPEG images|*.png;*.jpg;*.jpeg", CheckFileExists = true };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            _ = ShelfBoardAppearance.LoadImage(dialog.FileName); // Reject unsupported files before they are saved.
+            _boardImagePath = System.IO.Path.GetFullPath(dialog.FileName);
+            Status.Text = "Shelf board image selected. Select Save to apply it.";
+        }
+        catch (Exception exception) when (exception is System.IO.IOException or UnauthorizedAccessException
+            or System.IO.InvalidDataException or ArgumentException or NotSupportedException)
+        { Status.Text = "That image cannot be used for the shelf board. Choose a static PNG or JPEG up to 8 MB and 4096 pixels."; }
+        UpdateBoardPreview();
+    }
+
+    private void RemoveBoardImage_Click(object sender, RoutedEventArgs e) { _boardImagePath = null; UpdateBoardPreview(); }
+
+    private void ResetBoard_Click(object sender, RoutedEventArgs e)
+    {
+        var defaults = new UserSettings();
+        BoardText.Text = defaults.BoardText;
+        BoardTextColor.Text = defaults.BoardTextColor;
+        BoardColor.Text = defaults.BoardColor;
+        BoardHeight.Value = defaults.BoardHeight;
+        SetBoardRadii(defaults);
+        DropdownFontSize.Value = defaults.DropdownFontSize;
+        BoardFit.IsChecked = true;
+        _boardImagePath = null;
+        UpdateBoardPreview();
+    }
     private void ResetBubble_Click(object sender, RoutedEventArgs e) { _bubbleH = 1; _bubbleV = 0; Status.Text = "Bubble position reset to top-right. Select Save to keep the change."; }
     private void LayoutMode_Checked(object sender, RoutedEventArgs e)
     { if (_ready && BubbleOptions is not null) BubbleOptions.Visibility = LayoutBubble.IsChecked == true ? Visibility.Visible : Visibility.Collapsed; }
@@ -120,6 +212,12 @@ public partial class SettingsWindow : Window
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
         if (_saving) return;
+        if (!UserSettings.IsHexColor(BoardColor.Text.Trim()) || !UserSettings.IsHexColor(BoardTextColor.Text.Trim()))
+        {
+            ShowCategory(1);
+            Status.Text = "Enter shelf board colors as #RRGGBB (or #AARRGGBB), for example #3A2D23.";
+            return;
+        }
         _saving = true; Save.IsEnabled = Reset.IsEnabled = false;
         Status.Text = "Saving settings… Please wait before closing or exiting.";
         try
@@ -136,6 +234,15 @@ public partial class SettingsWindow : Window
                 BubbleVerticalPosition = _bubbleV,
                 MonitorDevice = monitor, HorizontalPosition = Horizontal.Value, BottomOffset = Bottom.Value,
                 ShelfItemScale = ItemSize.Value / 100,
+                BoardHeight = BoardHeight.Value,
+                BoardWidth = BoardFit.IsChecked == true ? 0 : BoardWidth.Value,
+                BoardColor = BoardColor.Text.Trim(),
+                BoardTextColor = BoardTextColor.Text.Trim(),
+                BoardText = CleanBoardText(),
+                BoardImagePath = _boardImagePath,
+                DropdownFontSize = DropdownFontSize.Value,
+                BoardRadiusTopLeft = BoardRadiusTopLeft.Value, BoardRadiusTopRight = BoardRadiusTopRight.Value,
+                BoardRadiusBottomRight = BoardRadiusBottomRight.Value, BoardRadiusBottomLeft = BoardRadiusBottomLeft.Value,
                 LaunchAtLogon = _startupReadable ? Startup.IsChecked == true : _session.Current.LaunchAtLogon,
                 GameOrder = _rows.Select(row => row.Id).ToArray(), HiddenGames = _rows.Where(row => !row.Visible).Select(row => row.Id).ToArray()
             }, updateStartup: _startupReadable);

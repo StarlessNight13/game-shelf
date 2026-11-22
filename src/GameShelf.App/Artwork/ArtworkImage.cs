@@ -7,7 +7,10 @@ public static class ArtworkImage
 {
     public const int MaximumBytes = 8 * 1024 * 1024;
 
-    public static BitmapSource Decode(byte[] bytes)
+    public static BitmapSource Decode(byte[] bytes) => Decode(bytes, 660, 930);
+
+    /// <summary>Validates and decodes a static PNG/JPEG, downscaling to fit the given pixel box.</summary>
+    public static BitmapSource Decode(byte[] bytes, int maximumWidth, int maximumHeight)
     {
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
         Interlocked.Increment(ref ArtworkRefreshDiagnostics.Decodes);
@@ -30,10 +33,10 @@ public static class ArtworkImage
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            if (frame.PixelWidth > 660 || frame.PixelHeight > 930)
+            if (frame.PixelWidth > maximumWidth || frame.PixelHeight > maximumHeight)
             {
-                if (frame.PixelWidth / 660.0 >= frame.PixelHeight / 930.0) bitmap.DecodePixelWidth = 660;
-                else bitmap.DecodePixelHeight = 930;
+                if (frame.PixelWidth / (double)maximumWidth >= frame.PixelHeight / (double)maximumHeight) bitmap.DecodePixelWidth = maximumWidth;
+                else bitmap.DecodePixelHeight = maximumHeight;
             }
             bitmap.StreamSource = stream;
             bitmap.EndInit();

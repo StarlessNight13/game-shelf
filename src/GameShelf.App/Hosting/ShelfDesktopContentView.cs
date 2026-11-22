@@ -18,8 +18,8 @@ internal sealed class ShelfDesktopContentView : IDesktopContentView
 
     public FrameworkElement View => _view;
 
-    // Preserve the existing geometry exactly: 1040 * ItemScale wide, Height plus the 8-DIP drawing gutter.
-    public Size PreferredWindowSize => new(1040 * _view.ItemScale, _view.Height + 8);
+    // At least the original 1040 * ItemScale, widened to fit an expanded cover; Height plus the 8-DIP drawing gutter.
+    public Size PreferredWindowSize => new(_view.PreferredWidth, _view.Height + 8);
 
     public bool IsSuspended => _view.IsSuspended;
 
