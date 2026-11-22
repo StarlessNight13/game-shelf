@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320">
+<title>Game Shelf icon</title><desc>Three game cases and a cyan shelf on a fully transparent background.</desc>
+<defs><clipPath id="left"><rect x="76" y="75" width="45" height="169" rx="5"/></clipPath><clipPath id="middle"><rect x="127" y="62" width="66" height="182" rx="8"/></clipPath><clipPath id="right"><rect x="199" y="75" width="45" height="169" rx="5"/></clipPath></defs>
+<rect x="76" y="75" width="45" height="169" rx="5" fill="#F7F8FA"/>
+<rect x="199" y="75" width="45" height="169" rx="5" fill="#F7F8FA"/>
+<rect x="127" y="62" width="66" height="182" rx="8" fill="#00E4E9"/>
+<rect x="81" y="86" width="35" height="21" rx="2" fill="#111722"/>
+<rect x="132" y="74" width="56" height="22" rx="2" fill="#111722"/>
+<rect x="204" y="86" width="35" height="21" rx="2" fill="#111722"/>
+<polygon points="80,223 116,193 116,204 80,235" clip-path="url(#left)" fill="#111722"/>
+<polygon points="82,241 118,211 118,222 97,244 82,244" clip-path="url(#left)" fill="#111722"/>
+<polygon points="131,228 190,178 190,190 143,244 131,244" clip-path="url(#middle)" fill="#111722"/>
+<polygon points="153,244 190,211 190,223 170,244" clip-path="url(#middle)" fill="#111722"/>
+<polygon points="203,223 239,193 239,204 203,235" clip-path="url(#right)" fill="#111722"/>
+<polygon points="205,241 241,211 241,222 220,244 205,244" clip-path="url(#right)" fill="#111722"/>
+<rect x="49" y="247" width="222" height="8" rx="4" fill="#00E4E9"/>
+</svg>
