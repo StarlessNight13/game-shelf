@@ -15,6 +15,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        var background = args.Contains("--background", StringComparer.Ordinal);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml") });
         var result = 1;
@@ -24,7 +25,7 @@ internal static class Program
             Directory.CreateDirectory(root);
             try
             {
-                if (args.Contains("--bubble-settings-only", StringComparer.Ordinal))
+                if (!background && args.Contains("--bubble-settings-only", StringComparer.Ordinal))
                 {
                     await DialogAsync(root);
                     Console.WriteLine("PASS: focused Bubble settings choice, visibility, save and restore.");
@@ -34,11 +35,12 @@ internal static class Program
                 await StorageAsync(root);
                 ProjectionAndPlacement();
                 await CoordinatorAsync(root);
+                await BoardPreviewRoundTripAsync(root);
                 NativeStartup(root);
                 Instance(root);
-                await TrayAsync(args.Contains("--desktop"));
-                if (args.Contains("--background", StringComparer.Ordinal))
-                    Console.WriteLine("PASS: background settings storage/projection/startup/instance/tray callbacks. SKIP: settings and metadata dialogs.");
+                await TrayAsync(!background && args.Contains("--desktop"));
+                if (background)
+                    Console.WriteLine("PASS: background settings storage, board preview rollback/save, projection, startup, instance and tray callbacks. SKIP: settings and metadata dialogs.");
                 else
                 {
                     await DialogAsync(root);
@@ -47,7 +49,7 @@ internal static class Program
                 }
                 result = 0;
             }
-            catch (Exception exception) { Console.Error.WriteLine(exception.GetType().Name + ": " + exception.Message); }
+            catch (Exception exception) { Console.Error.WriteLine(exception); }
             finally { Directory.Delete(root, true); app.Shutdown(result); }
         };
         app.Run();
@@ -180,10 +182,195 @@ internal static class Program
         Check(startup.IsEnabled && session.Current.LaunchAtLogon, "Failed disk write did not restore startup/current preferences.");
         await session.LoadAsync();
         Check(startup.Writes == 3, "Reading recovered preferences must never mutate startup.");
+        var savedBeforePreview = session.Current;
+        session.BeginPreview();
+        session.Preview(savedBeforePreview with { BottomOffset = 91, LaunchAtLogon = false });
+        Check(session.IsPreviewing && session.Current.BottomOffset == 91 && startup.IsEnabled,
+            "Preview changed startup or did not expose the in-memory draft.");
+        Check((await new JsonSettingsStore(path).LoadAsync()).Settings.BottomOffset == savedBeforePreview.BottomOffset,
+            "Preview leaked to the settings file.");
+        session.Preview(session.Current with { BottomOffset = 73 });
+        session.RollbackPreview();
+        Check(!session.IsPreviewing && session.Current == savedBeforePreview,
+            "Repeated preview rollback did not restore the original settings.");
         await session.ResetAsync();
         Check(startup.IsEnabled, "Settings reset silently removed logon startup.");
         await session.SaveAsync(new() { BottomOffset = 25 }, updateStartup: false);
         Check(startup.IsEnabled, "Runtime preference save changed startup.");
+        session.BeginPreview();
+        session.Preview(session.Current with { BottomOffset = 88 });
+        await FailsAsync<InvalidOperationException>(() => session.SaveAsync(session.Current with { BottomOffset = 88 }));
+        Check((await new JsonSettingsStore(path).LoadAsync()).Settings.BottomOffset == 25,
+            "A background save path persisted an active preview draft.");
+        session.RollbackPreview();
+        var failedPreviewPath = Path.Combine(root, "preview-save-failure");
+        Directory.CreateDirectory(failedPreviewPath);
+        var failedPreviewSession = new SettingsSession(new JsonSettingsStore(failedPreviewPath), new FixtureStartup());
+        await failedPreviewSession.LoadAsync();
+        failedPreviewSession.BeginPreview();
+        failedPreviewSession.Preview(failedPreviewSession.Current with { BottomOffset = 99 });
+        await FailsAsync<IOException>(() => failedPreviewSession.SavePreviewAsync(failedPreviewSession.Current));
+        Check(failedPreviewSession.IsPreviewing && failedPreviewSession.Current.BottomOffset == 99,
+            "Failed preview save discarded the active draft before it could be rolled back.");
+        failedPreviewSession.RollbackPreview();
+        Check(failedPreviewSession.Current.BottomOffset == new UserSettings().BottomOffset,
+            "Failed preview save did not retain rollback to the original settings.");
+        var serializedStartup = new FixtureStartup();
+        using var saveEntered = new ManualResetEventSlim();
+        using var releaseSave = new ManualResetEventSlim();
+        serializedStartup.BeforeWrite = () => { saveEntered.Set(); releaseSave.Wait(); };
+        var serializedSession = new SettingsSession(new JsonSettingsStore(Path.Combine(root, "serialized-preview.json")), serializedStartup);
+        await serializedSession.LoadAsync();
+        await Task.WhenAll(
+            serializedSession.UpdateAsync(current => current with { BoardWidgets = current.BoardWidgets with { FavoriteIds = ["demo:concurrent"] } }, updateStartup: false),
+            serializedSession.UpdateAsync(current => current with { Layout = LayoutMode.ActionBubble }, updateStartup: false));
+        Check(serializedSession.Current.BoardWidgets.FavoriteIds.SequenceEqual(["demo:concurrent"])
+            && serializedSession.Current.Layout == LayoutMode.ActionBubble,
+            "Concurrent atomic updates lost one field change.");
+        serializedSession.BeginPreview();
+        await FailsAsync<InvalidOperationException>(() => serializedSession.UpdateAsync(current => current with { Layout = LayoutMode.Shelf }, updateStartup: false));
+        serializedSession.RollbackPreview();
+        Check(serializedSession.Current.Layout == LayoutMode.ActionBubble
+            && serializedSession.Current.BoardWidgets.FavoriteIds.SequenceEqual(["demo:concurrent"]),
+            "A rejected update during preview changed persisted settings.");
+        var priorSave = Task.Run(() => serializedSession.SaveAsync(serializedSession.Current with { LaunchAtLogon = true }));
+        Check(await Task.Run(() => saveEntered.Wait(TimeSpan.FromSeconds(5))), "The controlled save did not enter the startup mutation.");
+        var previewStart = Task.Run(serializedSession.BeginPreview);
+        releaseSave.Set();
+        await priorSave;
+        await previewStart;
+        Check(serializedSession.IsPreviewing && serializedSession.Current.LaunchAtLogon,
+            "Preview started from a stale settings snapshot while a prior save was queued.");
+        serializedSession.Preview(serializedSession.Current with { BottomOffset = 87 });
+        await FailsAsync<InvalidOperationException>(() => serializedSession.SaveAsync(serializedSession.Current));
+        serializedSession.RollbackPreview();
+    }
+
+    private static async Task BoardPreviewRoundTripAsync(string root)
+    {
+        var path = Path.Combine(root, "board-preview.json");
+        var startup = new FixtureStartup();
+        var session = new SettingsSession(new JsonSettingsStore(path), startup);
+        await session.LoadAsync();
+        var defaults = session.Current.BoardWidgets;
+        var original = session.Current with
+        {
+            BoardWidgets = defaults with
+            {
+                Appearance = new BoardAppearance { Material = BoardMaterial.DarkMetal, FontSize = 18 },
+                FavoriteIds = ["demo:retained"],
+                Widgets = defaults.Widgets.Select(widget => widget.Kind == BoardWidgetKind.Favorites
+                    ? widget with { Enabled = true, Zone = BoardWidgetZone.Left, Order = 20 }
+                    : widget).ToArray()
+            }
+        };
+        await session.SaveAsync(original);
+
+        var draft = original with
+        {
+            BoardHeight = 54,
+            BoardWidth = 820,
+            DropdownFontSize = 20,
+            BoardWidgets = original.BoardWidgets with
+            {
+                Appearance = new BoardAppearance
+                {
+                    Material = BoardMaterial.WarmWood, Opacity = 0.7, BorderColor = "#CD9E71", BorderThickness = 3,
+                    Shadow = false, Highlight = false, ImageCrop = ImageCropMode.Fit, ImagePosition = ImagePosition.Bottom,
+                    FontSize = 21, FontWeight = BoardFontWeight.Medium, Spacing = 12, Text = "Favorites shelf",
+                    LinkMenuColors = false, MenuBackground = "#30231C", MenuTextColor = "#F5E4CF", MenuSpacing = 10
+                },
+                FavoriteIds = ["demo:retained", "demo:second"],
+                Widgets = original.BoardWidgets.Widgets.Select(widget => widget.Kind switch
+                {
+                    BoardWidgetKind.Favorites => widget with { Enabled = false, Zone = BoardWidgetZone.Center, Order = 18 },
+                    BoardWidgetKind.Search => widget with { Enabled = true, Zone = BoardWidgetZone.Left, Order = 12 },
+                    _ => widget
+                }).ToArray()
+            }
+        };
+        session.BeginPreview();
+        session.Preview(draft);
+        CheckBoardSettings(session.Current, draft, "Apply lost draft board preferences.");
+        var finalDraft = draft with
+        {
+            BoardWidgets = draft.BoardWidgets with
+            {
+                Appearance = draft.BoardWidgets.Appearance with { ImageCrop = ImageCropMode.Stretch, MenuSpacing = 15 }
+            }
+        };
+        session.Preview(finalDraft);
+        CheckBoardSettings(session.Current, finalDraft, "Repeated Apply lost the latest draft board preferences.");
+        CheckBoardSettings((await new JsonSettingsStore(path).LoadAsync()).Settings, original,
+            "Apply wrote board preferences to disk before Save.");
+        session.RollbackPreview();
+        Check(!session.IsPreviewing, "Cancel left the board settings preview active.");
+        CheckBoardSettings(session.Current, original, "Cancel lost the original board preferences or favorites.");
+
+        session.BeginPreview();
+        session.Preview(finalDraft);
+        await session.SavePreviewAsync(finalDraft);
+        var reloaded = await new JsonSettingsStore(path).LoadAsync();
+        Check(reloaded.CanSave && !session.IsPreviewing && startup.Writes == 0,
+            "Saving board preferences left preview active, touched startup or produced unreadable settings.");
+        CheckBoardSettings(reloaded.Settings, finalDraft, "Save and restart lost board appearance, widget layout or favorites.");
+
+        await CheckUnshownBoardEditorAsync(session, finalDraft);
+        CheckBoardSettings((await new JsonSettingsStore(path).LoadAsync()).Settings, finalDraft,
+            "The board editor's Apply and close changed persisted preferences.");
+    }
+
+    private static async Task CheckUnshownBoardEditorAsync(SettingsSession session, UserSettings saved)
+    {
+        var noOpApplies = 0;
+        var noOpRollbacks = 0;
+        var untouched = new SettingsWindow(session, [], [], () => { noOpApplies++; return Task.CompletedTask; },
+            rollbackApplied: _ => { noOpRollbacks++; return Task.CompletedTask; });
+        var untouchedClosed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        untouched.Closed += (_, _) => untouchedClosed.TrySetResult();
+        untouched.Close();
+        await untouchedClosed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(noOpApplies == 0 && noOpRollbacks == 0 && !session.IsPreviewing,
+            "Closing an unapplied editor invoked a runtime callback or left preview active.");
+
+        var applications = 0;
+        var editor = new SettingsWindow(session, [], [], () => { applications++; return Task.CompletedTask; });
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        editor.Closed += (_, _) => closed.TrySetResult();
+        try
+        {
+            var crop = (ComboBox)editor.FindName("BoardImageCrop");
+            var opacity = (Slider)editor.FindName("SurfaceOpacity");
+            Check(Equals(crop.SelectedItem, ImageCropMode.Stretch) && opacity.Value == 0.7,
+                "The board editor did not load saved image fit and opacity.");
+            crop.SelectedItem = ImageCropMode.Fill;
+            opacity.Value = 0.45;
+            ((Button)editor.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var applied = session.Current.BoardWidgets;
+            Check(PresentationSource.FromVisual(editor) is null && applications == 1
+                && applied.Appearance.ImageCrop == ImageCropMode.Fill && applied.Appearance.Opacity == 0.45
+                && applied.FavoriteIds.SequenceEqual(saved.BoardWidgets.FavoriteIds),
+                "The board editor did not apply the changed controls off-screen while keeping favorites.");
+            Check(applied.Widgets.OrderBy(widget => widget.Order).Select(widget => (widget.Kind, widget.Enabled, widget.Zone))
+                .SequenceEqual(saved.BoardWidgets.Widgets.OrderBy(widget => widget.Order).Select(widget => (widget.Kind, widget.Enabled, widget.Zone))),
+                "A board appearance edit changed widget order, enabled state or zones.");
+        }
+        finally
+        {
+            editor.Close();
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        Check(applications == 2 && !session.IsPreviewing, "Closing the unshown editor did not apply rollback once.");
+        CheckBoardSettings(session.Current, saved, "Closing the board editor did not restore the saved preferences.");
+    }
+
+    private static void CheckBoardSettings(UserSettings actual, UserSettings expected, string message)
+    {
+        Check(actual.BoardHeight == expected.BoardHeight && actual.BoardWidth == expected.BoardWidth
+            && actual.DropdownFontSize == expected.DropdownFontSize
+            && actual.BoardWidgets.Appearance == expected.BoardWidgets.Appearance
+            && actual.BoardWidgets.Widgets.SequenceEqual(expected.BoardWidgets.Widgets)
+            && actual.BoardWidgets.FavoriteIds.SequenceEqual(expected.BoardWidgets.FavoriteIds), message);
     }
 
     private static void NativeStartup(string root)
@@ -323,6 +510,9 @@ internal static class Program
             ((Slider)dialog.FindName("DropdownFontSize")).Value = 20;
             Check(((Border)dialog.FindName("BoardPreview")).CornerRadius == new CornerRadius(0, 10, 20, 30),
                 "The board preview did not follow the corner radii.");
+            ((Button)dialog.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(dialog.IsVisible && session.Current.BottomOffset == 55 && !File.Exists(Path.Combine(root, "dialog.json")),
+                "Apply did not preview in memory while keeping the dialog open.");
             ((Button)dialog.FindName("Save")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         };
         // A bounded fail-safe prevents a broken async save from leaving CI in a modal window.
@@ -340,6 +530,23 @@ internal static class Program
         Check(session.Current.Layout == LayoutMode.ActionBubble
             && (await new JsonSettingsStore(Path.Combine(root, "dialog.json")).LoadAsync()).Settings.Layout == LayoutMode.ActionBubble,
             "Action Bubble layout choice did not survive saving and restart.");
+        var cancelSession = new SettingsSession(new JsonSettingsStore(Path.Combine(root, "cancel-preview.json")), new FixtureStartup());
+        await cancelSession.LoadAsync();
+        var cancelDialog = new SettingsWindow(cancelSession, [], [], () => Task.CompletedTask);
+        cancelDialog.Loaded += (_, _) =>
+        {
+            ((Slider)cancelDialog.FindName("ItemSize")).Value = 75;
+            ((Button)cancelDialog.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(cancelSession.Current.ShelfItemScale == 0.75 && !File.Exists(Path.Combine(root, "cancel-preview.json")),
+                "Cancel scenario did not establish a nondurable preview.");
+            cancelDialog.Close();
+        };
+        var cancelTimeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+        cancelTimeout.Tick += (_, _) => { cancelTimeout.Stop(); cancelDialog.Close(); };
+        cancelTimeout.Start(); cancelDialog.ShowDialog(); cancelTimeout.Stop();
+        Check(cancelSession.Current.ShelfItemScale == 1 && !cancelSession.IsPreviewing
+            && !File.Exists(Path.Combine(root, "cancel-preview.json")),
+            "Closing Settings did not roll back the applied preview.");
         var reloaded = new SettingsSession(new JsonSettingsStore(Path.Combine(root, "dialog.json")), new FixtureStartup());
         await reloaded.LoadAsync();
         Check(reloaded.Current.BubbleAppearance == BubbleAppearance.Hexagon
@@ -361,7 +568,8 @@ internal static class Program
         public bool IsEnabled { get; private set; }
         public bool FailWrites { get; set; }
         public int Writes { get; private set; }
-        public void SetEnabled(bool enabled) { if (FailWrites) throw new InvalidOperationException("Owned fixture failure."); IsEnabled = enabled; Writes++; }
+        public Action? BeforeWrite { get; set; }
+        public void SetEnabled(bool enabled) { if (FailWrites) throw new InvalidOperationException("Owned fixture failure."); BeforeWrite?.Invoke(); IsEnabled = enabled; Writes++; }
     }
     [DllImport("user32.dll")] private static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string message);

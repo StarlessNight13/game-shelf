@@ -9,7 +9,12 @@ namespace GameShelf.App.Presentation;
 /// <summary>Resolved, frozen visuals for the shelf board under the cases.</summary>
 public sealed record ShelfBoardAppearance(double Height, double Width, Brush Background, string Text, Brush Foreground)
 {
+    public BoardWidgetSettings Widgets { get; init; } = new();
     public static ShelfBoardAppearance Default { get; } = From(new UserSettings(), out _);
+
+    internal BoardAppearance Style => Widgets?.Appearance ?? new();
+    private ImageSource? Image { get; init; }
+    private Brush? Material { get; init; }
 
     /// <summary>Each corner's radius; WPF scales them down proportionally when they exceed the board's size.</summary>
     public CornerRadius CornerRadius { get; init; } = new(2);
@@ -27,32 +32,47 @@ public sealed record ShelfBoardAppearance(double Height, double Width, Brush Bac
     public static ShelfBoardAppearance From(UserSettings settings, out string? warning)
     {
         warning = null;
-        Brush background = Solid(settings.BoardColor, Color.FromRgb(0x3A, 0x2D, 0x23));
+        var widgets = settings.BoardWidgets ?? new BoardWidgetSettings();
+        var style = widgets.Appearance ?? new BoardAppearance();
+        var color = ParseColor(settings.BoardColor) ?? ShelfBoardMaterial.ClassicColor;
+        var material = ShelfBoardMaterial.Create(color, style.Material);
+        ImageSource? image = null;
         if (settings.BoardImagePath is { } path)
         {
             try
             {
-                var image = LoadImage(path);
-                var group = new DrawingGroup();
-                group.Children.Add(new GeometryDrawing(background, null, new RectangleGeometry(new(0, 0, image.Width, image.Height))));
-                group.Children.Add(new ImageDrawing(image, new(0, 0, image.Width, image.Height)));
-                group.Freeze();
-                var brush = new DrawingBrush(group) { Stretch = Stretch.UniformToFill };
-                brush.Freeze();
-                background = brush;
+                image = LoadImage(path);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
                 or ArgumentException or NotSupportedException)
             { warning = "The shelf board image could not be loaded; its color is shown instead."; }
         }
-        return new(settings.BoardHeight, settings.BoardWidth, background, settings.BoardText,
-            Solid(settings.BoardTextColor, Color.FromRgb(0xF2, 0xF0, 0xE9)))
+        var background = image is null
+            ? ShelfBoardMaterial.WithOpacity(material, style.Opacity)
+            : ShelfBoardMaterial.Compose(material, image, new(image.Width, image.Height), style);
+        return new(settings.BoardHeight, settings.BoardWidth, background, settings.BoardText ?? string.Empty,
+            ShelfBoardMaterial.Solid(ParseColor(settings.BoardTextColor) ?? ShelfBoardMaterial.ClassicText))
         {
             CornerRadius = new(settings.BoardRadiusTopLeft, settings.BoardRadiusTopRight,
                 settings.BoardRadiusBottomRight, settings.BoardRadiusBottomLeft),
-            DropdownFontSize = settings.DropdownFontSize
+            DropdownFontSize = settings.DropdownFontSize,
+            Widgets = widgets,
+            Image = image,
+            Material = material
         };
     }
+
+    /// <summary>Resolves cropping against the actual dimensions of the board inside its outline.</summary>
+    public Brush BackgroundFor(Size size) => Image is { } image && Material is { } material
+        && double.IsFinite(size.Width) && double.IsFinite(size.Height) && size.Width > 0 && size.Height > 0
+        ? ShelfBoardMaterial.Compose(material, image, size, Style)
+        : Background;
+
+    internal bool HasImage => Image is not null;
+
+    // The linked palette uses the material's base tint rather than sampling private artwork.
+    public (Brush Background, Brush Border, Brush Foreground) MenuPalette =>
+        ShelfBoardMaterial.MenuPalette(Style, Material ?? Background, Foreground);
 
     /// <summary>Reads and validates a board image (PNG/JPEG, at most 8 MB), decoded at up to 2048 × 512 pixels.</summary>
     public static ImageSource LoadImage(string path)
@@ -71,10 +91,4 @@ public sealed record ShelfBoardAppearance(double Height, double Width, Brush Bac
         return hex.Length == 8 ? Color.FromArgb(Part(0), Part(2), Part(4), Part(6)) : Color.FromRgb(Part(0), Part(2), Part(4));
     }
 
-    private static Brush Solid(string value, Color fallback)
-    {
-        var brush = new SolidColorBrush(ParseColor(value) ?? fallback);
-        brush.Freeze();
-        return brush;
-    }
 }

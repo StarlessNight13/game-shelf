@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using GameShelf.App.Controls;
 
 namespace GameShelf.App.Hosting;
 
@@ -82,6 +83,7 @@ internal sealed class ShelfDragController : IDisposable
 
     private void MouseDown(object sender, MouseButtonEventArgs e)
     {
+        if (_grip is ShelfMenu menu && menu.IsWidgetInteraction(e.OriginalSource)) return;
         if (e.LeftButton == MouseButtonState.Pressed && DesktopNative.GetCursorPos(out var point)
             && BeginDrag(new(point.X, point.Y))) e.Handled = true;
     }

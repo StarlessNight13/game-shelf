@@ -1,6 +1,7 @@
 <UserControl x:Class="GameShelf.App.Controls.ShelfMenu"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:presentation="clr-namespace:GameShelf.App.Presentation"
              Focusable="True" IsTabStop="True" VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
              FocusVisualStyle="{x:Null}"
              AutomationProperties.Name="Shelf menu" AutomationProperties.AutomationId="ShelfMenu"
@@ -16,26 +17,71 @@
       <Border.Effect>
         <DropShadowEffect Color="Black" BlurRadius="10" ShadowDepth="3" Opacity="0.32"/>
       </Border.Effect>
-      <Grid>
-        <!-- Top lip catches light like the front edge of a physical shelf. -->
-        <Border x:Name="Lip" BorderThickness="0,1,0,0" BorderBrush="#38FFFFFF" IsHitTestVisible="False"/>
-        <Border x:Name="HoverShade" Background="#18FFFFFF" Opacity="0" IsHitTestVisible="False"/>
-        <TextBlock x:Name="BoardLabel" FontFamily="Segoe UI" FontWeight="Bold" TextTrimming="CharacterEllipsis"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" Margin="28,0" IsHitTestVisible="False"/>
-        <TextBlock x:Name="Chevron" Text="▾" HorizontalAlignment="Right" VerticalAlignment="Center"
-                   Margin="0,0,10,0" Opacity="0.7" IsHitTestVisible="False"/>
-      </Grid>
     </Border>
+    <Grid x:Name="BoardHighlights" IsHitTestVisible="False">
+      <Border x:Name="Lip" BorderThickness="0,1,0,0" BorderBrush="#38FFFFFF"/>
+      <Border x:Name="HoverShade" Background="#18FFFFFF" Opacity="0"/>
+    </Grid>
+    <TextBlock x:Name="Chevron" Text="▾" HorizontalAlignment="Right" VerticalAlignment="Center"
+               Margin="0,0,10,0" Opacity="0.7" IsHitTestVisible="False"/>
+    <presentation:ShelfBoardWidgets x:Name="Widgets" Focusable="False" IsTabStop="False"
+                                     HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+      <presentation:ShelfBoardWidgets.Resources>
+        <Style TargetType="Button">
+          <Setter Property="Background" Value="Transparent"/>
+          <Setter Property="MinWidth" Value="0"/>
+          <Setter Property="MinHeight" Value="0"/>
+          <Setter Property="Padding" Value="0"/>
+          <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+          <Setter Property="HorizontalContentAlignment" Value="Center"/>
+          <Setter Property="VerticalContentAlignment" Value="Center"/>
+          <Setter Property="Template">
+            <Setter.Value>
+              <ControlTemplate TargetType="Button">
+                <Border x:Name="Face" Background="{TemplateBinding Background}" BorderBrush="Transparent"
+                        BorderThickness="1" CornerRadius="3" Padding="{TemplateBinding Padding}">
+                  <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                </Border>
+                <ControlTemplate.Triggers>
+                  <Trigger Property="IsMouseOver" Value="True">
+                    <Setter TargetName="Face" Property="BorderBrush" Value="#806F7379"/>
+                  </Trigger>
+                  <Trigger Property="IsPressed" Value="True">
+                    <Setter TargetName="Face" Property="Background" Value="#406F7379"/>
+                  </Trigger>
+                  <Trigger Property="IsKeyboardFocused" Value="True">
+                    <Setter TargetName="Face" Property="BorderBrush" Value="{Binding Foreground, RelativeSource={RelativeSource TemplatedParent}}"/>
+                  </Trigger>
+                </ControlTemplate.Triggers>
+              </ControlTemplate>
+            </Setter.Value>
+          </Setter>
+        </Style>
+      </presentation:ShelfBoardWidgets.Resources>
+    </presentation:ShelfBoardWidgets>
     <Border x:Name="FocusRing" BorderBrush="#F2F0E9" BorderThickness="1" CornerRadius="2" Margin="-3"
             IsHitTestVisible="False" Visibility="Collapsed"/>
-    <Popup x:Name="Dropdown" Placement="Custom" StaysOpen="True" AllowsTransparency="True" PopupAnimation="Fade" Focusable="False">
-      <Border x:Name="DropdownFace" Width="292" Margin="10,6,10,10" Background="#2B2D31" BorderBrush="#45484E"
-              BorderThickness="1" CornerRadius="8" Cursor="Arrow" KeyboardNavigation.TabNavigation="Cycle"
+    <Popup x:Name="Dropdown" Placement="Custom" StaysOpen="True" AllowsTransparency="True" Focusable="False">
+      <Border x:Name="DropdownFace" Width="292" Margin="10,6,10,10" Cursor="Arrow" KeyboardNavigation.TabNavigation="Cycle"
               KeyboardNavigation.DirectionalNavigation="Cycle" AutomationProperties.Name="Game Shelf options">
-        <Border.Effect>
-          <DropShadowEffect Color="Black" BlurRadius="12" ShadowDepth="3" Opacity="0.4"/>
-        </Border.Effect>
-        <ContentPresenter x:Name="DropdownContent"/>
+        <Grid>
+          <!-- Keep the effect off the content tree so it does not rasterize the menu text. -->
+          <Border x:Name="DropdownShadow" Background="#2B2D31" BorderBrush="#45484E" BorderThickness="1" CornerRadius="8" IsHitTestVisible="False">
+            <Border.Effect>
+              <DropShadowEffect Color="Black" BlurRadius="12" ShadowDepth="3" Opacity="0.4"/>
+            </Border.Effect>
+          </Border>
+          <Border Background="Transparent" Padding="1" CornerRadius="8">
+            <ScrollViewer x:Name="DropdownScroll" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled" Focusable="False">
+              <Grid>
+                <ContentPresenter x:Name="DropdownContent"/>
+                <ContentPresenter x:Name="OverflowContent" Visibility="Collapsed"/>
+              </Grid>
+            </ScrollViewer>
+          </Border>
+        </Grid>
       </Border>
     </Popup>
   </Grid>

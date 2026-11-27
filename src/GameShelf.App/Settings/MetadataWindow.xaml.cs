@@ -33,10 +33,13 @@ public partial class MetadataWindow : Window
         try
         {
             var metadata = new GameMetadata(GameTitle.Text.Trim(), Notes.Text);
-            var overrides = new Dictionary<string, GameMetadata>(_session.Current.Metadata, StringComparer.Ordinal);
-            if (metadata.Title == _original.Title && metadata.Notes.Length == 0) overrides.Remove(_original.Id);
-            else { metadata.Validate(); overrides[_original.Id] = metadata; }
-            await _session.SaveAsync(_session.Current with { Metadata = overrides }, updateStartup: false);
+            await _session.UpdateAsync(current =>
+            {
+                var overrides = new Dictionary<string, GameMetadata>(current.Metadata, StringComparer.Ordinal);
+                if (metadata.Title == _original.Title && metadata.Notes.Length == 0) overrides.Remove(_original.Id);
+                else { metadata.Validate(); overrides[_original.Id] = metadata; }
+                return current with { Metadata = overrides };
+            }, updateStartup: false);
             _applied();
             IsSaving = false;
             DialogResult = true;

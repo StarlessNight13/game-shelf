@@ -34,14 +34,21 @@
     <Style TargetType="settings:SettingsPage">
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="settings:SettingsPage">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0">
-          <StackPanel Margin="0,0,0,32"><TextBlock Text="{TemplateBinding Header}" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,20"/>
+          <StackPanel Margin="0,0,0,32"><TextBlock x:Name="PageHeading" Text="{TemplateBinding Header}" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,20"/>
             <ContentPresenter ContentSource="Content"/>
           </StackPanel>
         </ScrollViewer>
+        <ControlTemplate.Triggers>
+          <Trigger Property="Header" Value="{x:Null}"><Setter TargetName="PageHeading" Property="Visibility" Value="Collapsed"/></Trigger>
+        </ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Padding" Value="12,6"/></Style>
     <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}"><Setter Property="Margin" Value="0,0,0,12"/></Style>
+    <Style x:Key="AdvancedGroup" TargetType="Expander" BasedOn="{StaticResource {x:Type Expander}}">
+      <Setter Property="Margin" Value="0,0,0,8"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    </Style>
   </Window.Resources>
   <Grid Margin="20">
     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -56,10 +63,26 @@
             <CheckBox x:Name="Desktop" Content="Open on the desktop"/>
             <TextBlock Text="The shelf lives behind application windows. Fullscreen applications suspend the widget and automatic artwork requests. Turn this off to use the diagnostic preview window." TextWrapping="Wrap" Margin="0,0,0,20" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
             <CheckBox x:Name="Startup" Content="Launch at Windows logon"/>
-            <TextBlock Text="Changes to these preferences apply when you select Save." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Text="Apply previews changes while this dialog stays open. Save keeps them; Cancel or closing restores the previous settings." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
           </StackPanel>
         </settings:SettingsPage>
-        <settings:SettingsPage x:Name="LayoutPage" Header="Shelf layout" Visibility="Collapsed">
+        <Grid x:Name="LayoutPane" Visibility="Collapsed">
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <TextBlock Text="Shelf layout" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,12"/>
+          <Expander Grid.Row="1" Header="Shelf preview" IsExpanded="True" HorizontalContentAlignment="Stretch" Margin="0,0,0,12">
+            <Border x:Name="BoardPreview" Padding="12" Background="#16181B" Margin="0,4,0,0" AutomationProperties.Name="Shelf board preview">
+              <StackPanel>
+                <ComboBox x:Name="ShelfPreviewMode" SelectedIndex="0" AutomationProperties.Name="Shelf preview state"
+                          SelectionChanged="ShelfPreviewMode_Changed" HorizontalAlignment="Left" MinWidth="128" Margin="0,0,0,8">
+                  <ComboBoxItem Content="Idle"/><ComboBoxItem Content="Expanded"/><ComboBoxItem Content="Menu"/>
+                </ComboBox>
+                <Viewbox MaxHeight="205" HorizontalAlignment="Center" StretchDirection="DownOnly">
+                  <settings:BoardShelfPreview x:Name="ShelfPreview" Width="440" IsHitTestVisible="False" KeyboardNavigation.TabNavigation="None"/>
+                </Viewbox>
+              </StackPanel>
+            </Border>
+          </Expander>
+        <settings:SettingsPage Grid.Row="2" x:Name="LayoutPage">
           <StackPanel>
             <TextBlock Text="Display" Margin="0,0,0,6"/>
             <ComboBox x:Name="Monitors" AutomationProperties.Name="Preferred monitor" Margin="0,0,0,20"/>
@@ -67,21 +90,40 @@
               <TextBlock Text="Item size" VerticalAlignment="Center"/>
               <TextBlock Text="{Binding ElementName=ItemSize, Path=Value, StringFormat={}{0:0}%}" HorizontalAlignment="Right"/>
             </DockPanel>
-            <Slider x:Name="ItemSize" Minimum="50" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" Value="100" AutomationProperties.Name="Shelf item size" Margin="0,8,0,8"/>
+            <Slider x:Name="ItemSize" Minimum="50" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" Value="100" AutomationProperties.Name="Shelf item size" Margin="0,8,0,8" ValueChanged="Board_ValueChanged"/>
             <Button Content="Reset size to 100%" Click="ResetItemSize_Click" HorizontalAlignment="Left" Margin="0,0,0,8"/>
-            <TextBlock Text="Scales the spines, covers and shelf board together. Select Save to apply." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,20"/>
+            <TextBlock Text="Scales the spines, covers and shelf board together. Apply to preview; Save to keep." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,20"/>
+            <Expander Header="Saved custom styles" Margin="0,0,0,12" HorizontalContentAlignment="Stretch">
+              <StackPanel Margin="0,8,0,0" x:Name="StyleLibraryControls">
+                <TextBlock Text="Saved styles are stored immediately; Cancel does not undo library changes. Loading a style edits the draft; Apply previews it on the shelf." TextWrapping="Wrap" Margin="0,0,0,8"/>
+                <ComboBox x:Name="SavedStyles" DisplayMemberPath="Name" AutomationProperties.Name="Saved custom style" Margin="0,0,0,8"/>
+                <TextBox x:Name="StyleName" MaxLength="64" AutomationProperties.Name="Custom style name" Margin="0,0,0,8"/>
+                <WrapPanel><Button Content="Load selected" Click="StyleLoad_Click" Margin="0,0,6,6"/><Button Content="Save current" Click="StyleSave_Click" Margin="0,0,6,6"/><Button Content="Duplicate" Click="StyleDuplicate_Click" Margin="0,0,6,6"/><Button Content="Rename" Click="StyleRename_Click" Margin="0,0,6,6"/><Button Content="Delete" Click="StyleDelete_Click" Margin="0,0,6,6"/></WrapPanel>
+                <CheckBox x:Name="StyleIncludeImage" Content="Include background image (only if permitted)" IsChecked="False" Margin="0,4,0,8"/>
+                <WrapPanel><Button Content="Import style…" Click="StyleImport_Click" Margin="0,0,6,6"/><Button Content="Export selected…" Click="StyleExport_Click" Margin="0,0,6,6"/></WrapPanel>
+              </StackPanel>
+            </Expander>
             <TextBlock Text="Shelf board" FontWeight="SemiBold" Margin="0,0,0,4"/>
-            <TextBlock Text="The board under the cases. Click it on the shelf to open Refresh, Add game, Settings and Exit." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,10"/>
-            <Border x:Name="BoardPreview" Height="28" CornerRadius="2" BorderBrush="#B0121418" BorderThickness="1" Margin="0,0,0,14"
-                    AutomationProperties.Name="Shelf board preview">
-              <TextBlock x:Name="BoardPreviewText" FontFamily="Segoe UI" FontWeight="Bold" TextTrimming="CharacterEllipsis"
-                         HorizontalAlignment="Center" VerticalAlignment="Center" Margin="12,0"/>
-            </Border>
+            <TextBlock Text="Board widgets" FontWeight="SemiBold" Margin="0,4,0,4"/>
+            <TextBlock Text="Choose which controls appear and assign each to a board zone. Reorder items with the buttons." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8"/>
+            <Grid Height="190" Margin="0,0,0,8">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <ListBox x:Name="BoardWidgets" AutomationProperties.Name="Board widgets" PreviewMouseLeftButtonDown="BoardWidgets_MouseDown" PreviewMouseMove="BoardWidgets_MouseMove" PreviewMouseLeftButtonUp="BoardWidgets_MouseUp" AllowDrop="True" Drop="BoardWidgets_Drop">
+                <ListBox.ItemTemplate><DataTemplate>
+                  <Grid Margin="2"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/></Grid.ColumnDefinitions>
+                    <CheckBox Content="{Binding Label}" IsChecked="{Binding Enabled, Mode=TwoWay}" Margin="0"/>
+                    <ComboBox Grid.Column="1" ItemsSource="{Binding Zones}" SelectedItem="{Binding Zone, Mode=TwoWay}" AutomationProperties.Name="Widget zone"/>
+                  </Grid>
+                </DataTemplate></ListBox.ItemTemplate>
+              </ListBox>
+              <StackPanel Grid.Column="1" Margin="8,0,0,0"><Button Content="Move up" Click="WidgetUp_Click" Margin="0,0,0,6"/><Button Content="Move down" Click="WidgetDown_Click"/></StackPanel>
+            </Grid>
+            <Button Content="Reset widgets" Click="ResetWidgets_Click" HorizontalAlignment="Left" Margin="0,0,0,16"/>
             <TextBlock Text="Text" Margin="0,0,0,6"/>
             <TextBox x:Name="BoardText" MaxLength="64" AutomationProperties.Name="Shelf board text" Margin="0,0,0,12" TextChanged="Board_Changed"/>
-            <TextBlock Text="Text color (#RRGGBB)" Margin="0,0,0,6"/>
+            <TextBlock Text="Text color" Margin="0,0,0,6"/>
             <DockPanel Margin="0,0,0,12">
-              <Border x:Name="BoardTextColorSwatch" DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="4" BorderBrush="#66FFFFFF" BorderThickness="1" Margin="0,0,8,0"/>
+              <Button DockPanel.Dock="Right" Content="Choose…" Tag="{Binding ElementName=BoardTextColor}" Click="ChooseColor_Click" AutomationProperties.Name="Choose board text color" Margin="8,0,0,0"/>
               <TextBox x:Name="BoardTextColor" MaxLength="9" AutomationProperties.Name="Shelf board text color" TextChanged="Board_Changed"/>
             </DockPanel>
             <DockPanel>
@@ -94,7 +136,7 @@
               <TextBlock Text="Width" VerticalAlignment="Center"/>
               <TextBlock Text="{Binding ElementName=BoardWidth, Path=Value, StringFormat={}{0:0}}" HorizontalAlignment="Right"/>
             </DockPanel>
-            <Slider x:Name="BoardWidth" Minimum="200" Maximum="4000" TickFrequency="10" IsSnapToTickEnabled="True" Value="1000" AutomationProperties.Name="Shelf board width" Margin="0,8,0,12"/>
+            <Slider x:Name="BoardWidth" Minimum="200" Maximum="4000" TickFrequency="10" IsSnapToTickEnabled="True" Value="1000" AutomationProperties.Name="Shelf board width" Margin="0,8,0,12" ValueChanged="Board_ValueChanged"/>
             <TextBlock Text="Corner radius" Margin="0,0,0,6"/>
             <Grid Margin="0,0,0,12">
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
@@ -132,29 +174,109 @@
                         AutomationProperties.Name="Shelf board bottom right corner radius" Margin="0,6,0,0" ValueChanged="Board_ValueChanged"/>
               </StackPanel>
             </Grid>
-            <TextBlock Text="Background color (#RRGGBB)" Margin="0,0,0,6"/>
+            <TextBlock Text="Background color" Margin="0,0,0,6"/>
             <DockPanel Margin="0,0,0,12">
-              <Border x:Name="BoardColorSwatch" DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="4" BorderBrush="#66FFFFFF" BorderThickness="1" Margin="0,0,8,0"/>
+              <Button DockPanel.Dock="Right" Content="Choose…" Tag="{Binding ElementName=BoardColor}" Click="ChooseColor_Click" AutomationProperties.Name="Choose board background color" Margin="8,0,0,0"/>
               <TextBox x:Name="BoardColor" MaxLength="9" AutomationProperties.Name="Shelf board background color" TextChanged="Board_Changed"/>
             </DockPanel>
             <TextBlock Text="Background image (PNG or JPEG, optional)" Margin="0,0,0,6"/>
             <TextBlock x:Name="BoardImageName" Text="None" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,6"/>
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+            <WrapPanel Margin="0,0,0,16">
               <Button Content="Choose image…" Click="ChooseBoardImage_Click" Margin="0,0,8,0"/>
               <Button x:Name="RemoveBoardImage" Content="Remove image" Click="RemoveBoardImage_Click" Margin="0,0,8,0"/>
               <Button Content="Reset board" Click="ResetBoard_Click"/>
-            </StackPanel>
-            <TextBlock Text="An image covers the board and is cropped to fit; the color shows through transparent areas. Select Save to apply." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,20"/>
-            <TextBlock Text="Dropdown" FontWeight="SemiBold" Margin="0,0,0,4"/>
-            <DockPanel>
-              <TextBlock Text="Text size" VerticalAlignment="Center"/>
-              <TextBlock Text="{Binding ElementName=DropdownFontSize, Path=Value, StringFormat={}{0:0}}" HorizontalAlignment="Right"/>
-            </DockPanel>
-            <Slider x:Name="DropdownFontSize" Minimum="10" Maximum="28" TickFrequency="1" IsSnapToTickEnabled="True" Value="14"
-                    AutomationProperties.Name="Dropdown text size" Margin="0,8,0,8"/>
-            <TextBlock Text="Refresh library" FontSize="{Binding ElementName=DropdownFontSize, Path=Value}" Margin="0,0,0,8"
-                       AutomationProperties.Name="Dropdown text sample"/>
-            <TextBlock Text="Sets the size of the options in the board's dropdown; its header, status line and width grow in proportion. Item size and the board's height do not affect it. Select Save to apply." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,20"/>
+            </WrapPanel>
+            <TextBlock Text="Advanced appearance" FontWeight="SemiBold" Margin="0,0,0,6"/>
+            <Expander x:Name="SurfaceGroup" Header="Surface and border" Style="{StaticResource AdvancedGroup}">
+              <StackPanel Margin="12,8">
+                <TextBlock Text="Material" Margin="0,0,0,6"/>
+                <ComboBox x:Name="BoardMaterial" AutomationProperties.Name="Board material" Margin="0,0,0,12" SelectionChanged="Board_SelectionChanged">
+                  <ComboBoxItem Content="Classic"/><ComboBoxItem Content="Dark metal"/><ComboBoxItem Content="Warm wood"/><ComboBoxItem Content="Frosted glass"/>
+                </ComboBox>
+                <DockPanel>
+                  <TextBlock Text="Surface opacity"/>
+                  <TextBlock Text="{Binding ElementName=SurfaceOpacity, Path=Value, StringFormat={}{0:P0}}" HorizontalAlignment="Right"/>
+                </DockPanel>
+                <Slider x:Name="SurfaceOpacity" Minimum="0" Maximum="1" TickFrequency="0.01" IsSnapToTickEnabled="True"
+                        AutomationProperties.Name="Board surface opacity" Margin="0,6,0,12" ValueChanged="Board_ValueChanged"/>
+                <TextBlock Text="Border color" Margin="0,0,0,6"/>
+                <DockPanel Margin="0,0,0,12">
+                  <Button DockPanel.Dock="Right" Content="Choose…" Tag="{Binding ElementName=BorderColor}" Click="ChooseColor_Click" AutomationProperties.Name="Choose board border color" Margin="8,0,0,0"/>
+                  <TextBox x:Name="BorderColor" MaxLength="9" AutomationProperties.Name="Board border color" TextChanged="Board_Changed"/>
+                </DockPanel>
+                <DockPanel>
+                  <TextBlock Text="Border thickness"/>
+                  <TextBlock Text="{Binding ElementName=BorderThicknessSlider, Path=Value, StringFormat={}{0:0.#}}" HorizontalAlignment="Right"/>
+                </DockPanel>
+                <Slider x:Name="BorderThicknessSlider" Minimum="0" Maximum="12" TickFrequency="0.5" IsSnapToTickEnabled="True"
+                        AutomationProperties.Name="Board border thickness" Margin="0,6,0,12" ValueChanged="Board_ValueChanged"/>
+                <CheckBox x:Name="BoardShadow" Content="Show shadow" Checked="Board_Toggled" Unchecked="Board_Toggled"/>
+                <CheckBox x:Name="BoardHighlight" Content="Show edge highlight" Checked="Board_Toggled" Unchecked="Board_Toggled"/>
+                <Button Content="Reset surface" Click="ResetSurface_Click" HorizontalAlignment="Left"/>
+              </StackPanel>
+            </Expander>
+            <Expander Header="Typography and widget spacing" Style="{StaticResource AdvancedGroup}">
+              <StackPanel Margin="12,8">
+                <TextBlock Text="Font family" Margin="0,0,0,6"/>
+                <ComboBox x:Name="BoardFontFamily" AutomationProperties.Name="Board font family" MaxDropDownHeight="240"
+                          Margin="0,0,0,12" SelectionChanged="Board_SelectionChanged"/>
+                <TextBlock Text="Font weight" Margin="0,0,0,6"/>
+                <ComboBox x:Name="BoardFontWeightPicker" AutomationProperties.Name="Board font weight"
+                          Margin="0,0,0,12" SelectionChanged="Board_SelectionChanged"/>
+                <DockPanel>
+                  <TextBlock Text="Board font size"/>
+                  <TextBlock Text="{Binding ElementName=BoardFontSize, Path=Value, StringFormat={}{0:0}}" HorizontalAlignment="Right"/>
+                </DockPanel>
+                <Slider x:Name="BoardFontSize" Minimum="10" Maximum="72" TickFrequency="1" IsSnapToTickEnabled="True"
+                        AutomationProperties.Name="Board font size" Margin="0,6,0,12" ValueChanged="Board_ValueChanged"/>
+                <DockPanel>
+                  <TextBlock Text="Widget spacing"/>
+                  <TextBlock Text="{Binding ElementName=WidgetSpacing, Path=Value, StringFormat={}{0:0}}" HorizontalAlignment="Right"/>
+                </DockPanel>
+                <Slider x:Name="WidgetSpacing" Minimum="0" Maximum="64" TickFrequency="1" IsSnapToTickEnabled="True"
+                        AutomationProperties.Name="Board widget spacing" Margin="0,6,0,12" ValueChanged="Board_ValueChanged"/>
+                <Button Content="Reset typography and spacing" Click="ResetTypography_Click" HorizontalAlignment="Left"/>
+              </StackPanel>
+            </Expander>
+            <Expander Header="Image placement" Style="{StaticResource AdvancedGroup}">
+              <StackPanel Margin="12,8">
+                <TextBlock Text="Image fit" Margin="0,0,0,6"/>
+                <ComboBox x:Name="BoardImageCrop" AutomationProperties.Name="Board image fit" Margin="0,0,0,12" SelectionChanged="Board_SelectionChanged"/>
+                <TextBlock Text="Image position" Margin="0,0,0,6"/>
+                <ComboBox x:Name="BoardImagePosition" AutomationProperties.Name="Board image position" Margin="0,0,0,12" SelectionChanged="Board_SelectionChanged"/>
+                <Button Content="Reset image placement" Click="ResetImagePlacement_Click" HorizontalAlignment="Left"/>
+              </StackPanel>
+            </Expander>
+            <Expander x:Name="DropdownGroup" Header="Dropdown" Style="{StaticResource AdvancedGroup}" Margin="0,0,0,20">
+              <StackPanel Margin="12,8">
+                <DockPanel>
+                  <TextBlock Text="Text size"/>
+                  <TextBlock Text="{Binding ElementName=DropdownFontSize, Path=Value, StringFormat={}{0:0}}" HorizontalAlignment="Right"/>
+                </DockPanel>
+                <Slider x:Name="DropdownFontSize" Minimum="10" Maximum="28" TickFrequency="1" IsSnapToTickEnabled="True" Value="14"
+                        AutomationProperties.Name="Dropdown text size" Margin="0,6,0,12" ValueChanged="Board_ValueChanged"/>
+                <CheckBox x:Name="LinkMenuColors" Content="Link dropdown colors to the board" Checked="Board_Toggled" Unchecked="Board_Toggled"/>
+                <StackPanel x:Name="IndependentMenuColors">
+                  <TextBlock Text="Dropdown background" Margin="0,0,0,6"/>
+                  <DockPanel Margin="0,0,0,12">
+                    <Button DockPanel.Dock="Right" Content="Choose…" Tag="{Binding ElementName=MenuBackground}" Click="ChooseColor_Click" AutomationProperties.Name="Choose dropdown background color" Margin="8,0,0,0"/>
+                    <TextBox x:Name="MenuBackground" MaxLength="9" AutomationProperties.Name="Dropdown background color" TextChanged="Board_Changed"/>
+                  </DockPanel>
+                  <TextBlock Text="Dropdown text color" Margin="0,0,0,6"/>
+                  <DockPanel Margin="0,0,0,12">
+                    <Button DockPanel.Dock="Right" Content="Choose…" Tag="{Binding ElementName=MenuTextColor}" Click="ChooseColor_Click" AutomationProperties.Name="Choose dropdown text color" Margin="8,0,0,0"/>
+                    <TextBox x:Name="MenuTextColor" MaxLength="9" AutomationProperties.Name="Dropdown text color" TextChanged="Board_Changed"/>
+                  </DockPanel>
+                </StackPanel>
+                <DockPanel>
+                  <TextBlock Text="Option spacing"/>
+                  <TextBlock Text="{Binding ElementName=MenuSpacing, Path=Value, StringFormat={}{0:0}}" HorizontalAlignment="Right"/>
+                </DockPanel>
+                <Slider x:Name="MenuSpacing" Minimum="0" Maximum="64" TickFrequency="1" IsSnapToTickEnabled="True"
+                        AutomationProperties.Name="Dropdown option spacing" Margin="0,6,0,12" ValueChanged="Board_ValueChanged"/>
+                <Button Content="Reset dropdown" Click="ResetDropdown_Click" HorizontalAlignment="Left"/>
+              </StackPanel>
+            </Expander>
             <CheckBox x:Name="Dragging" Content="Enable shelf dragging"/>
             <TextBlock Text="Position is locked by default. When enabled, drag the shelf board; a click without moving still opens its options. Movement stops at the display work-area edges." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,20"/>
             <TextBlock Text="Horizontal position (left to right)"/>
@@ -164,6 +286,7 @@
             <TextBlock Text="The physical DVD shelf uses the horizontal reference layout." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
           </StackPanel>
         </settings:SettingsPage>
+        </Grid>
         <settings:SettingsPage x:Name="LibraryPage" Header="Library &amp; sources" Visibility="Collapsed">
           <StackPanel>
             <CheckBox x:Name="Installed" Content="Use installed games"/>
@@ -313,6 +436,7 @@
       <Button x:Name="Reset" Content="Reset settings…" Click="Reset_Click" DockPanel.Dock="Left"/>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
         <Button Content="Cancel" IsCancel="True" Margin="0,0,8,0"/>
+        <Button x:Name="Apply" Content="Apply" Click="Apply_Click" Margin="0,0,8,0"/>
         <Button x:Name="Save" Style="{DynamicResource AccentButtonStyle}" Content="Save" IsDefault="True" Click="Save_Click" Padding="16,6"/>
       </StackPanel>
     </DockPanel>

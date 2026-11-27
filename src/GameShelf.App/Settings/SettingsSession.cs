@@ -8,9 +8,47 @@ namespace GameShelf.App.Settings;
 public sealed class SettingsSession(JsonSettingsStore store, ILogonStartup startup)
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private UserSettings? _previewOriginal;
+    public bool IsPreviewing => _previewOriginal is not null;
     public SettingsLoadResult Loaded { get; private set; } = new(new(), false);
     public UserSettings Current => Loaded.Settings;
     public ILogonStartup Startup => startup;
+    public void BeginPreview()
+    {
+        _gate.Wait();
+        try { BeginPreviewCore(); }
+        finally { _gate.Release(); }
+    }
+
+    public async Task BeginPreviewAsync()
+    {
+        await _gate.WaitAsync();
+        try { BeginPreviewCore(); }
+        finally { _gate.Release(); }
+    }
+
+    private void BeginPreviewCore()
+    {
+        if (_previewOriginal is not null) throw new InvalidOperationException("A settings preview is already active.");
+        _previewOriginal = Current;
+    }
+
+    public void Preview(UserSettings settings)
+    {
+        settings.Validate();
+        if (_previewOriginal is null) throw new InvalidOperationException("No settings preview is active.");
+        Loaded = Loaded with { Settings = settings };
+    }
+
+    public UserSettings RollbackPreview(bool keepPreview = false)
+    {
+        if (_previewOriginal is not { } original) return Current;
+        Loaded = Loaded with { Settings = original };
+        if (!keepPreview) _previewOriginal = null;
+        return original;
+    }
+
+    public void EndPreview() => _previewOriginal = null;
     public async Task LoadAsync()
     {
         await _gate.WaitAsync();
@@ -20,28 +58,63 @@ public sealed class SettingsSession(JsonSettingsStore store, ILogonStartup start
 
     public async Task SaveAsync(UserSettings settings, bool updateStartup = true)
     {
+        await SaveCoreAsync(settings, updateStartup, previewSave: false);
+    }
+
+    public async Task SavePreviewAsync(UserSettings settings, bool updateStartup = true)
+    {
+        await SaveCoreAsync(settings, updateStartup, previewSave: true);
+    }
+
+    /// <summary>Applies an update to the latest saved settings while holding the save gate.</summary>
+    public async Task UpdateAsync(Func<UserSettings, UserSettings> update, bool updateStartup = true)
+    {
+        ArgumentNullException.ThrowIfNull(update);
         await _gate.WaitAsync();
         try
         {
-            settings.Validate();
-            if (!Loaded.CanSave) throw new InvalidDataException("Reset the preserved settings before saving.");
-            var previous = updateStartup && startup.IsEnabled;
-            var changed = updateStartup && previous != settings.LaunchAtLogon;
-            if (changed) startup.SetEnabled(settings.LaunchAtLogon);
-            try { await store.SaveAsync(settings); }
-            catch
-            {
-                if (changed)
-                {
-                    try { startup.SetEnabled(previous); }
-                    catch (Exception rollback) when (rollback is not OutOfMemoryException)
-                    { throw new InvalidOperationException("Settings could not be saved and startup could not be restored. Check the Game Shelf entry in Windows Startup apps."); }
-                }
-                throw;
-            }
-            Loaded = new(settings, true);
+            if (IsPreviewing)
+                throw new InvalidOperationException("Save the settings dialog draft through its explicit Save action.");
+            var settings = update(Current);
+            await SaveCoreUnderGateAsync(settings, updateStartup, previewSave: false);
         }
         finally { _gate.Release(); }
+    }
+
+    private async Task SaveCoreAsync(UserSettings settings, bool updateStartup, bool previewSave)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            if (previewSave != IsPreviewing)
+                throw new InvalidOperationException(previewSave
+                    ? "No settings preview is active."
+                    : "Save the settings dialog draft through its explicit Save action.");
+            await SaveCoreUnderGateAsync(settings, updateStartup, previewSave);
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task SaveCoreUnderGateAsync(UserSettings settings, bool updateStartup, bool previewSave)
+    {
+        settings.Validate();
+        if (!Loaded.CanSave) throw new InvalidDataException("Reset the preserved settings before saving.");
+        var previous = updateStartup && startup.IsEnabled;
+        var changed = updateStartup && previous != settings.LaunchAtLogon;
+        if (changed) startup.SetEnabled(settings.LaunchAtLogon);
+        try { await store.SaveAsync(settings); }
+        catch
+        {
+            if (changed)
+            {
+                try { startup.SetEnabled(previous); }
+                catch (Exception rollback) when (rollback is not OutOfMemoryException)
+                { throw new InvalidOperationException("Settings could not be saved and startup could not be restored. Check the Game Shelf entry in Windows Startup apps."); }
+            }
+            throw;
+        }
+        Loaded = new(settings, true);
+        if (previewSave) _previewOriginal = null;
     }
 
     public async Task ResetAsync()

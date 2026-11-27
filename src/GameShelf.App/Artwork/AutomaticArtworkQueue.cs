@@ -19,13 +19,14 @@ public sealed class AutomaticArtworkQueue(ArtworkCache cache, ArtworkConnection 
     private readonly HashSet<string> _scheduled = new(StringComparer.Ordinal);
     private CancellationTokenSource? _batch;
     private Task? _pump;
-    private bool _enabled, _suspended = true, _disposed, _cancelled;
+    private bool _enabled, _suspended = true, _previewPaused, _disposed, _cancelled;
     public event EventHandler? Changed;
     public event EventHandler<ArtworkChangedEventArgs>? ArtworkChanged;
     public IReadOnlyList<ArtworkJobResult> Results => _results.Values.OrderBy(result => result.Title, StringComparer.OrdinalIgnoreCase).ToArray();
     public bool IsRunning => _pump is { IsCompleted: false };
     public string Status => _games.Count == 0 ? "No real games in this library. Choose installed games in Library & sources." :
         $"{(_suspended ? "Paused while the desktop widget is suspended · " : "")}" +
+        $"{(_previewPaused ? "Paused while settings are previewed · " : "")}" +
         string.Join(" · ", new[] { "Queued", "Fetching", "Completed", "Cached", "Needs review", "Failed", "Cancelled" }
             .Select(state => $"{_results.Values.Count(result => result.State == state)} {state.ToLowerInvariant()}"));
 
@@ -59,6 +60,13 @@ public sealed class AutomaticArtworkQueue(ArtworkCache cache, ArtworkConnection 
         if (suspended) _batch?.Cancel(); else Start();
         Changed?.Invoke(this, EventArgs.Empty);
     }
+    public void SetPreviewPaused(bool paused)
+    {
+        if (_disposed || _previewPaused == paused) return;
+        _previewPaused = paused;
+        if (paused) _batch?.Cancel(); else Start();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
     public void Retry()
     {
         _cancelled = false;
@@ -84,21 +92,21 @@ public sealed class AutomaticArtworkQueue(ArtworkCache cache, ArtworkConnection 
     }
     private void Start()
     {
-        if (_disposed || !_enabled || _suspended || _cancelled || IsRunning || _pending.Count == 0) return;
+        if (_disposed || !_enabled || _suspended || _previewPaused || _cancelled || IsRunning || _pending.Count == 0) return;
         _pump = PumpAsync();
     }
     private async Task PumpAsync()
     {
         // Yield before assigning the pump so even an entirely cached batch cannot complete inline.
         await Task.Yield();
-        if (_disposed || !_enabled || _suspended || _cancelled)
+        if (_disposed || !_enabled || _suspended || _previewPaused || _cancelled)
         { _pump = null; Changed?.Invoke(this, EventArgs.Empty); return; }
         using var batch = new CancellationTokenSource(); _batch = batch;
         try { await Task.WhenAll(WorkerAsync(batch.Token), WorkerAsync(batch.Token)); }
         finally
         {
             _batch = null; _pump = null; Changed?.Invoke(this, EventArgs.Empty);
-            if (!_disposed && _enabled && !_suspended && !_cancelled && _pending.Count > 0) Start();
+            if (!_disposed && _enabled && !_suspended && !_previewPaused && !_cancelled && _pending.Count > 0) Start();
         }
     }
     private async Task WorkerAsync(CancellationToken token)

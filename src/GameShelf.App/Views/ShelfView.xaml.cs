@@ -40,6 +40,7 @@ public partial class ShelfView : UserControl
     private ScrollContentPresenter? _interactiveViewport;
     private ScrollBar? _interactiveScrollbar;
     private readonly HashSet<FrameworkElement> _interactiveVisuals = [];
+    private int? _unfilteredVisibleCount;
     private static readonly DependencyPropertyDescriptor ViewportTemplateDescriptor =
         DependencyPropertyDescriptor.FromProperty(Control.TemplateProperty, typeof(ScrollViewer));
 
@@ -47,6 +48,7 @@ public partial class ShelfView : UserControl
     {
         InitializeComponent();
         UpdateGeometry();
+        LayoutUpdated += UpdateNoResultsArea;
         SizeChanged += InteractiveVisual_SizeChanged;
         ShelfRow.SizeChanged += InteractiveVisual_SizeChanged;
         MenuPresenter.SizeChanged += InteractiveVisual_SizeChanged;
@@ -72,9 +74,18 @@ public partial class ShelfView : UserControl
         Unloaded += (_, _) => { _pointerCheck.Stop(); ClearLaunchFeedback(false); if (_actions is not null) _actions.IsOpen = false; };
     }
 
+    public event EventHandler? ClearFiltersRequested;
+    public void SetNoResults(bool visible)
+    {
+        NoResults.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        InvalidateInteractiveBounds();
+    }
+    private void ClearFilters_Click(object sender, RoutedEventArgs e) => ClearFiltersRequested?.Invoke(this, EventArgs.Empty);
+
     public event EventHandler<GameEntry>? CaseInvoked;
     public event EventHandler<GameActionRequest>? GameActionRequested;
     public bool CanEditGames { get; set; }
+    public bool IsFilterActive { get; set; }
     internal bool IsSuspended { get; private set; }
     internal bool IsPointerTracking => _pointerCheck.IsEnabled;
     internal bool IsWatchingOutsideClicks => _outsideClick?.IsActive == true;
@@ -87,7 +98,16 @@ public partial class ShelfView : UserControl
     /// so hover never needs the scrollbar when the work area is wide enough. Never narrower than the
     /// original 1040-DIP shelf; hosts clamp it to the work area, where the scrollbar remains the overflow path.
     /// </summary>
-    public double PreferredWidth => CalculatePreferredWidth(Cases.Items.Count, ItemScale, Menu?.Appearance);
+    public double PreferredWidth => CalculatePreferredWidth(_unfilteredVisibleCount ?? Cases.Items.Count, ItemScale, Menu?.Appearance);
+
+    /// <summary>Sets the visible unfiltered count used for stable host/board geometry.</summary>
+    public void SetUnfilteredVisibleCount(int count)
+    {
+        if (count < 0) throw new ArgumentOutOfRangeException(nameof(count));
+        if (_unfilteredVisibleCount == count) return;
+        _unfilteredVisibleCount = count;
+        UpdateGeometry();
+    }
 
     internal static double CalculatePreferredWidth(int caseCount, double itemScale, ShelfBoardAppearance? board)
     {
@@ -162,7 +182,7 @@ public partial class ShelfView : UserControl
     {
         var board = Menu?.Appearance;
         var boardHeight = board?.Height ?? 0;
-        MenuPresenter.Width = board is null ? double.NaN : BoardWidth(Cases.Items.Count, board);
+        MenuPresenter.Width = board is null ? double.NaN : BoardWidth(_unfilteredVisibleCount ?? Cases.Items.Count, board);
         // Keep the case headroom, viewport padding and scrollbar usable at every item and board size.
         Height = (ShelfMetrics.RowHeight + boardHeight) * ItemScale + ShelfMetrics.ViewHeight - ShelfMetrics.RowHeight;
         var size = new Size(PreferredWidth, Height);
@@ -209,6 +229,13 @@ public partial class ShelfView : UserControl
             menuBounds.Intersect(viewport);
             if (!menuBounds.IsEmpty && menuBounds.Width > 0 && menuBounds.Height > 0) bounds.Add(menuBounds);
         }
+        if (NoResults.IsVisible)
+        {
+            var rect = NoResults.TransformToAncestor(this).TransformBounds(new Rect(NoResults.RenderSize));
+            rect.Intersect(viewport);
+            rect.Intersect(NoResultsArea.TransformToAncestor(this).TransformBounds(new Rect(NoResultsArea.RenderSize)));
+            if (!rect.IsEmpty && rect.Width > 0 && rect.Height > 0) bounds.Add(rect);
+        }
         foreach (var gameCase in _interactiveCases ?? [])
         {
             if (!gameCase.IsVisible) continue;
@@ -220,6 +247,24 @@ public partial class ShelfView : UserControl
         if (scrollbar is { IsVisible: true, ActualHeight: > 0, ActualWidth: > 0 })
             bounds.Add(scrollbar.TransformToAncestor(this).TransformBounds(new Rect(scrollbar.RenderSize)));
         return bounds;
+    }
+
+    private void UpdateNoResultsArea(object? sender, EventArgs e)
+    {
+        var presenter = FindDescendant<ScrollContentPresenter>(Viewport);
+        if (presenter is null || MenuPresenter.RenderSize.Height <= 0) return;
+        var viewport = presenter.TransformToAncestor(this).TransformBounds(new Rect(presenter.RenderSize));
+        var board = MenuPresenter.TransformToAncestor(this).TransformBounds(new Rect(MenuPresenter.RenderSize));
+        var height = ShelfMetrics.CaseHeight * ItemScale;
+        var left = viewport.Left;
+        var top = board.Top - height;
+        if (Canvas.GetLeft(NoResultsArea) == left && Canvas.GetTop(NoResultsArea) == top
+            && NoResultsArea.Width == viewport.Width && NoResultsArea.Height == height) return;
+        Canvas.SetLeft(NoResultsArea, left);
+        Canvas.SetTop(NoResultsArea, top);
+        NoResultsArea.Width = viewport.Width;
+        NoResultsArea.Height = height;
+        InvalidateInteractiveBounds();
     }
 
     private void InvalidateInteractiveBounds() => InteractiveBoundsInvalidated?.Invoke(this, EventArgs.Empty);
@@ -262,6 +307,7 @@ public partial class ShelfView : UserControl
         Track(_interactiveViewport);
         Track(_interactiveScrollbar);
         Track(Menu);
+        Track(NoResults);
         foreach (var gameCase in _interactiveCases) Track(gameCase);
 
         void Track(FrameworkElement? visual)
@@ -499,10 +545,11 @@ public partial class ShelfView : UserControl
         Add("Play", () => CaseInvoked?.Invoke(this, game));
         Add("Edit metadata…", () => Request(GameAction.EditMetadata), CanEditGames);
         Add("Artwork…", () => Request(GameAction.Artwork));
+        Add("Toggle favorite", () => Request(GameAction.ToggleFavorite), CanEditGames);
         menu.Items.Add(new Separator());
         var index = Cases.Items.Cast<GameCasePresentation>().ToList().FindIndex(item => item.Game.Id == game.Id);
-        Add("Move left", () => Request(GameAction.MoveLeft), CanEditGames && index > 0);
-        Add("Move right", () => Request(GameAction.MoveRight), CanEditGames && index < Cases.Items.Count - 1);
+        Add("Move left", () => Request(GameAction.MoveLeft), CanEditGames && !IsFilterActive && index > 0);
+        Add("Move right", () => Request(GameAction.MoveRight), CanEditGames && !IsFilterActive && index < Cases.Items.Count - 1);
         menu.Items.Add(new Separator());
         Add("Remove from shelf", () => Request(GameAction.Remove), CanEditGames);
         menu.Closed += (_, _) =>

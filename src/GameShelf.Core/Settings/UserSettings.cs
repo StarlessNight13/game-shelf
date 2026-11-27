@@ -44,6 +44,7 @@ public sealed record UserSettings
     public double DropdownFontSize { get; init; } = DefaultDropdownFontSize;
     public LayoutMode Layout { get; init; } = LayoutMode.Shelf;
     public BubbleAppearance BubbleAppearance { get; init; } = BubbleAppearance.Circle;
+    public BoardWidgetSettings BoardWidgets { get; init; } = new();
     public double BubbleHorizontalPosition { get; init; } = 1;
     public double BubbleVerticalPosition { get; init; } = 0;
     public bool LaunchAtLogon { get; init; }
@@ -83,6 +84,8 @@ public sealed record UserSettings
                 throw new InvalidDataException("Invalid metadata preferences.");
             metadata.Validate();
         }
+        BoardWidgets?.Validate();
+        if (BoardWidgets is null) throw new InvalidDataException("Invalid board widget preferences.");
     }
 
     /// <summary>#RRGGBB or #AARRGGBB.</summary>

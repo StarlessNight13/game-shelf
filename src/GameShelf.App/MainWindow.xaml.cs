@@ -13,6 +13,7 @@ using GameShelf.App.Hosting;
 using GameShelf.App.Launching;
 using GameShelf.App.Views;
 using GameShelf.Core.Catalog;
+using GameShelf.Core.LibraryFiltering;
 using GameShelf.Core.Discovery;
 using GameShelf.Core.Settings;
 using GameShelf.App.Settings;
@@ -25,6 +26,8 @@ namespace GameShelf.App;
 public partial class MainWindow : Window
 {
     private IReadOnlyList<GameEntry> _games = [];
+    private (Window Window, TextBox Query, ComboBox Provider)? _filterPanel;
+    private bool ShelfFilterActive => _shelfTitleQuery is not null || _shelfProvider != LibraryProviderFilter.All || _shelfFavoritesOnly;
     private LibraryController? _library;
     private GameLibrarySnapshot? _displayedSnapshot;
     private GameLibrarySnapshot? _artworkSnapshot;
@@ -49,6 +52,7 @@ public partial class MainWindow : Window
     private readonly SettingsSession? _settings = (Application.Current as App)?.Settings;
     private TrayController? _tray;
     private SettingsWindow? _settingsWindow;
+    private bool _openingSettings;
     private MetadataWindow? _metadataWindow;
     private bool _savingGame;
     private HwndSource? _windowSource;
@@ -63,7 +67,54 @@ public partial class MainWindow : Window
     private bool _previewBubbleDragging;
     private double _previewBubbleDragStartLeft, _previewBubbleDragStartTop;
     private string? _boardWarning;
+    private string? _shelfTitleQuery;
+    private LibraryProviderFilter _shelfProvider = LibraryProviderFilter.All;
+    private bool _shelfFavoritesOnly;
     private UserSettings Preferences => _settings?.Current ?? new();
+
+    /// <summary>Raised after Shelf filter state is applied, with visible and matching counts.</summary>
+    public event Action<LibraryFilterResult>? ShelfFilterChanged;
+
+    /// <summary>Sets transient Shelf-only title/provider/favorites filters.</summary>
+    public void SetShelfFilter(string? titleQuery = null, LibraryProviderFilter provider = LibraryProviderFilter.All,
+        bool favoritesOnly = false)
+    {
+        if (!Enum.IsDefined(provider)) throw new ArgumentOutOfRangeException(nameof(provider));
+        _shelfTitleQuery = string.IsNullOrWhiteSpace(titleQuery) ? null : titleQuery.Trim();
+        _shelfProvider = provider;
+        _shelfFavoritesOnly = favoritesOnly;
+        RefreshShelfFilter();
+    }
+
+    /// <summary>Clears all transient Shelf-only filters.</summary>
+    public void ClearShelfFilters() => SetShelfFilter();
+
+    public LibraryFilterResult GetShelfFilterCounts() => CalculateShelfFilter();
+
+    private LibraryFilterResult CalculateShelfFilter() => LibraryFilter.Apply(_games,
+        new HashSet<string>(StringComparer.Ordinal),
+        Preferences.BoardWidgets.FavoriteIds.ToHashSet(StringComparer.Ordinal),
+        _shelfTitleQuery, _shelfProvider, _shelfFavoritesOnly);
+
+    private void RefreshShelfFilter()
+    {
+        var result = CalculateShelfFilter();
+        Menu.UpdateGameCounts(result.VisibleCount, result.MatchingCount, ShelfFilterActive);
+        var artworkDirectory = (Application.Current as App)?.SampleArtworkDirectory;
+        ApplyShelfFilter(Shelf, result, artworkDirectory);
+        if (_desktopShelf?.TryGetTarget(out var desktopShelf) == true)
+            ApplyShelfFilter(desktopShelf, result, artworkDirectory);
+        ShelfFilterChanged?.Invoke(result);
+        UpdateEmptyState();
+    }
+
+    private void ApplyShelfFilter(ShelfView view, LibraryFilterResult result, string? artworkDirectory)
+    {
+        view.IsFilterActive = ShelfFilterActive;
+        view.SetNoResults(view.IsFilterActive && result.MatchingCount == 0);
+        view.SetUnfilteredVisibleCount(result.VisibleCount);
+        view.SetGames(result.Games, artworkDirectory, _cachedArtwork);
+    }
 
     public MainWindow()
     {
@@ -87,14 +138,17 @@ public partial class MainWindow : Window
         _artworkConnection = new(_artworkKeys, new SteamGridDbClient(_artworkHttp, _artworkKeys.Read));
         _artworkRefresh = new(_artworkCache.LoadAsync, ApplyArtwork);
         _automaticArtwork = new(_artworkCache, _artworkConnection);
-        _artworkConnection.Changed += (_, _) => _automaticArtwork.SetEnabled(Preferences.AutomaticArtwork && _artworkConnection.CanRequest);
+        _artworkConnection.Changed += (_, _) => UpdateAutomaticArtwork();
         _automaticArtwork.ArtworkChanged += Artwork_Changed;
-        _automaticArtwork.SetEnabled(Preferences.AutomaticArtwork && _artworkConnection.CanRequest);
+        UpdateAutomaticArtwork();
         Root.Children.Remove(MenuContent);
         Root.Children.Remove(Menu);
         Menu.MenuContent = MenuContent;
+        Menu.WidgetCommand += BoardWidgetCommand;
+        Menu.UpdateGameCounts(_games.Count, CalculateShelfFilter().MatchingCount, false);
         ApplyBoardAppearance();
         Shelf.Menu = Menu;
+        Shelf.ClearFiltersRequested += (_, _) => ClearShelfFilters();
         Shelf.PreferredSizeChanged += Shelf_PreferredSizeChanged;
         // The shelf board is the movement handle; a press without movement opens its dropdown.
         _drag = new(Menu, () => _host?.Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice)?.WorkArea)
@@ -102,7 +156,7 @@ public partial class MainWindow : Window
         Closed += (_, _) => _drag.Dispose();
         Loaded += MainWindow_Loaded;
         Closing += (_, e) => { if (_settingsWindow?.IsSaving == true || _metadataWindow?.IsSaving == true || _savingGame) e.Cancel = true; };
-        Closed += (_, _) => { _closing = true; _launchLifetime.Cancel(); _settingsWindow?.Close(); _metadataWindow?.Close(); _artworkWindow?.Close(); _artworkRefresh.Dispose(); _automaticArtwork.Dispose(); _artworkConnection.Dispose(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); _tray?.Dispose(); _windowSource?.RemoveHook(WindowMessage); };
+        Closed += (_, _) => { _closing = true; CloseShelfFilterPanel(); _launchLifetime.Cancel(); _settingsWindow?.Close(); _metadataWindow?.Close(); _artworkWindow?.Close(); _artworkRefresh.Dispose(); _automaticArtwork.Dispose(); _artworkConnection.Dispose(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); _tray?.Dispose(); _windowSource?.RemoveHook(WindowMessage); };
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -183,6 +237,7 @@ public partial class MainWindow : Window
         _lastHost = _host;
         _hasLastHostDesktopMode = true;
         _lastHostDesktopMode = desktop;
+        if (hostChanged || modeChanged || waitingForDesktop || _host.IsSuspended) CloseShelfFilterPanel();
         if (hostChanged || modeChanged || waitingForDesktop || _host.IsAttaching || _host.IsSuspended || (!desktop && (_previewBubble?.IsSuspended ?? false)))
         {
             _bubbleDragging = false;
@@ -258,6 +313,7 @@ public partial class MainWindow : Window
     private async Task ChangeModeAsync(DesktopHostMode mode)
     {
         if (_host is null) return;
+        CloseShelfFilterPanel();
         await _host.SetModeAsync(mode, _monitorDevice);
     }
 
@@ -284,10 +340,8 @@ public partial class MainWindow : Window
         {
             _displayedSnapshot = _library.Snapshot;
             _games = Preferences.Project(_library.Snapshot.Games);
+            RefreshShelfFilter();
             var artwork = (Application.Current as App)?.SampleArtworkDirectory;
-            Shelf.SetGames(_games, artwork, _cachedArtwork);
-            if (_desktopShelf?.TryGetTarget(out var desktopShelf) == true && desktopShelf.IsLoaded)
-                desktopShelf.SetGames(_games, artwork, _cachedArtwork);
             if (_previewBubble is not null)
                 _previewBubble.SetGames(_games, artwork, _cachedArtwork);
             if (_desktopBubble?.TryGetTarget(out var desktopBubble) == true && desktopBubble.IsLoaded)
@@ -391,14 +445,47 @@ public partial class MainWindow : Window
 
     private void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings();
     private void OpenSettings() => OpenSettings(false);
-    private void OpenSettings(bool artworkPage)
+    private async void OpenSettings(bool artworkPage, bool showControls = true)
     {
-        ShowControls();
-        if (_settings is null || _initializing || _settingsWindow is not null || _artworkWindow is not null || _metadataWindow is not null || _launching) return;
-        _settingsWindow = new SettingsWindow(_settings, (_library?.Snapshot.Games ?? []).Select(Preferences.ApplyMetadata).ToArray(), _host?.Monitors ?? [], ApplyPreferencesAsync,
-            _artworkConnection, _automaticArtwork, id => OpenArtwork(id), DescribeSources(), artworkPage) { Owner = this };
-        try { _settingsWindow.ShowDialog(); }
-        finally { _settingsWindow = null; }
+        CloseShelfFilterPanel();
+        if (showControls) ShowControls();
+        else Menu.Dismiss();
+        if (_settings is null || _initializing || _openingSettings || _settingsWindow is not null || _artworkWindow is not null || _metadataWindow is not null || _launching) return;
+        _openingSettings = true;
+        var previewStarted = false;
+        try
+        {
+            await _settings.BeginPreviewAsync();
+            previewStarted = true;
+            UpdateAutomaticArtwork();
+            if (_closing) { _settings.EndPreview(); UpdateAutomaticArtwork(); return; }
+            var rollbackRuntime = Preferences with
+            {
+                InstalledLibrary = _library?.UsesInstalledLibrary ?? Preferences.InstalledLibrary,
+                DesktopMode = _host?.Mode == DesktopHostMode.Desktop,
+                Layout = _layoutMode,
+                MonitorDevice = _monitorDevice,
+                HorizontalPosition = _host is WindowsDesktopHost placementHost ? placementHost.HorizontalPosition : Preferences.HorizontalPosition,
+                BottomOffset = _host is WindowsDesktopHost offsetHost ? offsetHost.BottomOffset : Preferences.BottomOffset
+            };
+            async Task RestoreRuntimeAsync(UserSettings persisted)
+            {
+                _settings.Preview(rollbackRuntime);
+                try { await ApplyPreferencesAsync(); }
+                finally { _settings.Preview(persisted); }
+            }
+            _settingsWindow = new SettingsWindow(_settings, (_library?.Snapshot.Games ?? []).Select(Preferences.ApplyMetadata).ToArray(), _host?.Monitors ?? [], ApplyPreferencesAsync,
+                _artworkConnection, _automaticArtwork, id => OpenArtwork(id), DescribeSources(), artworkPage, UpdateAutomaticArtwork, previewStarted: true,
+                rollbackApplied: RestoreRuntimeAsync) { Owner = this };
+            try { _settingsWindow.ShowDialog(); }
+            finally { _settingsWindow = null; }
+        }
+        catch (InvalidOperationException exception)
+        {
+            if (previewStarted && _settingsWindow is null && _settings.IsPreviewing) { _settings.EndPreview(); UpdateAutomaticArtwork(); }
+            _settingsStatus = exception.Message; UpdateStatus();
+        }
+        finally { _openingSettings = false; }
     }
 
     private async Task ApplyPreferencesAsync()
@@ -408,6 +495,7 @@ public partial class MainWindow : Window
         var newLayout = EffectiveLayout(Preferences.Layout, out var unsupportedLayout);
         if (unsupportedLayout) _settingsStatus = (_settingsStatus is null ? "" : _settingsStatus + " · ") + "Saved layout is planned and currently unavailable; showing Shelf.";
         var layoutChanged = newLayout != _layoutMode;
+        if (layoutChanged) CloseShelfFilterPanel();
         _layoutMode = newLayout;
         _drag.IsEnabled = Preferences.EnableShelfDragging;
         ApplyBoardAppearance();
@@ -415,7 +503,7 @@ public partial class MainWindow : Window
         if (_previewBubble is not null) _previewBubble.Appearance = Preferences.BubbleAppearance;
         if (_desktopBubble?.TryGetTarget(out var appearanceBubble) == true) appearanceBubble.Appearance = Preferences.BubbleAppearance;
         _monitorDevice = _host.Monitors.FirstOrDefault(m => m.DeviceName == Preferences.MonitorDevice)?.DeviceName ?? _host.Monitors.FirstOrDefault()?.DeviceName;
-        _automaticArtwork.SetEnabled(Preferences.AutomaticArtwork && _artworkConnection.CanRequest);
+        UpdateAutomaticArtwork();
         _displayedSnapshot = null;
 
         if (layoutChanged)
@@ -443,20 +531,30 @@ public partial class MainWindow : Window
 
     private async Task SaveRuntimePreferencesAsync(bool library = false, bool mode = false, bool monitor = false)
     {
-        if (_initializing || _closing || _settings is null || !_settings.Loaded.CanSave) return;
+        if (_initializing || _closing || _settings is null || _settings.IsPreviewing || !_settings.Loaded.CanSave) return;
         try
         {
-            await _settings.SaveAsync(Preferences with
+            var installedLibrary = _library?.UsesInstalledLibrary == true;
+            var desktopMode = _host?.Mode == DesktopHostMode.Desktop;
+            var monitorDevice = _monitorDevice;
+            await _settings.UpdateAsync(current => current with
             {
-                InstalledLibrary = library ? _library?.UsesInstalledLibrary == true : Preferences.InstalledLibrary,
-                DesktopMode = mode ? _host?.Mode == DesktopHostMode.Desktop : Preferences.DesktopMode,
-                MonitorDevice = monitor ? _monitorDevice : Preferences.MonitorDevice
+                InstalledLibrary = library ? installedLibrary : current.InstalledLibrary,
+                DesktopMode = mode ? desktopMode : current.DesktopMode,
+                MonitorDevice = monitor ? monitorDevice : current.MonitorDevice
             }, updateStartup: false);
             _settingsStatus = null;
         }
         catch (Exception exception) when (JsonSettingsStore.IsStorageError(exception) || exception is InvalidOperationException)
         { _settingsStatus = "Preferences could not be saved; previous settings retained"; }
         UpdateStatus();
+    }
+
+    private void UpdateAutomaticArtwork()
+    {
+        var previewing = _settings?.IsPreviewing == true;
+        if (!previewing) _automaticArtwork.SetEnabled(Preferences.AutomaticArtwork && _artworkConnection.CanRequest);
+        _automaticArtwork.SetPreviewPaused(previewing);
     }
 
     private string DescribeSources() => _library is null ? "Library not loaded." : string.Join("\n\n", _library.Snapshot.Providers.Select(provider =>
@@ -482,6 +580,12 @@ public partial class MainWindow : Window
 
     private void Window_KeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && (_filterPanel is not null || e.IsRepeat))
+        {
+            e.Handled = true;
+            CloseShelfFilterPanel();
+            return;
+        }
         if (_layoutMode == LayoutMode.ActionBubble)
         {
             var bubble = _host?.Mode == DesktopHostMode.Desktop
@@ -559,6 +663,7 @@ public partial class MainWindow : Window
     {
         var allGames = (_library?.Snapshot.Games ?? _games).Select(Preferences.ApplyMetadata).ToArray();
         if (allGames.Length == 0 || _artworkWindow is not null || _metadataWindow is not null) return;
+        CloseShelfFilterPanel();
         _artworkWindow = new ArtworkWindow(allGames, _artworkCache, _artworkConnection, gameId) { Owner = (Window?)_settingsWindow ?? this };
         _artworkWindow.ArtworkChanged += Artwork_Changed;
         var settingsRequested = false;
@@ -580,38 +685,153 @@ public partial class MainWindow : Window
         if (original is null) return;
         if (request.Action == GameAction.Artwork) { OpenArtwork(original.Id); return; }
         if (_settings?.Loaded.CanSave != true) return;
+        if (request.Action == GameAction.ToggleFavorite)
+        {
+            _savingGame = true;
+            try
+            {
+                await _settings.UpdateAsync(current =>
+                {
+                    var ids = current.BoardWidgets.FavoriteIds.ToHashSet(StringComparer.Ordinal);
+                    if (!ids.Add(original.Id)) ids.Remove(original.Id);
+                    return current with { BoardWidgets = current.BoardWidgets with { FavoriteIds = ids.ToArray() } };
+                }, updateStartup: false);
+                RefreshShelfFilter();
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            { FluentDialog.Show(this, "The favorite could not be saved. Previous choices were retained; check access to the settings folder.", "Could not update favorite"); }
+            finally { _savingGame = false; Library_StateChanged(this, EventArgs.Empty); }
+            return;
+        }
         if (request.Action == GameAction.EditMetadata)
         {
+            CloseShelfFilterPanel();
             _metadataWindow = new MetadataWindow(_settings, original, ReprojectGames) { Owner = this };
             try { _metadataWindow.ShowDialog(); }
             finally { _metadataWindow = null; }
             return;
         }
-        var updated = Preferences;
-        if (request.Action == GameAction.Remove)
-            updated = updated with { HiddenGames = updated.HiddenGames.Append(original.Id).Distinct(StringComparer.Ordinal).ToArray() };
-        else
+        string? neighborId = null;
+        if (request.Action != GameAction.Remove)
         {
+            if (_layoutMode == LayoutMode.Shelf && ShelfFilterActive) return;
             var visible = _games.Select(game => game.Id).ToList();
             var index = visible.IndexOf(original.Id);
             var neighbor = index + (request.Action == GameAction.MoveLeft ? -1 : 1);
             if (index < 0 || neighbor < 0 || neighbor >= visible.Count) return;
-            var order = updated.GameOrder.Concat(_library.Snapshot.Games.Select(game => game.Id)).Distinct(StringComparer.Ordinal).ToArray();
-            var left = Array.IndexOf(order, original.Id);
-            var right = Array.IndexOf(order, visible[neighbor]);
-            (order[left], order[right]) = (order[right], order[left]);
-            updated = updated with { GameOrder = order };
+            neighborId = visible[neighbor];
         }
+        var libraryIds = _library.Snapshot.Games.Select(game => game.Id).ToArray();
         _savingGame = true;
         try
         {
-            await _settings.SaveAsync(updated, updateStartup: false);
+            await _settings.UpdateAsync(current =>
+            {
+                if (request.Action == GameAction.Remove)
+                    return current with { HiddenGames = current.HiddenGames.Append(original.Id).Distinct(StringComparer.Ordinal).ToArray() };
+                var order = current.GameOrder.Concat(libraryIds).Distinct(StringComparer.Ordinal).ToArray();
+                var left = Array.IndexOf(order, original.Id);
+                var right = Array.IndexOf(order, neighborId);
+                (order[left], order[right]) = (order[right], order[left]);
+                return current with { GameOrder = order };
+            }, updateStartup: false);
             _launchStatus = request.Action == GameAction.Remove ? "Removed from shelf. Restore it in Settings." : "Case order saved";
             ReprojectGames();
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         { FluentDialog.Show(this, "The change could not be saved. Previous choices were retained; check access to the settings folder.", "Could not update game"); }
         finally { _savingGame = false; Library_StateChanged(this, EventArgs.Empty); }
+    }
+
+    private void BoardWidgetCommand(object? sender, BoardWidgetCommandEventArgs e)
+    {
+        switch (e.Kind)
+        {
+            case BoardWidgetKind.Settings: OpenSettings(artworkPage: false, showControls: false); break;
+            case BoardWidgetKind.Menu: Menu.Open(); break;
+            case BoardWidgetKind.Favorites:
+                SetShelfFilter(_shelfTitleQuery, _shelfProvider, !_shelfFavoritesOnly);
+                break;
+            case BoardWidgetKind.GameCount:
+            case BoardWidgetKind.Search:
+            case BoardWidgetKind.SourceFilter:
+                ShowShelfFilterPanel(e.Kind);
+                break;
+        }
+    }
+
+    private void ShowShelfFilterPanel(BoardWidgetKind focus)
+    {
+        if (_layoutMode != LayoutMode.Shelf || _closing || _initializing || _openingSettings || _launching
+            || _host?.IsAttaching == true || _host?.IsSuspended == true
+            || _settingsWindow is not null || _artworkWindow is not null || _metadataWindow is not null) return;
+        Menu.Dismiss();
+        var panel = _filterPanel ??= CreateShelfFilterPanel();
+        Control target = focus == BoardWidgetKind.SourceFilter ? panel.Provider : panel.Query;
+        FocusManager.SetFocusedElement(panel.Window, target);
+        if (panel.Window.IsVisible) panel.Window.Activate();
+        else panel.Window.Show();
+        target.Focus();
+    }
+
+    private void CloseShelfFilterPanel() => _filterPanel?.Window.Close();
+
+    private (Window Window, TextBox Query, ComboBox Provider) CreateShelfFilterPanel()
+    {
+        var panel = new Window { Owner = this, Title = "Filter games", Width = 340, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, WindowStyle = WindowStyle.ToolWindow,
+            ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false };
+        var query = new TextBox { Text = _shelfTitleQuery ?? "", Margin = new Thickness(0, 0, 0, 8) };
+        var source = new ComboBox { ItemsSource = Enum.GetValues<LibraryProviderFilter>(), SelectedItem = _shelfProvider, Margin = new Thickness(0, 0, 0, 8) };
+        var favorite = new CheckBox { Content = "Favorites only", IsChecked = _shelfFavoritesOnly, Margin = new Thickness(0, 0, 0, 8) };
+        var count = new TextBlock { Margin = new Thickness(0, 0, 0, 8) };
+        var syncing = false;
+        void Apply()
+        {
+            if (syncing) return;
+            syncing = true;
+            try { SetShelfFilter(query.Text, (LibraryProviderFilter)(source.SelectedItem ?? LibraryProviderFilter.All), favorite.IsChecked == true); }
+            finally { syncing = false; }
+        }
+        query.TextChanged += (_, _) => Apply();
+        source.SelectionChanged += (_, _) => Apply();
+        favorite.Checked += (_, _) => Apply();
+        favorite.Unchecked += (_, _) => Apply();
+        var clear = new Button { Content = "Clear filters", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
+        clear.Click += (_, _) => ClearShelfFilters();
+        var stack = new StackPanel { Margin = new Thickness(16) };
+        stack.Children.Add(new Label { Content = "Search title", Target = query });
+        stack.Children.Add(query);
+        stack.Children.Add(new Label { Content = "Provider", Target = source });
+        stack.Children.Add(source);
+        stack.Children.Add(favorite);
+        stack.Children.Add(count);
+        stack.Children.Add(clear);
+        void Sync(LibraryFilterResult result)
+        {
+            count.Text = $"Showing {result.MatchingCount} of {result.VisibleCount} games";
+            if (syncing) return;
+            syncing = true;
+            try
+            {
+                var title = _shelfTitleQuery ?? "";
+                if (query.Text != title) query.Text = title;
+                if (!Equals(source.SelectedItem, _shelfProvider)) source.SelectedItem = _shelfProvider;
+                if (favorite.IsChecked != _shelfFavoritesOnly) favorite.IsChecked = _shelfFavoritesOnly;
+            }
+            finally { syncing = false; }
+        }
+        ShelfFilterChanged += Sync;
+        panel.Closed += (_, _) => { ShelfFilterChanged -= Sync; _filterPanel = null; };
+        panel.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape || source.IsDropDownOpen) return;
+            e.Handled = true;
+            if (!e.IsRepeat) panel.Close();
+        };
+        panel.Content = stack;
+        Sync(GetShelfFilterCounts());
+        return (panel, query, source);
     }
 
     private void ReprojectGames()
@@ -679,7 +899,8 @@ public partial class MainWindow : Window
         var shelfHost = new WindowsDesktopHost(() =>
         {
             var view = new ShelfView { CanEditGames = _settings?.Loaded.CanSave == true, ItemScale = Preferences.ShelfItemScale };
-            view.SetGames(_games, artworkDirectory, _cachedArtwork);
+            view.ClearFiltersRequested += (_, _) => ClearShelfFilters();
+            ApplyShelfFilter(view, CalculateShelfFilter(), artworkDirectory);
             view.CaseInvoked += Shelf_CaseInvoked;
             view.GameActionRequested += Shelf_GameActionRequested;
             view.KeyDown += Window_KeyDown;
@@ -829,14 +1050,15 @@ public partial class MainWindow : Window
 
     private async Task PersistBubbleAnchorAsync(double horizontal, double vertical)
     {
-        if (_closing || _settings is null || !_settings.Loaded.CanSave) return;
+        if (_closing || _settings is null || _settings.IsPreviewing || !_settings.Loaded.CanSave) return;
         try
         {
-            await _settings.SaveAsync(Preferences with
+            var layout = _layoutMode;
+            await _settings.UpdateAsync(current => current with
             {
                 BubbleHorizontalPosition = horizontal,
                 BubbleVerticalPosition = vertical,
-                Layout = _layoutMode
+                Layout = layout
             }, updateStartup: false);
         }
         catch (Exception exception) when (JsonSettingsStore.IsStorageError(exception) || exception is InvalidOperationException)

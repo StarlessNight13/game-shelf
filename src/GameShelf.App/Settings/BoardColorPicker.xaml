@@ -1,0 +1,57 @@
+<Window x:Class="GameShelf.App.Settings.BoardColorPicker" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Choose a color" Width="420" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource ApplicationBackgroundBrush}" Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+  <Window.Resources>
+    <Style x:Key="Channel" TargetType="Slider" BasedOn="{StaticResource {x:Type Slider}}">
+      <Setter Property="Maximum" Value="255"/>
+      <Setter Property="TickFrequency" Value="1"/>
+      <Setter Property="IsSnapToTickEnabled" Value="True"/>
+      <Setter Property="AutoToolTipPlacement" Value="TopLeft"/>
+      <Setter Property="Margin" Value="0,6,0,10"/>
+    </Style>
+    <DrawingBrush x:Key="TransparencyPattern" TileMode="Tile" Viewport="0,0,16,16" ViewportUnits="Absolute">
+      <DrawingBrush.Drawing>
+        <DrawingGroup>
+          <GeometryDrawing Brush="#AAAAAA" Geometry="M0,0 H16 V16 H0 Z"/>
+          <GeometryDrawing Brush="#707070" Geometry="M0,0 H8 V8 H0 Z M8,8 H16 V16 H8 Z"/>
+        </DrawingGroup>
+      </DrawingBrush.Drawing>
+    </DrawingBrush>
+  </Window.Resources>
+  <StackPanel Margin="20">
+    <Border Height="48" BorderThickness="1" BorderBrush="{DynamicResource TextFillColorSecondaryBrush}"
+            Background="{StaticResource TransparencyPattern}" Margin="0,0,0,12">
+      <Border x:Name="ColorSample" AutomationProperties.Name="Selected color preview"/>
+    </Border>
+    <DockPanel>
+      <TextBlock Text="Red"/>
+      <TextBlock Text="{Binding ElementName=Red, Path=Value, StringFormat={}{0:0}}" HorizontalAlignment="Right"/>
+    </DockPanel>
+    <Slider x:Name="Red" Style="{StaticResource Channel}" AutomationProperties.Name="Red"/>
+    <DockPanel>
+      <TextBlock Text="Green"/>
+      <TextBlock Text="{Binding ElementName=Green, Path=Value, StringFormat={}{0:0}}" HorizontalAlignment="Right"/>
+    </DockPanel>
+    <Slider x:Name="Green" Style="{StaticResource Channel}" AutomationProperties.Name="Green"/>
+    <DockPanel>
+      <TextBlock Text="Blue"/>
+      <TextBlock Text="{Binding ElementName=Blue, Path=Value, StringFormat={}{0:0}}" HorizontalAlignment="Right"/>
+    </DockPanel>
+    <Slider x:Name="Blue" Style="{StaticResource Channel}" AutomationProperties.Name="Blue"/>
+    <DockPanel>
+      <TextBlock Text="Alpha (opacity)"/>
+      <TextBlock Text="{Binding ElementName=Alpha, Path=Value, StringFormat={}{0:0}}" HorizontalAlignment="Right"/>
+    </DockPanel>
+    <Slider x:Name="Alpha" Style="{StaticResource Channel}" AutomationProperties.Name="Alpha opacity"/>
+    <TextBlock Text="Hex color (#RRGGBB or #AARRGGBB)" Margin="0,0,0,4"/>
+    <TextBox x:Name="Hex" MaxLength="9" AutomationProperties.Name="Hex color" Margin="0,0,0,12"/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+      <Button Content="Cancel" IsCancel="True" Padding="12,6" Margin="0,0,8,0"/>
+      <Button x:Name="UseColor" Content="Use color" IsDefault="True" Style="{DynamicResource AccentButtonStyle}"
+              Padding="12,6" Click="UseColor_Click"/>
+    </StackPanel>
+  </StackPanel>
+</Window>

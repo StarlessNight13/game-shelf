@@ -32,6 +32,9 @@ Require(defaults.BubbleAppearance == BubbleAppearance.Circle, "Default bubble ap
 Require((int)BubbleAppearance.Circle == 0 && (int)BubbleAppearance.Hexagon == 1, "Appearance persistence values changed.");
 Require(defaults.Layout == LayoutMode.Shelf, "Default layout must be Shelf.");
 Require(defaults.BubbleHorizontalPosition == 1 && defaults.BubbleVerticalPosition == 0, "Default bubble placement must be (1,0).");
+Require(defaults.BoardWidgets.Widgets.Single(w => w.Enabled).Kind == BoardWidgetKind.GameCount
+    && defaults.BoardWidgets.Widgets.Single(w => w.Enabled).Zone == BoardWidgetZone.Center, "Fresh widget default must be centered GameCount only.");
+Require(defaults.BoardWidgets.Widgets.Length == Enum.GetValues<BoardWidgetKind>().Length, "Fresh widget defaults must include every widget kind.");
 
 var settingsRoot = Path.Combine(Path.GetTempPath(), "GameShelf-core-settings-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(settingsRoot);
@@ -55,6 +58,46 @@ try
     Require(legacy.BubbleHorizontalPosition == 1 && legacy.BubbleVerticalPosition == 0, "Legacy settings must default bubble placement to (1,0).");
 
     Require(legacy.BubbleAppearance == BubbleAppearance.Circle, "Legacy settings must default to Circle.");
+    var oldBoardPath = Path.Combine(settingsRoot, "old-board.json");
+    await File.WriteAllTextAsync(oldBoardPath, "{\"version\":1,\"boardColor\":\"#123456\",\"boardTextColor\":\"#abcdef\",\"boardText\":\"LEGACY\",\"dropdownFontSize\":19}");
+    var oldBoard = (await new JsonSettingsStore(oldBoardPath).LoadAsync()).Settings;
+    Require(oldBoard.BoardWidgets.Appearance.Text == "LEGACY" && oldBoard.BoardWidgets.Appearance.BorderColor == "#B0121418"
+        && oldBoard.BoardWidgets.Appearance.MenuTextColor == "#abcdef"
+        && oldBoard.BoardWidgets.Appearance.FontWeight == BoardFontWeight.Bold
+        && oldBoard.BoardWidgets.Widgets.Single(w => w.Enabled).Kind == BoardWidgetKind.LibraryLabel,
+        "Legacy board appearance must migrate into the enabled LibraryLabel widget.");
+    var widgets = new BoardWidgetSettings
+    {
+        Appearance = new BoardAppearance { Material = BoardMaterial.DarkMetal, Opacity = 0.7, FontFamily = "Arial", FontSize = 18, FontWeight = BoardFontWeight.Bold, LinkMenuColors = false, MenuBackground = "#010203" },
+        Widgets = Enum.GetValues<BoardWidgetKind>().Select((kind, index) => new BoardWidget(kind, index < 3, (BoardWidgetZone)(index % 3), index)).ToArray(),
+        FavoriteIds = ["steam:42", "manual:game"]
+    };
+    var widgetStore = new JsonSettingsStore(Path.Combine(settingsRoot, "widgets.json"));
+    await widgetStore.LoadAsync();
+    await widgetStore.SaveAsync(new UserSettings { BoardWidgets = widgets });
+    var widgetRoundTrip = (await widgetStore.LoadAsync()).Settings.BoardWidgets;
+    Require(widgetRoundTrip == widgets || (widgetRoundTrip.Appearance == widgets.Appearance
+        && widgetRoundTrip.Widgets.SequenceEqual(widgets.Widgets) && widgetRoundTrip.FavoriteIds.SequenceEqual(widgets.FavoriteIds)),
+        "Widget appearance, arrangements and favorite IDs must round-trip.");
+    new BoardStylePreset { Appearance = widgets.Appearance, Widgets = widgets.Widgets }.Validate();
+    var original = new UserSettings { BoardWidgets = widgets, BoardHeight = 44, BoardImagePath = Path.Combine(settingsRoot, "local.png"),
+        GameOrder = ["game-a"], HiddenGames = ["game-b"], LaunchAtLogon = true };
+    var preset = BoardStylePreset.Capture(original);
+    var target = new UserSettings { BoardWidgets = new BoardWidgetSettings { FavoriteIds = ["steam:favorite"] }, GameOrder = ["other"],
+        HiddenGames = ["hidden"], LaunchAtLogon = false, HorizontalPosition = 0.2 };
+    var applied = preset.ApplyTo(target);
+    Require(applied.BoardHeight == 44 && applied.BoardImagePath == original.BoardImagePath
+        && applied.BoardWidgets.Widgets.SequenceEqual(original.BoardWidgets.Widgets)
+        && applied.BoardWidgets.FavoriteIds.SequenceEqual(["steam:favorite"]) && applied.GameOrder.SequenceEqual(["other"])
+        && applied.HiddenGames.SequenceEqual(["hidden"]) && !applied.LaunchAtLogon && applied.HorizontalPosition == 0.2,
+        "Preset capture/apply must preserve full visual settings and unrelated user settings.");
+    try { new BoardWidgetSettings { Appearance = null! }.Validate(); throw new Exception("Expected null appearance failure."); }
+    catch (InvalidDataException) { }
+    try { new BoardStylePreset { BoardHeight = 121 }.Validate(); throw new Exception("Expected invalid preset failure."); }
+    catch (InvalidDataException) { }
+    foreach (var bad in new[] { new BoardWidgetSettings { Appearance = new BoardAppearance { Opacity = 2 } },
+        new BoardWidgetSettings { Widgets = [new(BoardWidgetKind.GameCount, true, BoardWidgetZone.Left, 0)] } })
+    { try { bad.Validate(); throw new Exception("Expected widget validation failure."); } catch (InvalidDataException) { } }
     foreach (var version in new[] { 0, 1 })
     {
         var oldPath = Path.Combine(settingsRoot, $"bubble-v{version}.json");

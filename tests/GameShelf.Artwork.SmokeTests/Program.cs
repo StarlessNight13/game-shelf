@@ -319,6 +319,34 @@ internal static class Program
         pausedQueue.SetSuspended(false);
         await WaitUntilAsync(() => !pausedQueue.IsRunning, "Suspended work did not resume.");
         Check((await cache.LoadAsync("pause")) is { Cover: not null, Spine: not null }, "Resume did not fill both faces.");
+        await cache.ResetAsync("preview-pause", ArtworkFace.Cover);
+        await cache.ResetAsync("preview-pause", ArtworkFace.Spine);
+        handler.Respond = async (_, token) => { await Task.Delay(Timeout.Infinite, token); return Json("{}"); };
+        using var previewQueue = new AutomaticArtworkQueue(cache, resumed);
+        previewQueue.SetLibrary([new("preview-pause", "Preview paused title", "Manual", "#000000")]);
+        previewQueue.SetEnabled(true); previewQueue.SetSuspended(false);
+        await WaitUntilAsync(() => active == 0 && previewQueue.Results.Any(r => r.State == "Fetching"), "Preview pause fixture did not start.");
+        previewQueue.SetPreviewPaused(true);
+        await WaitUntilAsync(() => !previewQueue.IsRunning, "Settings preview did not stop artwork work.");
+        Check(previewQueue.Results.Single().State == "Queued"
+            && (await cache.LoadAsync("preview-pause")) is { Cover: null, Spine: null },
+            "Settings preview pause lost the interrupted missing-artwork job or saved partial art.");
+        previewQueue.Retry();
+        Check(!previewQueue.IsRunning && previewQueue.Results.Single().State == "Queued",
+            "Retry pumped artwork while settings preview was paused.");
+        handler.Respond = (request, _) => Task.FromResult(request.RequestUri!.Host == ImageUrl.Host ? Image(bytes)
+            : request.RequestUri.AbsolutePath.Contains("autocomplete") ? Json("{\"success\":true,\"data\":[{\"id\":12,\"name\":\"Preview paused title\"}]}")
+            : Json("{\"success\":true,\"data\":[{\"id\":1,\"width\":600,\"height\":900,\"url\":\"https://cdn2.steamgriddb.com/grid/fixture.png\"}]}"));
+        previewQueue.SetPreviewPaused(false);
+        await WaitUntilAsync(() => !previewQueue.IsRunning, "Leaving settings preview did not resume queued work.");
+        Check((await cache.LoadAsync("preview-pause")) is { Cover: not null, Spine: not null },
+            "Resumed preview-paused queue did not fill missing artwork.");
+        previewQueue.SetPreviewPaused(true);
+        previewQueue.Retry();
+        previewQueue.Cancel();
+        previewQueue.SetPreviewPaused(false);
+        Check(previewQueue.Results.Single().State == "Cancelled" && !previewQueue.IsRunning,
+            "Leaving settings preview restarted explicitly cancelled artwork work.");
         pausedQueue.SetSuspended(true); pausedQueue.Retry();
         pausedQueue.Cancel(); pausedQueue.SetSuspended(false);
         Check(pausedQueue.Results.Single().State == "Cancelled" && !pausedQueue.IsRunning, "Explicit cancel restarted on resume.");

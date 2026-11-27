@@ -31,7 +31,7 @@ Source: the author's description in the linked Reddit post. Current implementati
 
 On 2026-10-11 the user requested flat case faces and equal idle/hover height. Cases and the shelf menu now omit inset edge shading and background gradients, retain a thin outline and exterior contact shadow, and expand only horizontally. At 100% item size both states are 430 units tall, without vertical lift. This deliberately overrides the reference's shaded edges and taller, lifted cover; the artwork editor uses the same face dimensions.
 
-On 2026-11-22 the user replaced the left-hand menu spine with a shelf board under the cases that opens a dropdown instead of expanding, with customizable height, width, background color/image and text. This deliberately departs from the reference, which has no visible board; the case spines, covers, gaps, hover expansion and timing are unchanged, but the cases now sit higher by the board's height.
+On 2026-11-22 the user replaced the left-hand menu spine with a shelf board under the cases that opens a dropdown instead of expanding, with customizable height, width, background color/image and text. The board and opt-in board styles deliberately depart from the reference, which has no visible board; the case spines, covers, gaps, hover expansion and timing are unchanged, but the cases now sit higher by the board's height.
 
 Left-click and Enter/Space request a validated launch directly. Right-click, the context-menu key and Shift+F10 open game actions, including Play and the artwork editor. Opening the menu does not request a launch; demo cases remain inert.
 

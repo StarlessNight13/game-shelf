@@ -122,8 +122,26 @@ public sealed class JsonSettingsStore(string path)
         if (document.RootElement.ValueKind != JsonValueKind.Object || !document.RootElement.TryGetProperty("version", out var version)
             || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var schema) || schema is < 0 or > 1)
             throw new InvalidDataException("Unsupported settings version.");
+        var root = document.RootElement;
+        var hadBoardWidgets = root.TryGetProperty("boardWidgets", out var boardWidgetsElement);
         var settings = JsonSerializer.Deserialize<UserSettings>(bytes.AsSpan(0, length), Json)
             ?? throw new InvalidDataException("Settings are empty.");
+        if (!hadBoardWidgets)
+        {
+            // Older board appearance remains available as the LibraryLabel widget. Fresh stores
+            // receive the new centered GameCount default from BoardWidgetSettings.
+            var appearance = new BoardAppearance
+            {
+                Material = BoardMaterial.Classic, BorderColor = "#B0121418", CornerRadius = settings.BoardRadiusTopLeft,
+                Text = settings.BoardText, MenuBackground = "#B0121418", MenuTextColor = settings.BoardTextColor,
+                FontSize = settings.DropdownFontSize, FontWeight = BoardFontWeight.Bold
+            };
+            settings = settings with { BoardWidgets = new BoardWidgetSettings { Appearance = appearance,
+                Widgets = Enum.GetValues<BoardWidgetKind>().Select(kind => new BoardWidget(kind, kind == BoardWidgetKind.LibraryLabel,
+                    kind == BoardWidgetKind.LibraryLabel ? BoardWidgetZone.Center : BoardWidgetZone.Right, (int)kind)).ToArray() } };
+        }
+        else if (boardWidgetsElement.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Invalid board widget settings.");
         // Version 0 is the same preference shape; version 1 formalizes bounds and backup behavior.
         settings = settings with { Version = 1 };
         settings.Validate();

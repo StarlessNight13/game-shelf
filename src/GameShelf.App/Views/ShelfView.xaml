@@ -13,6 +13,7 @@
                   Focusable="False" Padding="8,8,8,0">
       <!-- Cases stand on the shelf board; the board never takes part in case expansion. -->
       <controls:LayoutMeasuredStackPanel x:Name="ShelfRow" DiagnosticRole="ShelfRow" Orientation="Vertical" HorizontalAlignment="Center" VerticalAlignment="Bottom">
+        <Grid Height="{x:Static presentation:ShelfMetrics.CaseHeight}">
         <ItemsControl x:Name="Cases" HorizontalAlignment="Center" VerticalAlignment="Bottom" Height="{x:Static presentation:ShelfMetrics.CaseHeight}">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>
@@ -25,9 +26,18 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
+        </Grid>
         <ContentPresenter x:Name="MenuPresenter" HorizontalAlignment="Center"
                           Content="{Binding Menu, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
       </controls:LayoutMeasuredStackPanel>
     </ScrollViewer>
+    <Canvas IsHitTestVisible="True">
+      <Grid x:Name="NoResultsArea" ClipToBounds="True">
+        <StackPanel x:Name="NoResults" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center">
+          <TextBlock Text="No games match your filters." Foreground="White" HorizontalAlignment="Center" Margin="0,0,0,8"/>
+          <Button Content="Clear filters" Click="ClearFilters_Click" HorizontalAlignment="Center" Padding="12,4"/>
+        </StackPanel>
+      </Grid>
+    </Canvas>
   </Grid>
 </UserControl>

@@ -5,18 +5,23 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 #endif
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using GameShelf.App.Artwork;
 using GameShelf.App.Controls;
 using GameShelf.App.Discovery;
 using GameShelf.App.Views;
 using GameShelf.App.Presentation;
+using GameShelf.App.Settings;
 using GameShelf.Core.Catalog;
 using GameShelf.Core.Discovery;
+using GameShelf.Core.Settings;
 
 namespace GameShelf.App.SmokeTests;
 
@@ -26,19 +31,28 @@ internal static partial class Program
     private static int Main(string[] args)
     {
         CheckPerformanceBuild();
-        if (args.Contains("--background", StringComparer.Ordinal)) return RunBackgroundContracts();
+        var background = args.Contains("--background", StringComparer.Ordinal);
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
-        if (args.Contains("--measure-artwork-refresh"))
-            return MeasureArtworkRefresh(args);
-        if (args.Contains("--measure-context-menu"))
-            return MeasureContextMenu(args);
-        if (args.Contains("--measure-pointer-path"))
-            return MeasurePointerPath(args);
-        if (args.Contains("--measure-shadow-effects"))
-            return MeasureShadowEffects(args);
-        if (args.Contains("--measure-animation-layout"))
-            return MeasureAnimationLayout(args);
+        if (!background)
+        {
+            if (args.Contains("--measure-artwork-refresh"))
+                return MeasureArtworkRefresh(args);
+            if (args.Contains("--measure-context-menu"))
+                return MeasureContextMenu(args);
+            if (args.Contains("--measure-pointer-path"))
+                return MeasurePointerPath(args);
+            if (args.Contains("--measure-shadow-effects"))
+                return MeasureShadowEffects(args);
+            if (args.Contains("--measure-animation-layout"))
+                return MeasureAnimationLayout(args);
+        }
 #endif
+        if (background || !args.Contains("--bubble-only"))
+        {
+            try { CheckBoardContracts(); }
+            catch (Exception exception) { Console.Error.WriteLine(exception); return 1; }
+        }
+        if (background) return RunBackgroundContracts();
         var result = 1;
         using var app = new IsolatedLifecycleApplication();
         app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml") });
@@ -530,6 +544,249 @@ internal static partial class Program
         { RoutedEvent = Keyboard.KeyUpEvent, Source = gameCase });
     }
 
+    private static void CheckBoardContracts()
+    {
+        CheckBoardAppearance();
+        CheckBoardWidgetsAndFilteredShelf();
+        CheckBoardPreview();
+        Console.WriteLine("PASS: detached board material and image rendering, widget layout and counts, filtered shelf geometry, and inert settings preview.");
+    }
+
+    private static void CheckBoardAppearance()
+    {
+        var settings = new UserSettings { BoardColor = "#286438", BoardTextColor = "#FAE8CE" };
+        var style = new BoardAppearance
+        {
+            Material = BoardMaterial.WarmWood, Opacity = 0.72, BorderColor = "#9C592C", BorderThickness = 3,
+            Shadow = false, Highlight = false, LinkMenuColors = false, MenuBackground = "#263743", MenuTextColor = "#E4F0FA"
+        };
+        var appearance = ShelfBoardAppearance.From(settings with { BoardWidgets = settings.BoardWidgets with { Appearance = style } }, out var warning);
+        Require(warning is null && appearance.Widgets.Appearance == style && appearance.Background.IsFrozen
+            && appearance.Background.Opacity == 0.72, "Saved board appearance did not reach the material with its opacity.");
+        var materialPixels = RenderBoard(appearance.Background);
+        var classic = ShelfBoardAppearance.From(settings, out _);
+        var classicPixels = RenderBoard(classic.Background);
+        Require(materialPixels(16, 5) != materialPixels(16, 25) && classicPixels(16, 5) == classicPixels(16, 25),
+            "The selected wood material did not change the board surface from its classic flat finish.");
+        var menu = new ShelfMenu { Appearance = appearance };
+        var board = (Border)menu.FindName("Board");
+        Require(board.BorderThickness == new Thickness(3)
+            && board.BorderBrush is SolidColorBrush outline && outline.Color == Color.FromRgb(0x9C, 0x59, 0x2C)
+            && board.Effect is null && ((Border)menu.FindName("Lip")).Visibility == Visibility.Collapsed,
+            "The board surface did not apply the saved outline, shadow and highlight settings.");
+        var palette = appearance.MenuPalette;
+        Require(palette.Background is SolidColorBrush menuBackground && menuBackground.Color == Color.FromRgb(0x26, 0x37, 0x43)
+            && palette.Foreground is SolidColorBrush menuText && menuText.Color == Color.FromRgb(0xE4, 0xF0, 0xFA),
+            "The unlinked menu palette did not use its saved colors.");
+
+        var directory = Directory.CreateTempSubdirectory("GameShelf-board-tests-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "board.png");
+            // A wide strip, red on the first quarter and blue for the rest, makes alignment observable.
+            var pixels = new byte[8 * 2 * 4];
+            for (var i = 0; i < pixels.Length; i += 4)
+            {
+                pixels[i + (i / 4 % 8 < 2 ? 2 : 0)] = 255;
+                pixels[i + 3] = 255;
+            }
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(8, 2, 96, 96, PixelFormats.Bgra32, null, pixels, 32)));
+            using (var stream = File.Create(path)) encoder.Save(stream);
+            var fit = ResolveImage(ImageCropMode.Fit, ImagePosition.Bottom);
+            var fill = ResolveImage(ImageCropMode.Fill, ImagePosition.Left);
+            var stretch = ResolveImage(ImageCropMode.Stretch, ImagePosition.Center);
+            Require(fit(16, 8) == classicPixels(16, 8) && fit(16, 28).B > 200,
+                "Fit should keep the image aspect ratio and align the strip along the bottom.");
+            Require(fill(10, 8).R > 200 && stretch(16, 8).B > 200,
+                "Fill should crop toward the left edge, while Stretch should bring the full image across the board.");
+            File.Delete(path);
+            var fallback = ShelfBoardAppearance.From(settings with { BoardImagePath = path }, out var imageWarning);
+            Require(!string.IsNullOrWhiteSpace(imageWarning) && RenderBoard(fallback.Background)(16, 8) == classicPixels(16, 8),
+                "A missing board image did not fall back to the selected color with a warning.");
+
+            Func<int, int, Color> ResolveImage(ImageCropMode crop, ImagePosition position)
+            {
+                var imageSettings = settings with
+                {
+                    BoardImagePath = path,
+                    BoardWidgets = settings.BoardWidgets with
+                    {
+                        Appearance = new BoardAppearance { ImageCrop = crop, ImagePosition = position }
+                    }
+                };
+                var resolved = ShelfBoardAppearance.From(imageSettings, out var loadWarning);
+                Require(loadWarning is null, "The owned board image could not be loaded.");
+                return RenderBoard(resolved.BackgroundFor(new Size(32, 32)));
+            }
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    private static Func<int, int, Color> RenderBoard(Brush brush)
+    {
+        var visual = new DrawingVisual();
+        using (var context = visual.RenderOpen()) context.DrawRectangle(brush, null, new Rect(0, 0, 32, 32));
+        var bitmap = new RenderTargetBitmap(32, 32, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        var pixels = new byte[32 * 32 * 4];
+        bitmap.CopyPixels(pixels, 32 * 4, 0);
+        return (x, y) =>
+        {
+            var i = (y * 32 + x) * 4;
+            return Color.FromArgb(pixels[i + 3], pixels[i + 2], pixels[i + 1], pixels[i]);
+        };
+    }
+
+    private static void CheckBoardWidgetsAndFilteredShelf()
+    {
+        var freshBoard = new ShelfMenu();
+        freshBoard.UpdateGameCounts(8, 8, false);
+        ArrangeDetached(freshBoard, new Size(1040, 28));
+        var freshWidgets = Descendants<ShelfBoardWidgets>(freshBoard).Single();
+        Require(Descendants<Button>(freshWidgets).Any(button => AutomationProperties.GetName(button) == "8 games")
+            && !Descendants<TextBlock>(freshWidgets).Any(text => text.Text == "GAME SHELF" && text.Visibility == Visibility.Visible),
+            "Fresh boards must show only the enabled game count, without a disabled legacy label.");
+        var settings = new UserSettings { BoardHeight = 54 };
+        var widgets = settings.BoardWidgets with
+        {
+            Appearance = new BoardAppearance { FontSize = 19, FontWeight = BoardFontWeight.SemiBold },
+            Widgets = settings.BoardWidgets.Widgets.Select(widget => widget.Kind switch
+            {
+                BoardWidgetKind.Search => new BoardWidget(widget.Kind, true, BoardWidgetZone.Left, 9),
+                BoardWidgetKind.Favorites => new BoardWidget(widget.Kind, true, BoardWidgetZone.Left, 1),
+                BoardWidgetKind.Menu => new BoardWidget(widget.Kind, true, BoardWidgetZone.Right, 2),
+                _ => widget
+            }).ToArray()
+        };
+        var menu = new ShelfMenu { Appearance = ShelfBoardAppearance.From(settings with { BoardWidgets = widgets }, out _) };
+        var shelf = new ShelfView { Menu = menu };
+        var emptyWidth = shelf.PreferredWidth;
+        var games = Enumerable.Range(1, 30).Select(i => new GameEntry($"board-demo-{i}", $"Demo game {i}", "DEMO", "#38546E", IsDemo: true)).ToArray();
+        shelf.SetGames(games);
+        shelf.SetUnfilteredVisibleCount(games.Length);
+        var fullWidth = shelf.PreferredWidth;
+        var size = new Size(fullWidth, shelf.Height);
+        menu.UpdateGameCounts(games.Length, games.Length, false);
+        ArrangeDetached(shelf, size);
+        var boardWidth = menu.ActualWidth;
+        var widgetRow = Descendants<ShelfBoardWidgets>(menu).Single();
+        Require(fullWidth > emptyWidth && boardWidth > emptyWidth, "The full catalog did not widen the shelf and its fit-width board.");
+        Require(ShowsCount("30 games") && widgetRow.FontSize == 19 && widgetRow.FontWeight == FontWeights.SemiBold,
+            "The board did not show the unfiltered count with its configured typography.");
+        double X(string name) => Widget(name).TranslatePoint(new Point(), menu).X;
+        Require(X("Favorites") < X("Search") && X("Search") < boardWidth / 3
+            && X("30 games") > boardWidth / 3 && X("Menu") > boardWidth * 2 / 3,
+            "Enabled widgets did not retain their saved order and zones.");
+        Require(!Descendants<Button>(widgetRow).Any(button => AutomationProperties.GetName(button) is "Settings" or "Sources"),
+            "A disabled widget was rendered on the board.");
+        var commands = new List<BoardWidgetKind>();
+        menu.WidgetCommand += (_, command) => commands.Add(command.Kind);
+        Widget("Search").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(commands.SequenceEqual([BoardWidgetKind.Search]) && !menu.IsOpen,
+            "The search widget did not emit its command independently of the board dropdown.");
+
+        shelf.SetGames(games.Take(2).ToArray());
+        menu.UpdateGameCounts(games.Length, 2, true);
+        ArrangeDetached(shelf, size);
+        Require(ShowsCount("2 of 30 games") && shelf.PreferredWidth == fullWidth
+            && Math.Abs(menu.ActualWidth - boardWidth) < 0.5, "Filtering changed the shelf or board width or lost the total count.");
+
+        shelf.SetGames([]);
+        shelf.SetNoResults(true);
+        menu.UpdateGameCounts(games.Length, 0, true);
+        ArrangeDetached(shelf, size);
+        var clear = Descendants<Button>(shelf).Single(button => Equals(button.Content, "Clear filters"));
+        var clearRequests = 0;
+        shelf.ClearFiltersRequested += (_, _) => clearRequests++;
+        Require(IsShownOn(shelf, clear) && ShowsCount("0 of 30 games")
+            && shelf.PreferredWidth == fullWidth, "The zero-match shelf lost its clear action, count or stable width.");
+        var narrowSize = new Size(400, shelf.Height);
+        ArrangeDetached(shelf, narrowSize);
+        var clearBounds = clear.TransformToAncestor(shelf).TransformBounds(new Rect(clear.RenderSize));
+        Require(clearBounds.Left >= 0 && clearBounds.Right <= narrowSize.Width
+            && clearBounds.Top >= 0 && clearBounds.Bottom <= narrowSize.Height && clear.IsHitTestVisible,
+            "The clear action left the visible narrow viewport or stopped accepting input.");
+        var hit = shelf.InputHitTest(new Point(clearBounds.Left + clearBounds.Width / 2, clearBounds.Top + clearBounds.Height / 2));
+        Require(hit is DependencyObject hitVisual && (ReferenceEquals(hitVisual, clear)
+            || Descendants<DependencyObject>(clear).Contains(hitVisual)), "The clear action is not hit-testable in the narrow viewport.");
+        Require(Math.Abs(menu.ActualWidth - boardWidth) < 0.5 && shelf.PreferredWidth == fullWidth,
+            "A narrow viewport changed the fitted board geometry.");
+        clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(clearRequests == 1, "Clear filters did not emit one request.");
+        shelf.SetGames(games);
+        shelf.SetNoResults(false);
+        menu.UpdateGameCounts(games.Length, games.Length, false);
+        ArrangeDetached(shelf, size);
+        Require(!IsShownOn(shelf, clear) && ShowsCount("30 games"),
+            "The empty state or filtered count survived clearing the filter.");
+
+        Button Widget(string name) => Descendants<Button>(widgetRow).Single(button => AutomationProperties.GetName(button) == name);
+        bool ShowsCount(string label)
+        {
+            var button = Widget(label);
+            return IsShownOn(menu, button) && Descendants<TextBlock>(button).Any(text => text.Text == label);
+        }
+    }
+
+    private static void CheckBoardPreview()
+    {
+        var preview = new BoardShelfPreview();
+        preview.UpdatePreview(new UserSettings { BoardHeight = 52, ShelfItemScale = 0.75 });
+        var size = new Size(800, 500);
+        ArrangeDetached(preview, size);
+        var shelf = Descendants<ShelfView>(preview).Single();
+        Require(shelf.Menu is { Height: 52 } && shelf.ItemScale == 0.75 && !shelf.IsHitTestVisible,
+            "The local preview did not use draft dimensions or leave the shelf inert.");
+        var actions = 0;
+        shelf.CaseInvoked += (_, _) => actions++;
+        var cases = LayoutState(BoardShelfPreviewState.Idle);
+        Require(cases.All(gameCase => gameCase.Expansion == 0), "Idle preview did not show packed spines.");
+        var expanded = LayoutState(BoardShelfPreviewState.Expanded);
+        Require(expanded.Count(gameCase => gameCase.Expansion == 1) == 1
+            && expanded.Count(gameCase => gameCase.Expansion == 0) == cases.Length - 1,
+            "Expanded preview did not reveal exactly one cover.");
+        expanded.Single(gameCase => gameCase.Expansion == 1).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(actions == 0, "The settings preview emitted a game invocation.");
+        LayoutState(BoardShelfPreviewState.Menu);
+        var menuAction = Descendants<Button>(preview).Single(button => Equals(button.Content, "Refresh library"));
+        Require(IsShownOn(preview, menuAction) && !menuAction.IsHitTestVisible
+            && Descendants<Popup>(preview).All(popup => !popup.IsOpen) && shelf.Menu?.IsOpen == false,
+            "Menu preview did not show inert inline controls with every popup closed.");
+        LayoutState(BoardShelfPreviewState.Idle);
+        Require(!IsShownOn(preview, menuAction), "Leaving Menu state retained the inline menu.");
+
+        GameCase[] LayoutState(BoardShelfPreviewState state)
+        {
+            preview.State = state;
+            ArrangeDetached(preview, size);
+            var result = Descendants<GameCase>(preview).ToArray();
+            Require(result.Length > 1 && result.All(gameCase => gameCase.DataContext is GameCasePresentation
+                { Game: { IsDemo: true, LaunchTarget: null } }), "The preview did not contain only inert demo cases.");
+            return result;
+        }
+    }
+
+    private static void ArrangeDetached(FrameworkElement root, Size size)
+    {
+        root.Measure(size);
+        root.Arrange(new Rect(size));
+        root.UpdateLayout();
+        // Drain the deferred preview-state update after the case templates have been realized.
+        root.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+        root.UpdateLayout();
+    }
+
+    private static bool IsShownOn(FrameworkElement root, UIElement element)
+    {
+        for (DependencyObject? ancestor = element; ancestor is UIElement visual; ancestor = VisualTreeHelper.GetParent(visual))
+        {
+            if (visual.Visibility != Visibility.Visible) return false;
+            if (ReferenceEquals(visual, root)) return true;
+        }
+        return false;
+    }
+
     private static async Task CheckShelfMenuAsync(ShelfView shelf, Window window, GameCase[] cases)
     {
         var action = new Button { Content = "Menu action" };
@@ -586,6 +843,12 @@ internal static partial class Program
 
         // The dropdown ignores Item size (popups inherit their target's scale) and follows its own text size.
         var face = (FrameworkElement)menu.FindName("DropdownFace");
+        var dropdownContent = (FrameworkElement)menu.FindName("DropdownContent");
+        var shadow = (Border)menu.FindName("DropdownShadow");
+        Require(shadow.Effect is System.Windows.Media.Effects.DropShadowEffect,
+            "Dropdown background lost its shadow.");
+        for (DependencyObject? ancestor = dropdownContent; ancestor is not null; ancestor = VisualTreeHelper.GetParent(ancestor))
+            Require(ancestor is not UIElement { Effect: not null }, "A dropdown content ancestor applies an effect to its text.");
         foreach (var (itemScale, fontSize) in new[] { (1.0, 14.0), (1.5, 14.0), (0.5, 14.0), (1.5, 21.0), (1.0, 10.0) })
         {
             shelf.ItemScale = itemScale;
