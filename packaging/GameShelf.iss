@@ -28,6 +28,7 @@ OutputDir=..\artifacts\packages
 OutputBaseFilename=GameShelf-{#AppVersion}-win-x64-Setup
 VersionInfoVersion={#NumericVersion}
 VersionInfoTextVersion={#AppVersion}
+VersionInfoDescription=Game Shelf Setup (Updater Restart Support)
 SetupIconFile=..\GameShelf-icon.ico
 UninstallDisplayIcon={app}\GameShelf.App.exe
 CloseApplications=yes
@@ -44,9 +45,15 @@ Name: "{group}\Game Shelf"; Filename: "{app}\GameShelf.App.exe"; WorkingDir: "{a
 Name: "{autodesktop}\Game Shelf"; Filename: "{app}\GameShelf.App.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\GameShelf.App.exe"; Description: "Launch Game Shelf"; Flags: nowait postinstall skipifsilent unchecked
+Filename: "{app}\GameShelf.App.exe"; Check: IsUpdaterRestart; Flags: nowait skipifsilent
+Filename: "{app}\GameShelf.App.exe"; Description: "Launch Game Shelf"; Check: not IsUpdaterRestart; Flags: nowait postinstall skipifsilent unchecked
 
 [Code]
+function IsUpdaterRestart: Boolean;
+begin
+  Result := ExpandConstant('{param:RESTARTAPP|0}') = '1';
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Command: String;

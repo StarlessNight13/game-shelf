@@ -64,6 +64,19 @@
             <TextBlock Text="The shelf lives behind application windows. Fullscreen applications suspend the widget and automatic artwork requests. Turn this off to use the diagnostic preview window." TextWrapping="Wrap" Margin="0,0,0,20" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
             <CheckBox x:Name="Startup" Content="Launch at Windows logon"/>
             <TextBlock Text="Apply previews changes while this dialog stays open. Save keeps them; Cancel or closing restores the previous settings." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <Separator Margin="0,20,0,16"/>
+            <TextBlock Text="Updates" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
+            <TextBlock x:Name="UpdateVersion" Margin="0,0,0,8"/>
+            <TextBlock Text="Check and download updates only when you choose. Downloads are unsigned." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8"/>
+            <TextBlock x:Name="UpdateStatus" Text="Check for a new release when you are ready." TextWrapping="Wrap" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite"/>
+            <ProgressBar x:Name="UpdateProgress" Height="6" Visibility="Collapsed" Minimum="0" Maximum="100" Margin="0,0,0,8" AutomationProperties.Name="Update download progress"/>
+            <WrapPanel>
+              <Button x:Name="CheckUpdates" Content="Check for updates" Click="CheckUpdates_Click" Margin="0,0,8,8"/>
+              <Button x:Name="DownloadUpdate" Content="Download update" Click="DownloadUpdate_Click" IsEnabled="False" Margin="0,0,8,8"/>
+              <Button x:Name="InstallUpdate" Content="Install update" Click="InstallUpdate_Click" IsEnabled="False" Margin="0,0,8,8"/>
+              <Button x:Name="CancelUpdate" Content="Cancel update" Click="CancelUpdate_Click" IsEnabled="False" Margin="0,0,0,8"/>
+              <Button Content="View GitHub releases" Click="ViewReleases_Click" Margin="0,0,0,8"/>
+            </WrapPanel>
           </StackPanel>
         </settings:SettingsPage>
         <Grid x:Name="LayoutPane" Visibility="Collapsed">

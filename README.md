@@ -23,6 +23,8 @@ Successful pushes to `main` publish stable [GitHub Releases](https://github.com/
 
 Both bundle .NET; users do not need the SDK or Desktop Runtime. Startup remains opt-in. Installer removal preserves settings, artwork and credentials; see [installation, upgrades and complete removal](docs/releases/PORTABLE.md). Downloads are unsigned and retain the recorded limitations.
 
+Settings → General offers an explicit check for a newer stable GitHub release. For the standard per-user installation using the normal data folder, it can download the installer and verify its SHA-256 sidecar before opening Setup. Portable and nonstandard installations must be upgraded manually. Checks and downloads are user-initiated; actual update and restart acceptance remains pending. Checksums detect corruption but do not authenticate the unsigned publisher.
+
 ## Requirements
 
 - Windows 10/11

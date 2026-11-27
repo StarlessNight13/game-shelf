@@ -10,4 +10,5 @@
   <Project Path="tests/GameShelf.Launching.SmokeTests/GameShelf.Launching.SmokeTests.csproj" />
   <Project Path="tests/GameShelf.Settings.SmokeTests/GameShelf.Settings.SmokeTests.csproj" />
   <Project Path="tests/GameShelf.BoardStyles.SmokeTests/GameShelf.BoardStyles.SmokeTests.csproj" />
+  <Project Path="tests/GameShelf.Updates.SmokeTests/GameShelf.Updates.SmokeTests.csproj" />
 </Solution>

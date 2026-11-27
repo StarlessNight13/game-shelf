@@ -75,11 +75,13 @@ public partial class SettingsWindow : Window
         if (_connection is not null) _connection.Changed += ArtworkState_Changed;
         if (_artworkQueue is not null) _artworkQueue.Changed += ArtworkState_Changed;
         UpdateArtworkState();
+        InitializeUpdates(styleRoot);
         ShowCategory(artworkPage ? 3 : 0);
         Loaded += async (_, _) => await CheckSavedConnectionAsync();
         Closing += Closing_Rollback;
         Closed += (_, _) =>
         {
+            CloseUpdates();
             _keyWork?.Cancel(); ApiKey.Clear();
             if (_connection is not null) _connection.Changed -= ArtworkState_Changed;
             if (_artworkQueue is not null) _artworkQueue.Changed -= ArtworkState_Changed;
@@ -572,7 +574,14 @@ public partial class SettingsWindow : Window
     {
         if (_saving || _rollingBack) { e.Cancel = true; return; }
         if (_committed || !_session.IsPreviewing) return;
-        e.Cancel = true; _rollingBack = true; Apply.IsEnabled = Save.IsEnabled = Reset.IsEnabled = false;
+        e.Cancel = true;
+        if (await RollbackAsync()) _ = Dispatcher.BeginInvoke(new Action(Close));
+    }
+
+    private async Task<bool> RollbackAsync(bool ending = true)
+    {
+        if (_committed || !_session.IsPreviewing) return true;
+        _rollingBack = true; Apply.IsEnabled = Save.IsEnabled = Reset.IsEnabled = false;
         var restoredSettings = _session.RollbackPreview(keepPreview: true);
         var restored = false;
         try
@@ -590,18 +599,22 @@ public partial class SettingsWindow : Window
         {
             if (restored)
             {
-                _session.EndPreview(); _committed = true;
-                try { _previewEnded?.Invoke(); }
-                catch (Exception exception) when (exception is not OutOfMemoryException)
-                { Status.Text = "Previous settings were restored, but automatic artwork could not resume."; }
+                if (ending)
+                {
+                    _session.EndPreview(); _committed = true;
+                    try { _previewEnded?.Invoke(); }
+                    catch (Exception exception) when (exception is not OutOfMemoryException)
+                    { Status.Text = "Previous settings were restored, but automatic artwork could not resume."; }
+                }
                 _rollingBack = false;
-                _ = Dispatcher.BeginInvoke(new Action(Close));
+                if (!ending) { Apply.IsEnabled = true; Save.IsEnabled = _session.Loaded.CanSave; Reset.IsEnabled = true; }
             }
             else
             {
                 _rollingBack = false; Apply.IsEnabled = true; Save.IsEnabled = _session.Loaded.CanSave; Reset.IsEnabled = true;
             }
         }
+        return restored;
     }
 
     private async void Reset_Click(object sender, RoutedEventArgs e)

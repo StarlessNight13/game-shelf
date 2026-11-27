@@ -55,6 +55,7 @@ public partial class MainWindow : Window
     private bool _openingSettings;
     private MetadataWindow? _metadataWindow;
     private bool _savingGame;
+    internal bool CanExitForUpdate => !_closing && !_savingGame && _metadataWindow?.IsSaving != true;
     private HwndSource? _windowSource;
     private bool _initializing = true, _closing, _started;
     private string? _settingsStatus;

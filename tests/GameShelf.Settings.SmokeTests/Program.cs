@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -6,6 +7,7 @@ using System.Windows.Threading;
 using GameShelf.App.Background;
 using GameShelf.App.Hosting;
 using GameShelf.App.Settings;
+using GameShelf.App.Updates;
 using GameShelf.Core.Catalog;
 using GameShelf.Core.Settings;
 using Microsoft.Win32;
@@ -316,8 +318,44 @@ internal static class Program
         CheckBoardSettings(reloaded.Settings, finalDraft, "Save and restart lost board appearance, widget layout or favorites.");
 
         await CheckUnshownBoardEditorAsync(session, finalDraft);
+        await UpdateDialogLifecycleAsync(session, root);
         CheckBoardSettings((await new JsonSettingsStore(path).LoadAsync()).Settings, finalDraft,
             "The board editor's Apply and close changed persisted preferences.");
+    }
+
+    private static async Task UpdateDialogLifecycleAsync(SettingsSession session, string root)
+    {
+        using var handler = new WaitingUpdateHandler();
+        using var http = new HttpClient(handler);
+        var dialog = new SettingsWindow(session, [], [], () => Task.CompletedTask, styleDataDirectory: root);
+        dialog.SetUpdateServiceForTesting(new UpdateService(http, Path.Combine(root, "updates-fixture")));
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        dialog.Closed += (_, _) => closed.TrySetResult();
+        Check(handler.RequestCount == 0 && !Directory.Exists(Path.Combine(root, "updates-fixture")),
+            "Opening settings performed an update request or created a staging directory.");
+        ((Button)dialog.FindName("CheckUpdates")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(handler.RequestCount == 1, "The explicit update check did not issue exactly one request.");
+        dialog.Close();
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await handler.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(!session.IsPreviewing && PresentationSource.FromVisual(dialog) is null,
+            "Closing settings during an update check did not finish its preview lifecycle.");
+    }
+
+    private sealed class WaitingUpdateHandler : HttpMessageHandler
+    {
+        public int RequestCount { get; private set; }
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestCount++;
+            Started.TrySetResult();
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken); }
+            catch (OperationCanceledException) { Cancelled.TrySetResult(); throw; }
+            throw new InvalidOperationException("The update fixture should have been cancelled.");
+        }
     }
 
     private static async Task CheckUnshownBoardEditorAsync(SettingsSession session, UserSettings saved)

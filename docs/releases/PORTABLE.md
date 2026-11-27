@@ -1,6 +1,6 @@
 # Game Shelf installer and portable packages
 
-Windows x64 releases start at v1.0.0 and increment the patch version for later successful main pushes. Open `package-manifest.json` in the installed/extracted folder for the exact version, source commit, SDK and bundled .NET/Desktop runtime versions. `sourceDirty: true` identifies an uncommitted local build. Both formats include the runtime, use the same application payload and keep startup opt-in. Neither installs a service or automatic updater.
+Windows x64 releases start at v1.0.0 and increment the patch version for later successful main pushes. Open `package-manifest.json` in the installed/extracted folder for the exact version, source commit, SDK and bundled .NET/Desktop runtime versions. `sourceDirty: true` identifies an uncommitted local build. Both formats include the runtime, use the same application payload and keep startup opt-in. Neither installs a service or checks for updates automatically.
 
 ## Install
 
@@ -19,6 +19,8 @@ Exit Game Shelf before upgrading with a newer Setup executable. Keeping the same
 Default preferences/manual entries/artwork live under `%LOCALAPPDATA%\GameShelf`, **outside** the application folder. A saved SteamGridDB key lives in Windows Credential Manager under `GameShelf/SteamGridDB`. `--data-directory <folder>` isolates the file stores and disables startup registration for that session; artwork credentials use a separate hashed profile target in Credential Manager. The normal profile retains its existing target. Do not submit keys, private paths or game artwork in reports.
 
 ## Upgrade and rollback
+
+Settings → General can check GitHub for a stable release on request. For the standard per-user install path with the normal data folder, download and install are separate actions: the app verifies the installer's SHA-256 sidecar and opens the normal unsigned Setup after confirmation. Unsaved Settings edits and previews are discarded when proceeding. The app exits after Setup starts successfully. If the verified installer declares restart support, Setup is asked to restart Game Shelf after successful installation; otherwise start it manually after Setup finishes. Portable and nonstandard installations use the manual procedure below. A checksum from the same release detects corruption but does not authenticate its publisher. This update flow still needs Windows installation and restart acceptance.
 
 Exit fully using the tray's Exit action. Disable Launch at Windows logon before replacing/moving a startup-enabled build. If you request preservation, back up the complete data folder, including settings backups, manual entries and artwork selections/blobs, to a private location. Credential Manager keys are separate; they are not exported by the app.
 

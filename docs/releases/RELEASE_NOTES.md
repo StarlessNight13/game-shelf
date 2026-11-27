@@ -10,6 +10,8 @@ The shelf's Fluent menu exposes quick actions; game menus provide Play, metadata
 
 Central Settings provides General, Shelf layout, Library & sources and Artwork categories. One saved artwork connection supplies conservative automatic matching and derived spines, with retry/cancellation, offline caching and manual overrides. Per-game editors reuse that connection. Live-account compatibility and real-library match acceptance remain pending.
 
+Settings → General offers a user-initiated stable GitHub release check and, for the standard per-user installation using the normal data folder, a separately requested installer download with SHA-256 verification and Setup handoff. Portable and nonstandard installations require manual upgrades. The installer remains unsigned; checksum verification does not authenticate the publisher. Actual Windows upgrade and restart acceptance remains pending.
+
 Shelf layout now saves a 50–150% Item size preference with a reset to 100%. It scales the physical cases and menu in preview and desktop modes. Settings navigation uses rounded rows and a selection marker, with extra space below each page. Saved API keys remain masked; successful checks show a green Connected badge and failed checks show red. Double-clicking an Artwork result opens that game's editor.
 
 Cases and the shelf menu now have flat faces without inset shading. Hover expands their width while keeping the same height and vertical position at every item size; the artwork editor matches those dimensions.
@@ -30,4 +32,4 @@ The selected cover now shows animated **Launching…** feedback during validatio
 
 ## Upgrade/removal and reporting
 
-Follow [PORTABLE.md](PORTABLE.md) for whole-folder upgrade, opt-in data preservation, startup removal and rollback. The app has no automatic updater. Include package version/source commit, Windows version, DPI, scenario and a redacted error in a report. Exclude credentials, private paths, registry exports and third-party artwork. Reviewer approval of compilation does not close manual release gates.
+Follow [PORTABLE.md](PORTABLE.md) for whole-folder upgrade, opt-in data preservation, startup removal and rollback. Update checks, downloads and installation require user action. Include package version/source commit, Windows version, DPI, scenario and a redacted error in a report. Exclude credentials, private paths, registry exports and third-party artwork. Reviewer approval of compilation does not close manual release gates.
