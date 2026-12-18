@@ -148,10 +148,10 @@ public partial class MainWindow : Window
         Menu.WidgetCommand += BoardWidgetCommand;
         Menu.UpdateGameCounts(_games.Count, CalculateShelfFilter().MatchingCount, false);
         ApplyBoardAppearance();
-        Shelf.Menu = Menu;
+        Shelf.PopulateAppActions = PopulateAppActions;
         Shelf.ClearFiltersRequested += (_, _) => ClearShelfFilters();
         Shelf.PreferredSizeChanged += Shelf_PreferredSizeChanged;
-        // The shelf board is the movement handle; a press without movement opens its dropdown.
+        // Retain the legacy controller for settings compatibility; its board stays detached.
         _drag = new(Menu, () => _host?.Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice)?.WorkArea)
         { IsEnabled = Preferences.EnableShelfDragging };
         Closed += (_, _) => _drag.Dispose();
@@ -231,7 +231,7 @@ public partial class MainWindow : Window
     {
         if (_host is null) return;
         var desktop = _host.Mode == DesktopHostMode.Desktop;
-        if (_layoutMode == LayoutMode.Shelf && !desktop) MoveMenuTo(Shelf);
+        if (_layoutMode == LayoutMode.Shelf && !desktop) ConfigureShelfActions(Shelf);
         var waitingForDesktop = _host.IsAttaching || (_initializing && (Application.Current as App)?.StartOnDesktop == true);
         var hostChanged = !ReferenceEquals(_lastHost, _host);
         var modeChanged = _hasLastHostDesktopMode && _lastHostDesktopMode != desktop;
@@ -318,15 +318,10 @@ public partial class MainWindow : Window
         await _host.SetModeAsync(mode, _monitorDevice);
     }
 
-    private void MoveMenuTo(ShelfView destination)
+    private void ConfigureShelfActions(ShelfView destination)
     {
-        if (ReferenceEquals(destination.Menu, Menu)) return;
-        _drag.EndDrag();
-        Menu.Dismiss();
-        Menu.SetSuspended(false);
-        Shelf.Menu = null;
-        if (_desktopShelf?.TryGetTarget(out var previous) == true) previous.Menu = null;
-        destination.Menu = Menu;
+        // The board is no longer attached; both hosts share the same application commands.
+        destination.PopulateAppActions = PopulateAppActions;
     }
 
     private void Library_StateChanged(object? sender, EventArgs e)
@@ -406,12 +401,14 @@ public partial class MainWindow : Window
             }
             else
             {
-                // Open the board's dropdown in the Explorer child; do not activate/raise a normal owner.
-                Menu.Open();
+                // Settings remains reachable through the tray and duplicate activation with no board.
+                OpenSettings(artworkPage: false, showControls: false);
             }
             return;
         }
         else { Show(); WindowState = WindowState.Normal; Activate(); }
+        if (_layoutMode == LayoutMode.Shelf && _games.Count == 0)
+            OpenSettings(artworkPage: false, showControls: false);
         if (_settingsWindow is not null) _settingsWindow.Activate();
         if (_artworkWindow is not null) _artworkWindow.Activate();
         if (_metadataWindow is not null) _metadataWindow.Activate();
@@ -445,7 +442,7 @@ public partial class MainWindow : Window
     }
 
     private void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings();
-    private void OpenSettings() => OpenSettings(false);
+    private void OpenSettings() => OpenSettings(false, showControls: _layoutMode != LayoutMode.Shelf);
     private async void OpenSettings(bool artworkPage, bool showControls = true)
     {
         CloseShelfFilterPanel();
@@ -905,7 +902,7 @@ public partial class MainWindow : Window
             view.CaseInvoked += Shelf_CaseInvoked;
             view.GameActionRequested += Shelf_GameActionRequested;
             view.KeyDown += Window_KeyDown;
-            MoveMenuTo(view);
+            ConfigureShelfActions(view);
             _desktopShelf = new(view);
             return view;
         }) { HorizontalPosition = Preferences.HorizontalPosition, BottomOffset = Preferences.BottomOffset };
@@ -956,6 +953,12 @@ public partial class MainWindow : Window
         if (_library is { IsRefreshing: false } && _games.Count == 0)
             menu.Items.Add(new MenuItem { Header = "No games found. Add a local executable or open Settings.", IsEnabled = false });
         menu.Items.Add(new Separator());
+        PopulateAppActions(menu);
+        menu.IsOpen = true;
+    }
+
+    private void PopulateAppActions(ContextMenu menu)
+    {
         var refreshHeader = _library?.IsRefreshing == true ? "Cancel refresh" : "Refresh library";
         var refreshItem = new MenuItem { Header = refreshHeader };
         refreshItem.Click += (_, _) =>
@@ -980,8 +983,6 @@ public partial class MainWindow : Window
         var exitItem = new MenuItem { Header = "Exit Game Shelf" };
         exitItem.Click += (_, _) => Close();
         menu.Items.Add(exitItem);
-
-        menu.IsOpen = true;
     }
 
     private void Bubble_DragMoved(object? sender, BubbleDragEventArgs e)

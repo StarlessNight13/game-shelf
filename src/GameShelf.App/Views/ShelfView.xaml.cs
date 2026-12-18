@@ -84,6 +84,7 @@ public partial class ShelfView : UserControl
 
     public event EventHandler<GameEntry>? CaseInvoked;
     public event EventHandler<GameActionRequest>? GameActionRequested;
+    public Action<ContextMenu>? PopulateAppActions { get; set; }
     public bool CanEditGames { get; set; }
     public bool IsFilterActive { get; set; }
     internal bool IsSuspended { get; private set; }
@@ -552,6 +553,8 @@ public partial class ShelfView : UserControl
         Add("Move right", () => Request(GameAction.MoveRight), CanEditGames && !IsFilterActive && index < Cases.Items.Count - 1);
         menu.Items.Add(new Separator());
         Add("Remove from shelf", () => Request(GameAction.Remove), CanEditGames);
+        menu.Items.Add(new Separator());
+        PopulateAppActions?.Invoke(menu);
         menu.Closed += (_, _) =>
         {
             if (!ReferenceEquals(_actions, menu)) return;

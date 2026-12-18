@@ -33,6 +33,8 @@ On 2026-10-11 the user requested flat case faces and equal idle/hover height. Ca
 
 On 2026-11-22 the user replaced the left-hand menu spine with a shelf board under the cases that opens a dropdown instead of expanding, with customizable height, width, background color/image and text. The board and opt-in board styles deliberately depart from the reference, which has no visible board; the case spines, covers, gaps, hover expansion and timing are unchanged, but the cases now sit higher by the board's height.
 
+On 2026-12-18 the user removed the board beneath the cases and moved application commands into each game’s context menu. Case proportions and hover expansion are retained. Board widgets and dragging are unavailable; stored board settings do not affect the displayed shelf. Actual Windows before/after comparison remains pending.
+
 Left-click and Enter/Space request a validated launch directly. Right-click, the context-menu key and Shift+F10 open game actions, including Play and the artwork editor. Opening the menu does not request a launch; demo cases remain inert.
 
 Launch feedback adds a transient cyan outline, spinner, moving progress line and **Launching…** label inside the selected cover, without changing its height, position or permanent face shading. The cover stays expanded until the request finishes, then briefly shows green **Launch requested** or red **Launch failed**. Reduced-motion settings retain static text and outline. Outside clicks dismiss game actions even when the shelf is an Explorer child. These are user-requested interaction additions; placeholder captures still do not establish final artwork or reference acceptance.
