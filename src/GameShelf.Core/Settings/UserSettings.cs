@@ -21,6 +21,11 @@ public sealed record UserSettings
     public const double DefaultDockIconSize = 40;
     public const double DefaultDockHorizontalPosition = 0.5;
     public const double DefaultDockBottomOffset = 12;
+    public const bool DefaultDockFrostedGlass = true;
+    public const bool DefaultDockShadow = false;
+    public const double MinimumDockShadowOpacity = 0;
+    public const double MaximumDockShadowOpacity = 1;
+    public const double DefaultDockShadowOpacity = 0.5;
     public const double MaximumDockBottomOffset = 200;
     public const int MaximumBoardImagePathLength = 1024;
     public int Version { get; init; } = 1;
@@ -60,6 +65,13 @@ public sealed record UserSettings
     public double DockHorizontalPosition { get; init; } = DefaultDockHorizontalPosition;
     /// <summary>Distance in DIPs between the dock and the selected work area's bottom edge.</summary>
     public double DockBottomOffset { get; init; } = DefaultDockBottomOffset;
+    /// <summary>Applies the translucent frosted-glass finish to the Dock tray; appearance only, no live blur.</summary>
+    public DockStyle DockStyle { get; init; } = DockStyle.Separate;
+    public bool DockFrostedGlass { get; init; } = DefaultDockFrostedGlass;
+    /// <summary>Shows the detached Dock tray shadow; the Connected style omits it.</summary>
+    public bool DockShadow { get; init; } = DefaultDockShadow;
+    /// <summary>Detached Dock shadow opacity, 0–1.</summary>
+    public double DockShadowOpacity { get; init; } = DefaultDockShadowOpacity;
     public bool LaunchAtLogon { get; init; }
     public string[] GameOrder { get; init; } = [];
     public string[] HiddenGames { get; init; } = [];
@@ -69,7 +81,7 @@ public sealed record UserSettings
 
     public void Validate()
     {
-        if (Version != 1 || !Enum.IsDefined(Layout) || !Enum.IsDefined(BubbleAppearance)
+        if (!Enum.IsDefined(DockStyle) || Version != 1 || !Enum.IsDefined(Layout) || !Enum.IsDefined(BubbleAppearance)
             || !double.IsFinite(HorizontalPosition) || HorizontalPosition is < 0 or > 1
             || !double.IsFinite(BottomOffset) || BottomOffset is < 0 or > 200
             || !double.IsFinite(ShelfItemScale) || ShelfItemScale is < MinimumShelfItemScale or > MaximumShelfItemScale
@@ -78,6 +90,7 @@ public sealed record UserSettings
             || !double.IsFinite(DockIconSize) || DockIconSize is < MinimumDockIconSize or > MaximumDockIconSize
             || !double.IsFinite(DockHorizontalPosition) || DockHorizontalPosition is < 0 or > 1
             || !double.IsFinite(DockBottomOffset) || DockBottomOffset is < 0 or > MaximumDockBottomOffset
+            || !double.IsFinite(DockShadowOpacity) || DockShadowOpacity is < MinimumDockShadowOpacity or > MaximumDockShadowOpacity
             || MonitorDevice is { Length: > 128 } || MonitorDevice?.Any(char.IsControl) == true)
             throw new InvalidDataException("Unsupported settings values.");
         if (!double.IsFinite(BoardHeight) || BoardHeight is < MinimumBoardHeight or > MaximumBoardHeight

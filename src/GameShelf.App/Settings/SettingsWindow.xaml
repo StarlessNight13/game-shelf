@@ -55,7 +55,12 @@
     <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition Width="192"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <ListBox x:Name="Categories" SelectedIndex="0" SelectionChanged="Category_Changed" ItemContainerStyle="{StaticResource CategoryItemStyle}" AutomationProperties.Name="Settings categories" Margin="0,0,20,0" Padding="0" BorderThickness="0" Background="Transparent">
-        <ListBoxItem Content="General"/><ListBoxItem Content="Shelf layout"/><ListBoxItem Content="Library &amp; sources"/><ListBoxItem Content="Artwork"/><ListBoxItem Content="Appearance"/>
+        <ListBoxItem x:Name="GeneralCategory" Content="General"/>
+        <ListBoxItem x:Name="ShelfOptionsCategory" Content="Shelf options"/>
+        <ListBoxItem x:Name="DockOptionsCategory" Content="Dock options" Visibility="Collapsed"/>
+        <ListBoxItem x:Name="LibraryCategory" Content="Library &amp; sources"/>
+        <ListBoxItem x:Name="ArtworkCategory" Content="Artwork"/>
+        <ListBoxItem x:Name="AppearanceCategory" Content="Appearance"/>
       </ListBox>
       <Grid Grid.Column="1">
         <settings:SettingsPage x:Name="GeneralPage" Header="General">
@@ -79,9 +84,9 @@
             </WrapPanel>
           </StackPanel>
         </settings:SettingsPage>
-        <Grid x:Name="LayoutPane" Visibility="Collapsed">
+        <Grid x:Name="ShelfOptionsPane" Visibility="Collapsed">
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-          <TextBlock Text="Shelf layout" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,12"/>
+          <TextBlock Text="Shelf options" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,12"/>
           <Expander Grid.Row="1" Header="Shelf preview" IsExpanded="True" HorizontalContentAlignment="Stretch" Margin="0,0,0,12">
             <Border x:Name="BoardPreview" Padding="12" Background="#16181B" Margin="0,4,0,0" AutomationProperties.Name="Shelf board preview">
               <StackPanel>
@@ -95,10 +100,10 @@
               </StackPanel>
             </Border>
           </Expander>
-        <settings:SettingsPage Grid.Row="2" x:Name="LayoutPage">
+        <settings:SettingsPage Grid.Row="2" x:Name="ShelfLayoutPage">
           <StackPanel>
             <TextBlock Text="Display" Margin="0,0,0,6"/>
-            <ComboBox x:Name="Monitors" AutomationProperties.Name="Preferred monitor" Margin="0,0,0,20"/>
+            <ComboBox x:Name="Monitors" AutomationProperties.Name="Preferred monitor" SelectionChanged="Monitors_Changed" Margin="0,0,0,20"/>
             <DockPanel>
               <TextBlock Text="Item size" VerticalAlignment="Center"/>
               <TextBlock Text="{Binding ElementName=ItemSize, Path=Value, StringFormat={}{0:0}%}" HorizontalAlignment="Right"/>
@@ -300,6 +305,50 @@
           </StackPanel>
         </settings:SettingsPage>
         </Grid>
+        <settings:SettingsPage x:Name="DockOptionsPage" Header="Dock options" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Text="Display" Margin="0,0,0,6"/>
+            <ComboBox x:Name="DockMonitors" AutomationProperties.Name="Preferred monitor" SelectionChanged="Monitors_Changed" Margin="0,0,0,20"/>
+            <TextBlock Text="Adjust the Dock size and position on your selected monitor." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
+            <TextBlock Text="Dock Style"/>
+            <ComboBox x:Name="DockStyleSelector" SelectedIndex="0" SelectionChanged="DockStyle_Changed" AutomationProperties.Name="Dock Style" Margin="0,6,0,8">
+              <ComboBoxItem Content="Separate"/>
+              <ComboBoxItem Content="Connected"/>
+            </ComboBox>
+            <TextBlock Text="Connected removes the gap and bottom corners at the bottom work-area edge. Uses an approximate system-theme surface; exact taskbar blur, borders and third-party customizations are unavailable in this host." TextWrapping="Wrap" Margin="0,0,0,12"/>
+            <CheckBox x:Name="DockFrostedGlass" Content="Translucent background"
+                      Checked="Dock_Toggled" Unchecked="Dock_Toggled"/>
+            <TextBlock Text="Turn this off for a solid obsidian background with no blur. Desktop backdrop blur is not available yet." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
+            <CheckBox x:Name="DockShadow" Content="Tray shadow" IsChecked="False"
+                      Checked="DockShadow_Toggled" Unchecked="DockShadow_Toggled"/>
+            <StackPanel x:Name="DockShadowOptions" Margin="0,-6,0,12">
+              <TextBlock Text="Shadow opacity"/>
+              <Slider x:Name="DockShadowSlider" Minimum="0" Maximum="1" TickFrequency="0.05" IsSnapToTickEnabled="True" Value="0.5"
+                      AutomationProperties.Name="Dock shadow opacity" ValueChanged="Dock_ValueChanged" Margin="0,6,0,4"/>
+              <TextBlock Text="{Binding ElementName=DockShadowSlider, Path=Value, StringFormat={}{0:P0}}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            </StackPanel>
+            <TextBlock Text="The shadow is omitted while the Connected style is selected." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
+            <TextBlock Text="Dock icon size"/>
+            <Slider x:Name="DockIconSizeSlider" Minimum="32" Maximum="64" TickFrequency="1" IsSnapToTickEnabled="True" Value="40"
+                    AutomationProperties.Name="Dock icon size" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
+            <TextBlock Text="{Binding ElementName=DockIconSizeSlider, Path=Value, StringFormat={}{0:0} DIP}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Text="Horizontal position (left to right)" Margin="0,12,0,0"/>
+            <Slider x:Name="DockHorizontalPositionSlider" Minimum="0" Maximum="1" TickFrequency="0.05" Value="0.5"
+                    AutomationProperties.Name="Dock horizontal position" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
+            <TextBlock Text="{Binding ElementName=DockHorizontalPositionSlider, Path=Value, StringFormat={}{0:P0}}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Text="Distance above the bottom of the work area" Margin="0,12,0,0"/>
+            <Slider x:Name="DockBottomOffsetSlider" Minimum="0" Maximum="200" TickFrequency="1" IsSnapToTickEnabled="True" Value="12"
+                    AutomationProperties.Name="Dock bottom offset" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
+            <TextBlock Text="{Binding ElementName=DockBottomOffsetSlider, Path=Value, StringFormat={}{0:0} DIP}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <Button Content="Reset Dock options" Click="ResetDock_Click" HorizontalAlignment="Left" Margin="0,12,0,0" AutomationProperties.Name="Reset Dock options"/>
+            <Border Background="#141414" CornerRadius="8" Padding="8" Margin="0,12,0,0">
+              <Viewbox MaxHeight="190" Stretch="Uniform" StretchDirection="DownOnly">
+                <settings:DockSettingsPreview x:Name="DockPreview" AutomationProperties.Name="Illustrative Dock preview with placeholder icons"/>
+              </Viewbox>
+            </Border>
+            <TextBlock Text="Illustration with placeholder icons. Your games use their available artwork." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,8,0,0"/>
+          </StackPanel>
+        </settings:SettingsPage>
         <settings:SettingsPage x:Name="LibraryPage" Header="Library &amp; sources" Visibility="Collapsed">
           <StackPanel>
             <CheckBox x:Name="Installed" Content="Use installed games"/>
@@ -379,7 +428,7 @@
                   </StackPanel>
                 </StackPanel>
               </RadioButton>
-              <RadioButton x:Name="LayoutDock" GroupName="LayoutMode" AutomationProperties.Name="Dock layout mode">
+              <RadioButton x:Name="LayoutDock" GroupName="LayoutMode" AutomationProperties.Name="Dock layout mode" Checked="LayoutMode_Checked">
                 <StackPanel Orientation="Horizontal">
                   <Viewbox Width="64" Height="48" Margin="0,0,12,0">
                     <Canvas Width="64" Height="48">
@@ -411,30 +460,6 @@
                 </StackPanel>
               </RadioButton>
             </StackPanel>
-            <Expander x:Name="DockOptions" Header="Dock options" Margin="0,0,0,8" HorizontalContentAlignment="Stretch">
-              <StackPanel>
-                <TextBlock Text="Adjust the Dock size and position on your selected monitor." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
-                <TextBlock Text="Dock icon size"/>
-                <Slider x:Name="DockIconSizeSlider" Minimum="32" Maximum="64" TickFrequency="1" IsSnapToTickEnabled="True" Value="40"
-                        AutomationProperties.Name="Dock icon size" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
-                <TextBlock Text="{Binding ElementName=DockIconSizeSlider, Path=Value, StringFormat={}{0:0} DIP}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                <TextBlock Text="Horizontal position (left to right)" Margin="0,12,0,0"/>
-                <Slider x:Name="DockHorizontalPositionSlider" Minimum="0" Maximum="1" TickFrequency="0.05" Value="0.5"
-                        AutomationProperties.Name="Dock horizontal position" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
-                <TextBlock Text="{Binding ElementName=DockHorizontalPositionSlider, Path=Value, StringFormat={}{0:P0}}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                <TextBlock Text="Distance above the bottom of the work area" Margin="0,12,0,0"/>
-                <Slider x:Name="DockBottomOffsetSlider" Minimum="0" Maximum="200" TickFrequency="1" IsSnapToTickEnabled="True" Value="12"
-                        AutomationProperties.Name="Dock bottom offset" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
-                <TextBlock Text="{Binding ElementName=DockBottomOffsetSlider, Path=Value, StringFormat={}{0:0} DIP}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                <Button Content="Reset Dock options" Click="ResetDock_Click" HorizontalAlignment="Left" Margin="0,12,0,0" AutomationProperties.Name="Reset Dock options"/>
-                <Border Background="#141414" CornerRadius="8" Padding="8" Margin="0,12,0,0">
-                  <Viewbox MaxHeight="190" Stretch="Uniform" StretchDirection="DownOnly">
-                    <settings:DockSettingsPreview x:Name="DockPreview" AutomationProperties.Name="Illustrative Dock preview with placeholder icons"/>
-                  </Viewbox>
-                </Border>
-                <TextBlock Text="Illustration with placeholder icons. Your games use their available artwork." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,8,0,0"/>
-              </StackPanel>
-            </Expander>
           </StackPanel>
         </settings:SettingsPage>
       </Grid>

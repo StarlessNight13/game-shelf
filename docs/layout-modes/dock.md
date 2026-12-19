@@ -4,7 +4,7 @@
 
 ## Current implementation
 
-The view, desktop hosting and application wiring are present, with independent Settings controls for icon size and placement. Proximity targets 225% magnification with outward neighbors; the view includes a rendered overlap guard, bounded realization and overflow, keyboard and menu actions, status and suspension. It uses square crops of cached cover artwork with a fallback. Direct dragging and click bounce are not implemented. Shelf remains the default. These implementation details do not establish visual or motion acceptance.
+The view, desktop hosting and application wiring are present, with a dedicated **Dock options** page (shown only while Dock is the selected layout) for display selection, translucent tray background, tray shadow toggle with an opacity slider when enabled, icon size, horizontal position and bottom offset. The translucent option applies a dark obsidian tint; turning it off uses a solid obsidian background with no blur. Live wallpaper blur is not available to this Explorer-child host: an authorized secondary-display test showed a composition backdrop brush samples only same-parent sibling content (an empty backdrop behind the dock), `DWMWA_USE_HOSTBACKDROPBRUSH` and `DwmEnableBlurBehindWindow` are refused for child windows, and the WCA accent policy is ignored on them. The tray shadow defaults off and is omitted while Connected is selected. Proximity targets 225% magnification with outward neighbors; the view includes a rendered overlap guard, bounded realization and overflow, keyboard and menu actions, status and suspension. It uses square crops of cached cover artwork with a fallback. Direct dragging and click bounce are not implemented. Shelf remains the default. These implementation details do not establish visual or motion acceptance; the settings-page reorganization, Dock tray and shadow options still require Windows visual validation.
 
 ## Reference and decisions
 
@@ -78,7 +78,7 @@ Keep validation, cancellation, duplicate suppression and feedback timing in the 
 
 ## Preferences and Settings
 
-Add independent `DockIconSize`, `DockHorizontalPosition` and `DockBottomOffset`, initially 40 DIP, 0.5 and 12 DIP. Proposed bounds: icon size 32–64 DIP, normalized horizontal position 0–1, bottom offset 0–200 DIP. Validate finite values and reject malformed/out-of-range input consistently with existing storage. Spacing, influence and nudge scale with base size; peak magnification remains 2.25×.
+Add independent `DockIconSize`, `DockHorizontalPosition`, `DockBottomOffset` and `DockFrostedGlass`, initially 40 DIP, 0.5, 12 DIP and enabled. Proposed bounds: icon size 32–64 DIP, normalized horizontal position 0–1, bottom offset 0–200 DIP. Validate finite values and reject malformed/out-of-range input consistently with existing storage. Spacing, influence and nudge scale with base size; peak magnification remains 2.25×.
 
 Share monitor selection and library preferences. Do not reuse Shelf item scale/placement, Bubble position or legacy board preferences. Missing Dock fields receive defaults without changing existing preferences. Keep the current schema version only if additive-field migration tests establish compatibility; no gratuitous bump. Carousel remains disabled and unavailable modes retain safe fallback. Older binaries may show Shelf for saved Dock settings; do not promise downgrade feature parity.
 
@@ -137,3 +137,8 @@ All rows remain **pending acceptance**; implementation and foundation checks alo
 | DOCK-08 | Accessible labels/status/focus, high contrast and reduced motion work with real keyboard input. |
 | DOCK-09 | Actual Windows before/after evidence and reference comparison record visual/motion differences; placeholders do not establish final artwork acceptance. |
 | DOCK-10 | Measured idle shutdown, bounded visible-item work and repeated lifecycle/resource checks; no unmeasured FPS/CPU claim. |
+
+
+Dock Style offers **Separate** (default, existing detached finish) and **Connected** in Dock options. Connected ignores the saved bottom offset, frosted-glass toggle and tray shadow, removes the shadow and bottom border, squares the bottom corners and aligns the tray with the bottom work-area edge. Switching back restores the detached preferences. The separate tray shadow defaults off; enabling **Tray shadow** reveals an opacity slider. The connected surface approximates system light/dark or accent color; exact Explorer taskbar blur/transparency, border and third-party custom themes are not implemented. Side/top taskbars and auto-hide taskbar seams are not accepted.
+
+- [ ] Dock Style and tray shadow: Windows restore/build, Core persistence checks, Settings and App background checks; before/after actual Windows desktop screenshots, shadow on/off/opacity, light/dark/accent/high-contrast changes, DPI/secondary monitor seams, Apply/Cancel/reset/restart and Separate regression remain pending. No interactive desktop session was authorized for this change.

@@ -225,22 +225,32 @@ internal static class Program
             BottomOffset = 40,
             DockIconSize = 48,
             DockHorizontalPosition = 0.25,
-            DockBottomOffset = 90
+            DockBottomOffset = 90,
+            DockFrostedGlass = false,
+            DockShadow = true,
+            DockShadowOpacity = 0.35
         };
         await session.SaveAsync(original, updateStartup: false);
         var reloaded = (await new JsonSettingsStore(path).LoadAsync()).Settings;
         Check(reloaded.DockIconSize == 48 && reloaded.DockHorizontalPosition == 0.25
-            && reloaded.DockBottomOffset == 90,
+            && reloaded.DockBottomOffset == 90 && !reloaded.DockFrostedGlass
+            && reloaded.DockShadow && Math.Abs(reloaded.DockShadowOpacity - 0.35) < 0.0001,
             "Restart lost independent Dock preferences.");
         Check(reloaded.HorizontalPosition == 0.3 && reloaded.BottomOffset == 40
             && reloaded.BubbleHorizontalPosition == 0.2 && reloaded.BubbleVerticalPosition == 0.8,
             "Dock preferences disturbed Shelf or Bubble placement.");
 
         session.BeginPreview();
-        var draft = session.Current with { DockIconSize = 64, DockHorizontalPosition = 1, DockBottomOffset = 200 };
+        var draft = session.Current with
+        {
+            DockStyle = DockStyle.Connected, DockIconSize = 64, DockHorizontalPosition = 1, DockBottomOffset = 200,
+            DockFrostedGlass = true, DockShadow = false, DockShadowOpacity = 0.8
+        };
         session.Preview(draft);
         Check(session.Current.DockIconSize == 64 && session.Current.DockHorizontalPosition == 1
-            && session.Current.DockBottomOffset == 200
+            && session.Current.DockStyle == DockStyle.Connected
+            && session.Current.DockBottomOffset == 200 && session.Current.DockFrostedGlass
+            && !session.Current.DockShadow && Math.Abs(session.Current.DockShadowOpacity - 0.8) < 0.0001
             && session.Current.HorizontalPosition == 0.3 && session.Current.BottomOffset == 40
             && session.Current.BubbleHorizontalPosition == 0.2 && session.Current.BubbleVerticalPosition == 0.8,
             "A Dock draft changed Shelf or Bubble placement.");
@@ -248,7 +258,9 @@ internal static class Program
             "Apply leaked Dock preferences to the settings file.");
         session.RollbackPreview();
         Check(!session.IsPreviewing && session.Current.DockIconSize == 48
-            && session.Current.DockHorizontalPosition == 0.25 && session.Current.DockBottomOffset == 90,
+            && session.Current.DockHorizontalPosition == 0.25 && session.Current.DockBottomOffset == 90
+            && !session.Current.DockFrostedGlass && session.Current.DockShadow
+            && Math.Abs(session.Current.DockShadowOpacity - 0.35) < 0.0001,
             "Cancel lost the saved Dock preferences.");
 
         await CheckDockEditorAsync(session, original);
@@ -256,16 +268,24 @@ internal static class Program
         Check(afterEditor.DockIconSize == original.DockIconSize
             && afterEditor.DockHorizontalPosition == original.DockHorizontalPosition
             && afterEditor.DockBottomOffset == original.DockBottomOffset
+            && afterEditor.DockFrostedGlass == original.DockFrostedGlass
+            && afterEditor.DockShadow == original.DockShadow
+            && Math.Abs(afterEditor.DockShadowOpacity - original.DockShadowOpacity) < 0.0001
             && afterEditor.HorizontalPosition == original.HorizontalPosition
             && afterEditor.BottomOffset == original.BottomOffset,
             "The Dock editor's Apply and close changed persisted preferences.");
 
         session.BeginPreview();
-        var savedDraft = original with { DockIconSize = 56, DockHorizontalPosition = 0.75, DockBottomOffset = 24 };
+        var savedDraft = original with
+        {
+            DockIconSize = 56, DockHorizontalPosition = 0.75, DockBottomOffset = 24, DockFrostedGlass = true,
+            DockShadow = true, DockShadowOpacity = 0.65
+        };
         session.Preview(savedDraft);
         await session.SavePreviewAsync(savedDraft, updateStartup: false);
         var saved = (await new JsonSettingsStore(path).LoadAsync()).Settings;
         Check(saved.DockIconSize == 56 && saved.DockHorizontalPosition == 0.75 && saved.DockBottomOffset == 24
+            && saved.DockFrostedGlass && saved.DockShadow && Math.Abs(saved.DockShadowOpacity - 0.65) < 0.0001
             && saved.Layout == LayoutMode.Dock && saved.HorizontalPosition == 0.3 && saved.BottomOffset == 40,
             "Save and restart lost the Dock layout/preferences or changed Shelf placement.");
         Check(startup.Writes == 0, "Dock preferences changed Windows startup.");
@@ -284,26 +304,58 @@ internal static class Program
                 "Dock must be selectable while Carousel remains unavailable.");
             Check(((RadioButton)editor.FindName("LayoutDock")).IsChecked == true,
                 "Settings did not select the already-saved Dock layout.");
-            Check(((Expander)editor.FindName("DockOptions")).Visibility == Visibility.Visible,
-                "Selecting Dock did not reveal its options.");
+            Check(((ListBoxItem)editor.FindName("DockOptionsCategory")).Visibility == Visibility.Visible
+                && ((ListBoxItem)editor.FindName("ShelfOptionsCategory")).Visibility == Visibility.Collapsed,
+                "Dock layout did not reveal Dock options and hide Shelf options.");
+            editor.ShowCategory(SettingsCategory.DockOptions);
+            Check(((SettingsPage)editor.FindName("DockOptionsPage")).Visibility == Visibility.Visible,
+                "Dock options is not available as its own settings page.");
             var size = (Slider)editor.FindName("DockIconSizeSlider");
             var position = (Slider)editor.FindName("DockHorizontalPositionSlider");
             var offset = (Slider)editor.FindName("DockBottomOffsetSlider");
+            var frosted = (CheckBox)editor.FindName("DockFrostedGlass");
+            var shadow = (CheckBox)editor.FindName("DockShadow");
+            var shadowSlider = (Slider)editor.FindName("DockShadowSlider");
+            var shadowOptions = (StackPanel)editor.FindName("DockShadowOptions");
             var preview = (DockSettingsPreview)editor.FindName("DockPreview");
             Check(size.Value == saved.DockIconSize && position.Value == saved.DockHorizontalPosition
-                && offset.Value == saved.DockBottomOffset,
+                && offset.Value == saved.DockBottomOffset && frosted.IsChecked == saved.DockFrostedGlass
+                && shadow.IsChecked == saved.DockShadow && Math.Abs(shadowSlider.Value - saved.DockShadowOpacity) < 0.0001,
                 "The Dock editor did not load saved independent preferences.");
             Check(preview.IconSize == saved.DockIconSize && preview.HorizontalPosition == saved.DockHorizontalPosition
-                && preview.BottomOffset == saved.DockBottomOffset,
+                && preview.BottomOffset == saved.DockBottomOffset && preview.FrostedGlass == saved.DockFrostedGlass
+                && preview.ShadowEnabled == saved.DockShadow
+                && Math.Abs(preview.ShadowOpacity - saved.DockShadowOpacity) < 0.0001,
                 "The Dock illustration did not follow saved preferences.");
+            Check(shadowOptions.Visibility == (saved.DockShadow ? Visibility.Visible : Visibility.Collapsed),
+                "The Dock shadow slider must be shown only while the shadow is enabled.");
             size.Value = 56;
             position.Value = 0.75;
             offset.Value = 24;
-            Check(preview.IconSize == 56 && preview.HorizontalPosition == 0.75 && preview.BottomOffset == 24,
+            frosted.IsChecked = true;
+            shadow.IsChecked = false;
+            Check(shadowOptions.Visibility == Visibility.Collapsed && !shadowSlider.IsEnabled
+                && !preview.ShadowEnabled,
+                "Turning off the Dock shadow must hide and disable its opacity slider.");
+            shadow.IsChecked = true;
+            shadowSlider.Value = 0.65;
+            Check(shadowOptions.Visibility == Visibility.Visible && shadowSlider.IsEnabled
+                && preview.IconSize == 56 && preview.HorizontalPosition == 0.75 && preview.BottomOffset == 24
+                && preview.FrostedGlass && preview.ShadowEnabled
+                && Math.Abs(preview.ShadowOpacity - 0.65) < 0.0001,
                 "The Dock illustration did not follow edited preferences.");
+            var styleSelector = (ComboBox)editor.FindName("DockStyleSelector");
+            styleSelector.SelectedIndex = 1;
+            Check(!shadow.IsEnabled && !shadowSlider.IsEnabled && !preview.ShadowEnabled,
+                "The Connected Dock style must disable and omit the tray shadow.");
+            styleSelector.SelectedIndex = 0;
+            Check(shadow.IsEnabled && shadowSlider.IsEnabled && preview.ShadowEnabled,
+                "Returning to the Separate Dock style must restore the shadow controls.");
             ((Button)editor.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(applications == 1 && session.Current.DockIconSize == 56
-                && session.Current.DockHorizontalPosition == 0.75 && session.Current.DockBottomOffset == 24,
+                && session.Current.DockHorizontalPosition == 0.75 && session.Current.DockBottomOffset == 24
+                && session.Current.DockFrostedGlass && session.Current.DockShadow
+                && Math.Abs(session.Current.DockShadowOpacity - 0.65) < 0.0001,
                 "Apply did not preview the Dock draft.");
             Check(session.Current.Layout == LayoutMode.Dock,
                 "Apply did not preserve Dock as the selected layout.");
@@ -323,7 +375,10 @@ internal static class Program
             "Closing the Dock editor did not restore the preview.");
         Check(session.Current.DockIconSize == saved.DockIconSize
             && session.Current.DockHorizontalPosition == saved.DockHorizontalPosition
-            && session.Current.DockBottomOffset == saved.DockBottomOffset,
+            && session.Current.DockBottomOffset == saved.DockBottomOffset
+            && session.Current.DockFrostedGlass == saved.DockFrostedGlass
+            && session.Current.DockShadow == saved.DockShadow
+            && Math.Abs(session.Current.DockShadowOpacity - saved.DockShadowOpacity) < 0.0001,
             "Closing the Dock editor did not restore saved Dock preferences.");
     }
 
@@ -675,7 +730,13 @@ internal static class Program
             Check(((RadioButton)dialog.FindName("LayoutDock")).IsEnabled && !((RadioButton)dialog.FindName("LayoutCarousel")).IsEnabled,
                 "Dock must be available while Carousel remains unavailable.");
             Check(dialog.FindName("LayoutBubble") is null, "Retired layout must not be offered.");
+            Check(((ListBoxItem)dialog.FindName("ShelfOptionsCategory")).Visibility == Visibility.Visible
+                && ((ListBoxItem)dialog.FindName("DockOptionsCategory")).Visibility == Visibility.Collapsed,
+                "Shelf mode must show Shelf options and hide Dock options.");
             ((RadioButton)dialog.FindName("LayoutDock")).IsChecked = true;
+            Check(((ListBoxItem)dialog.FindName("ShelfOptionsCategory")).Visibility == Visibility.Collapsed
+                && ((ListBoxItem)dialog.FindName("DockOptionsCategory")).Visibility == Visibility.Visible,
+                "Dock mode must hide Shelf options and reveal Dock options.");
             ((Slider)dialog.FindName("Bottom")).Value = 55;
             ((Slider)dialog.FindName("ItemSize")).Value = 75;
             Check(((TextBox)dialog.FindName("BoardText")).Text == "GAME SHELF" && ((CheckBox)dialog.FindName("BoardFit")).IsChecked == true
@@ -737,6 +798,9 @@ internal static class Program
         var reopened = new SettingsWindow(reloaded, [], [], () => Task.CompletedTask);
         Check(((RadioButton)reopened.FindName("LayoutDock")).IsChecked == true,
             "Reopened settings lost the Dock layout choice.");
+        Check(((ListBoxItem)reopened.FindName("DockOptionsCategory")).Visibility == Visibility.Visible
+            && ((ListBoxItem)reopened.FindName("ShelfOptionsCategory")).Visibility == Visibility.Collapsed,
+            "Reopened settings did not keep the mode-specific navigation.");
         reopened.Close();
     }
 

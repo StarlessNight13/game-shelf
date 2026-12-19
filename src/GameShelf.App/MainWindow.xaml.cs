@@ -315,7 +315,7 @@ public partial class MainWindow : Window
             var height = Math.Min(size.Height, workArea.Height);
             var center = workArea.Left + workArea.Width * Math.Clamp(Preferences.DockHorizontalPosition, 0, 1);
             var left = Math.Clamp(center - width / 2, workArea.Left, Math.Max(workArea.Left, workArea.Right - width));
-            var top = Math.Clamp(workArea.Bottom - Preferences.DockBottomOffset - height,
+            var top = Math.Clamp(workArea.Bottom - (Preferences.DockStyle == DockStyle.Connected ? 0 : Preferences.DockBottomOffset) - height,
                 workArea.Top, Math.Max(workArea.Top, workArea.Bottom - height));
             Width = width;
             Height = height;
@@ -517,8 +517,22 @@ public partial class MainWindow : Window
         _drag.IsEnabled = Preferences.EnableShelfDragging;
         ApplyBoardAppearance();
         EnsurePreviewContent();
-        if (_previewDock is not null) _previewDock.IconSize = Preferences.DockIconSize;
-        if (_desktopDock?.TryGetTarget(out var appearanceDock) == true) appearanceDock.IconSize = Preferences.DockIconSize;
+        if (_previewDock is not null)
+        {
+            _previewDock.IconSize = Preferences.DockIconSize;
+            _previewDock.TrayStyle = Preferences.DockStyle;
+            _previewDock.FrostedGlass = Preferences.DockFrostedGlass;
+            _previewDock.ShadowEnabled = Preferences.DockShadow;
+            _previewDock.ShadowOpacity = Preferences.DockShadowOpacity;
+        }
+        if (_desktopDock?.TryGetTarget(out var appearanceDock) == true)
+        {
+            appearanceDock.IconSize = Preferences.DockIconSize;
+            appearanceDock.TrayStyle = Preferences.DockStyle;
+            appearanceDock.FrostedGlass = Preferences.DockFrostedGlass;
+            appearanceDock.ShadowEnabled = Preferences.DockShadow;
+            appearanceDock.ShadowOpacity = Preferences.DockShadowOpacity;
+        }
         _monitorDevice = _host.Monitors.FirstOrDefault(m => m.DeviceName == Preferences.MonitorDevice)?.DeviceName ?? _host.Monitors.FirstOrDefault()?.DeviceName;
         UpdateAutomaticArtwork();
         _displayedSnapshot = null;
@@ -538,7 +552,7 @@ public partial class MainWindow : Window
             host.HorizontalPosition = Preferences.HorizontalPosition;
             host.BottomOffset = Preferences.BottomOffset;
             host.DockHorizontalPosition = Preferences.DockHorizontalPosition;
-            host.DockBottomOffset = Preferences.DockBottomOffset;
+            host.DockBottomOffset = Preferences.DockStyle == DockStyle.Connected ? 0 : Preferences.DockBottomOffset;
         }
         if (_library.UsesInstalledLibrary != Preferences.InstalledLibrary) await _library.RefreshAsync(Preferences.InstalledLibrary);
         else Library_StateChanged(this, EventArgs.Empty);
@@ -686,7 +700,7 @@ public partial class MainWindow : Window
         finally { _artworkWindow = null; }
         if (settingsRequested)
         {
-            if (_settingsWindow is not null) _settingsWindow.ShowCategory(3);
+            if (_settingsWindow is not null) _settingsWindow.ShowCategory(SettingsCategory.Artwork);
             else OpenSettings(true);
         }
     }
@@ -876,6 +890,10 @@ public partial class MainWindow : Window
         {
             CanEditGames = _settings?.Loaded.CanSave == true,
             IconSize = Preferences.DockIconSize,
+            TrayStyle = Preferences.DockStyle,
+            FrostedGlass = Preferences.DockFrostedGlass,
+            ShadowEnabled = Preferences.DockShadow,
+            ShadowOpacity = Preferences.DockShadowOpacity,
             AvailableWidth = workArea.Width
         };
         ConfigureDockView(view);
@@ -905,14 +923,18 @@ public partial class MainWindow : Window
                 var view = new DockView
                 {
                     CanEditGames = _settings?.Loaded.CanSave == true,
-                    IconSize = Preferences.DockIconSize
+                    IconSize = Preferences.DockIconSize,
+                    TrayStyle = Preferences.DockStyle,
+                    FrostedGlass = Preferences.DockFrostedGlass,
+                    ShadowEnabled = Preferences.DockShadow,
+                    ShadowOpacity = Preferences.DockShadowOpacity
                 };
                 view.SetGames(_games, artworkDirectory, _cachedArtwork);
                 ConfigureDockView(view);
                 _desktopDock = new(view);
                 return view;
             })
-            { DockHorizontalPosition = Preferences.DockHorizontalPosition, DockBottomOffset = Preferences.DockBottomOffset };
+            { DockHorizontalPosition = Preferences.DockHorizontalPosition, DockBottomOffset = Preferences.DockStyle == DockStyle.Connected ? 0 : Preferences.DockBottomOffset };
             return host;
         }
 

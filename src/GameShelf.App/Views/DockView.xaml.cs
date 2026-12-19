@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using GameShelf.App.Artwork;
 using GameShelf.App.Presentation;
@@ -24,7 +25,7 @@ public sealed partial class DockView : UserControl
 {
     private const double DockPeakScale = 2.25;
     private const double RestCornerRadiusFraction = 0.5;
-    private const double PeakCornerRadiusFraction = 0.18;
+    private const double PeakCornerRadiusFraction = 0.5;
     private const double ControlGutter = 36;
     private const double TrayPadding = 8;
     private const double TitleHeight = 26;
@@ -54,6 +55,16 @@ public sealed partial class DockView : UserControl
     private long _lastFrameTimestamp;
     private bool _reducedMotion;
     private bool _highContrast;
+    private bool _frostedGlass = UserSettings.DefaultDockFrostedGlass;
+    private bool _shadowEnabled = UserSettings.DefaultDockShadow;
+    private double _shadowOpacity = UserSettings.DefaultDockShadowOpacity;
+    // Keep the shadow within the 8-DIP bottom gutter so it is not clipped at the host edge.
+    private readonly DropShadowEffect _trayShadow = new()
+    {
+        Color = Color.FromArgb(0x66, 0, 0, 0),
+        BlurRadius = 6,
+        ShadowDepth = 2
+    };
     private double _viewportLeft;
     private double _viewportWidth;
     private double _maxScroll;
@@ -92,6 +103,7 @@ public sealed partial class DockView : UserControl
         Unloaded += DockView_Unloaded;
         SizeChanged += (_, _) => InvalidateInteractiveBounds();
         UpdateSystemSettings();
+        ApplyTheme();
         RecalculateGeometry();
         RebuildVisibleControls();
         RetargetMotion();
@@ -109,6 +121,26 @@ public sealed partial class DockView : UserControl
     public Action<ContextMenu>? PopulateAppActions { get; set; }
     public event EventHandler? InteractiveBoundsInvalidated;
     public event EventHandler? PreferredSizeChanged;
+
+    /// <summary>Current tray material bounds in this view's DIPs; empty while hidden.</summary>
+    public Rect BackdropBounds => Tray.Visibility == Visibility.Visible
+        ? new Rect(Canvas.GetLeft(Tray), Canvas.GetTop(Tray), Tray.ActualWidth, Tray.ActualHeight)
+        : Rect.Empty;
+
+    private DockStyle _style;
+    public DockStyle TrayStyle
+    {
+        get => _style;
+        set
+        {
+            if (_style == value) return;
+            _style = value;
+            ApplyTheme();
+            RecalculateGeometry();
+            RetargetMotion();
+            ApplyMotionSnapshot();
+        }
+    }
 
     public bool CanEditGames { get; set; }
 
@@ -128,6 +160,45 @@ public sealed partial class DockView : UserControl
             RebuildVisibleControls();
             RetargetMotion();
             InvalidateInteractiveBounds();
+        }
+    }
+
+    /// <summary>Applies the translucent frosted-glass tray finish; high contrast uses system colors.</summary>
+    public bool FrostedGlass
+    {
+        get => _frostedGlass;
+        set
+        {
+            if (_frostedGlass == value) return;
+            _frostedGlass = value;
+            ApplyTheme();
+        }
+    }
+
+    /// <summary>Shows the detached Dock tray shadow; Connected style never draws the shadow.</summary>
+    public bool ShadowEnabled
+    {
+        get => _shadowEnabled;
+        set
+        {
+            if (_shadowEnabled == value) return;
+            _shadowEnabled = value;
+            ApplyTheme();
+        }
+    }
+
+    /// <summary>Detached Dock shadow opacity, clamped to the supported 0–1 range.</summary>
+    public double ShadowOpacity
+    {
+        get => _shadowOpacity;
+        set
+        {
+            var clamped = double.IsFinite(value)
+                ? Math.Clamp(value, UserSettings.MinimumDockShadowOpacity, UserSettings.MaximumDockShadowOpacity)
+                : UserSettings.DefaultDockShadowOpacity;
+            if (Math.Abs(clamped - _shadowOpacity) < 0.0001) return;
+            _shadowOpacity = clamped;
+            ApplyTheme();
         }
     }
 
@@ -387,6 +458,7 @@ public sealed partial class DockView : UserControl
     private void DockView_Loaded(object sender, RoutedEventArgs e)
     {
         _loaded = true;
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += UserPreferenceChanged;
         SystemParameters.StaticPropertyChanged += SystemParameters_StaticPropertyChanged;
         UpdateSystemSettings();
         RecalculateGeometry();
@@ -399,6 +471,7 @@ public sealed partial class DockView : UserControl
     private void DockView_Unloaded(object sender, RoutedEventArgs e)
     {
         _loaded = false;
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged -= UserPreferenceChanged;
         SystemParameters.StaticPropertyChanged -= SystemParameters_StaticPropertyChanged;
         StopFrames();
         _feedbackClear.Stop();
@@ -413,8 +486,17 @@ public sealed partial class DockView : UserControl
         InvalidateInteractiveBounds();
     }
 
+    private void UserPreferenceChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (_loaded && _style == DockStyle.Connected) ApplyTheme();
+        });
+    }
+
     private void SystemParameters_StaticPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_style == DockStyle.Connected) ApplyTheme();
         if (e.PropertyName is nameof(SystemParameters.ClientAreaAnimation)
             or nameof(SystemParameters.HighContrast))
             UpdateSystemSettings();
@@ -460,14 +542,27 @@ public sealed partial class DockView : UserControl
         }
         else
         {
-            Resources["DockTrayBrush"] = Frozen(Color.FromArgb(0xE6, 0x1B, 0x1B, 0x1B));
-            Resources["DockTrayBorderBrush"] = Frozen(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF));
-            Resources["DockTextBrush"] = Frozen(Color.FromRgb(0xF2, 0xF0, 0xE9));
-            Resources["DockTitleBackgroundBrush"] = Frozen(Color.FromArgb(0xD9, 0x1B, 0x1B, 0x1B));
-            Resources["DockFocusBrush"] = Frozen(Color.FromRgb(0x69, 0xCF, 0xFF));
-            Resources["DockNavBackgroundBrush"] = Frozen(Color.FromArgb(0xCC, 0x2A, 0x2A, 0x2A));
-            Resources["DockNavBorderBrush"] = Frozen(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
+            Resources["DockTrayBrush"] = DockAppearance.TrayBrush(_frostedGlass);
+            Resources["DockTrayBorderBrush"] = DockAppearance.TrayBorderBrush(_frostedGlass);
+            Resources["DockTextBrush"] = Frozen(DockAppearance.Foreground);
+            Resources["DockTitleBackgroundBrush"] = Frozen(Color.FromArgb(0xE6, 0x10, 0x12, 0x14));
+            Resources["DockFocusBrush"] = Frozen(DockAppearance.Primary);
+            Resources["DockNavBackgroundBrush"] = Frozen(DockAppearance.Muted);
+            Resources["DockNavBorderBrush"] = Frozen(DockAppearance.Border);
         }
+        // Desktop backdrop blur is unavailable for this Explorer-child host; both
+        // styles retain the obsidian tint, with connected geometry preserved.
+        if (_style == DockStyle.Connected || !_shadowEnabled || _shadowOpacity <= 0)
+        {
+            Tray.Effect = null;
+        }
+        else
+        {
+            _trayShadow.Opacity = _shadowOpacity;
+            Tray.Effect = _trayShadow;
+        }
+        TrayOutline.BorderThickness = _style == DockStyle.Connected ? new Thickness(1, 1, 1, 0) : new Thickness(1);
+        TraySurface.Effect = null;
         UpdateButtonAccessibility();
     }
 
@@ -506,7 +601,7 @@ public sealed partial class DockView : UserControl
             width = Math.Min(available, Math.Max(1, Math.Max(minimum, desired)));
         }
 
-        var height = TitleTop + TitleHeight + TitleGap + faceHeight + TrayPadding + BottomGutter;
+        var height = TitleTop + TitleHeight + TitleGap + faceHeight + TrayPadding + (_style == DockStyle.Connected ? 0 : BottomGutter);
         _preferredSize = new Size(width, height);
         Width = width;
         Height = height;
@@ -548,7 +643,7 @@ public sealed partial class DockView : UserControl
         var height = _preferredSize.Height > 0 ? _preferredSize.Height : 200;
         var faceHeight = _metrics.BaseSize * _metrics.MaximumScale;
         var minY = TitleTop + TitleHeight + TitleGap + faceHeight + TrayPadding;
-        var maxY = Math.Max(minY, height - BottomGutter);
+        var maxY = Math.Max(minY, height - (_style == DockStyle.Connected ? 0 : BottomGutter));
         var x = double.IsFinite(_anchor.X) ? Math.Clamp(_anchor.X, 0, width) : width / 2;
         var y = double.IsFinite(_anchor.Y) ? Math.Clamp(_anchor.Y, minY, maxY) : maxY;
         return new Point(x, y);
@@ -861,6 +956,8 @@ public sealed partial class DockView : UserControl
         UpdateArtworkClip(face, scale);
         var radius = ((RectangleGeometry)face.Clip).RadiusX;
         face.CornerRadius = new CornerRadius(radius);
+        if (button.Template.FindName("ArtworkRing", button) is Border artworkRing)
+            artworkRing.CornerRadius = new CornerRadius(radius);
         if (button.Template.FindName("LaunchRing", button) is Border launchRing)
             launchRing.CornerRadius = new CornerRadius(Math.Max(0, radius - 1));
         if (button.Template.FindName("FocusRing", button) is Border focusRing)
@@ -891,6 +988,9 @@ public sealed partial class DockView : UserControl
         Canvas.SetTop(Tray, trayTop);
         Tray.Width = Math.Max(1, trayRight - trayLeft);
         Tray.Height = Math.Max(1, trayBottom - trayTop);
+        var trayRadius = Tray.Height / 2;
+        TraySurface.CornerRadius = (_style == DockStyle.Connected ? new CornerRadius(trayRadius, trayRadius, 0, 0) : new CornerRadius(trayRadius));
+        TrayOutline.CornerRadius = (_style == DockStyle.Connected ? new CornerRadius(trayRadius, trayRadius, 0, 0) : new CornerRadius(trayRadius));
     }
 
     private void UpdateTitle()

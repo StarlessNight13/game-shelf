@@ -191,9 +191,9 @@ try {
     $dialogHandle = [SettingsCapture]::Find($process.Id,'Game Shelf settings')
     $dialog = [Windows.Automation.AutomationElement]::FromHandle($dialogHandle)
     Capture $dialogHandle 'settings-dialog'
-    foreach ($category in @('Shelf layout','Library & sources','Artwork')) {
+    foreach ($category in @('Shelf options','Library & sources','Artwork')) {
         Select-Category $dialog $category
-        if ($category -eq 'Shelf layout') {
+        if ($category -eq 'Shelf options') {
             ([Windows.Automation.RangeValuePattern](Element $dialog 'Shelf item size').GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)).SetValue($ItemSizePercent)
         }
         Capture $dialogHandle ('settings-' + $category.Split(' ')[0].ToLowerInvariant())
@@ -210,7 +210,7 @@ try {
     Capture $dialogHandle 'settings-minimum'
     [SettingsCapture]::SetWindowPos($dialogHandle,[IntPtr]::Zero,0,0,$originalDialog.Right-$originalDialog.Left,$originalDialog.Bottom-$originalDialog.Top,0x16) | Out-Null
     Start-Sleep -Milliseconds 250
-    Select-Category $dialog 'Shelf layout'
+    Select-Category $dialog 'Shelf options'
     ([Windows.Automation.RangeValuePattern](Element $dialog 'Horizontal position').GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)).SetValue(0.25)
     ([Windows.Automation.RangeValuePattern](Element $dialog 'Bottom offset').GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)).SetValue(40)
     Select-Category $dialog 'Library & sources'

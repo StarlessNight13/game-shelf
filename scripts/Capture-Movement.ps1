@@ -137,7 +137,7 @@ function Set-Dragging([bool]$Enabled) {
     foreach ($choice in @(@('Open on the desktop',[bool]$Desktop),@('Enable shelf dragging',$Enabled))) {
         if ($choice[0] -eq 'Enable shelf dragging') {
             $nav = Find-Control $dialogRoot 'Settings categories'
-            ([System.Windows.Automation.SelectionItemPattern](Find-Control $nav 'Shelf layout').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+            ([System.Windows.Automation.SelectionItemPattern](Find-Control $nav 'Shelf options').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
             Start-Sleep -Milliseconds 150
         }
         $toggle = [System.Windows.Automation.TogglePattern](Find-Control $dialogRoot $choice[0]).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)

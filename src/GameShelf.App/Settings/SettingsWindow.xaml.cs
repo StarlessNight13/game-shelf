@@ -74,7 +74,7 @@ public partial class SettingsWindow : Window
         if (_artworkQueue is not null) _artworkQueue.Changed += ArtworkState_Changed;
         UpdateArtworkState();
         InitializeUpdates(styleRoot);
-        ShowCategory(artworkPage ? 3 : 0);
+        ShowCategory(artworkPage ? SettingsCategory.Artwork : SettingsCategory.General);
         Loaded += async (_, _) => await CheckSavedConnectionAsync();
         Closing += Closing_Rollback;
         Closed += (_, _) =>
@@ -98,13 +98,17 @@ public partial class SettingsWindow : Window
         if (unsupportedSaved) layout = LayoutMode.Shelf;
         LayoutShelf.IsChecked = layout == LayoutMode.Shelf;
         LayoutDock.IsChecked = layout == LayoutMode.Dock;
-        DockOptions.Visibility = LayoutDock.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        UpdateLayoutCategoryVisibility();
         if (unsupportedSaved) Status.Text += " Saved layout is a planned mode currently shown as Shelf.";
         Horizontal.Value = current.HorizontalPosition;
         Bottom.Value = current.BottomOffset;
         DockIconSizeSlider.Value = current.DockIconSize;
         DockHorizontalPositionSlider.Value = current.DockHorizontalPosition;
         DockBottomOffsetSlider.Value = current.DockBottomOffset;
+        DockStyleSelector.SelectedIndex = (int)current.DockStyle;
+        DockFrostedGlass.IsChecked = current.DockFrostedGlass;
+        DockShadow.IsChecked = current.DockShadow;
+        DockShadowSlider.Value = current.DockShadowOpacity;
         UpdateDockPreview();
         UpdateBoardControls(() =>
         {
@@ -115,7 +119,10 @@ public partial class SettingsWindow : Window
         if (current.MonitorDevice is { } missing && !_monitors.Any(monitor => monitor.DeviceName == missing))
             choices.Add(new(missing, missing + " (unavailable; using primary)"));
         Monitors.ItemsSource = choices;
-        Monitors.SelectedItem = choices.FirstOrDefault(monitor => monitor.DeviceName == current.MonitorDevice) ?? choices.FirstOrDefault();
+        DockMonitors.ItemsSource = choices;
+        var selectedMonitor = choices.FirstOrDefault(monitor => monitor.DeviceName == current.MonitorDevice) ?? choices.FirstOrDefault();
+        Monitors.SelectedItem = selectedMonitor;
+        DockMonitors.SelectedItem = selectedMonitor;
         _rows.Clear();
         var byId = _games.ToDictionary(game => game.Id, StringComparer.Ordinal);
         var ids = current.GameOrder.Concat(_games.Select(game => game.Id)).Concat(current.HiddenGames).Distinct(StringComparer.Ordinal);
@@ -474,19 +481,55 @@ public partial class SettingsWindow : Window
         DockIconSizeSlider.Value = UserSettings.DefaultDockIconSize;
         DockHorizontalPositionSlider.Value = UserSettings.DefaultDockHorizontalPosition;
         DockBottomOffsetSlider.Value = UserSettings.DefaultDockBottomOffset;
-        Status.Text = "Dock options reset to 40 DIP, centered and 12 DIP above the work area.";
+        DockStyleSelector.SelectedIndex = 0;
+        DockFrostedGlass.IsChecked = UserSettings.DefaultDockFrostedGlass;
+        DockShadow.IsChecked = UserSettings.DefaultDockShadow;
+        DockShadowSlider.Value = UserSettings.DefaultDockShadowOpacity;
+        UpdateDockPreview();
+        Status.Text = "Dock options reset to their defaults: translucent background, no tray shadow, 40 DIP icons, centered and 12 DIP above the work area.";
     }
     private void Dock_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateDockPreview();
+    private void DockStyle_Changed(object sender, SelectionChangedEventArgs e) => UpdateDockPreview();
+    private void Dock_Toggled(object sender, RoutedEventArgs e) => UpdateDockPreview();
+    private void DockShadow_Toggled(object sender, RoutedEventArgs e) => UpdateDockPreview();
+    private bool _syncingMonitors;
+    private void Monitors_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready || _syncingMonitors || Monitors is null || DockMonitors is null) return;
+        _syncingMonitors = true;
+        try
+        {
+            if (ReferenceEquals(sender, Monitors)) DockMonitors.SelectedItem = Monitors.SelectedItem;
+            else Monitors.SelectedItem = DockMonitors.SelectedItem;
+        }
+        finally { _syncingMonitors = false; }
+    }
     private void UpdateDockPreview()
     {
         // Slider values change while InitializeComponent is still creating named controls.
         if (!_ready || DockPreview is null) return;
-        DockPreview.Update(DockIconSizeSlider.Value, DockHorizontalPositionSlider.Value, DockBottomOffsetSlider.Value);
+        var connected = DockStyleSelector.SelectedIndex == 1;
+        var shadow = DockShadow.IsChecked == true;
+        DockBottomOffsetSlider.IsEnabled = DockFrostedGlass.IsEnabled = DockShadow.IsEnabled = !connected;
+        DockShadowSlider.IsEnabled = !connected && shadow;
+        DockShadowOptions.Visibility = shadow ? Visibility.Visible : Visibility.Collapsed;
+        DockPreview.Connected = connected;
+        DockPreview.Update(DockIconSizeSlider.Value, DockHorizontalPositionSlider.Value,
+            DockBottomOffsetSlider.Value, DockFrostedGlass.IsChecked == true, shadow, DockShadowSlider.Value);
     }
     private void LayoutMode_Checked(object sender, RoutedEventArgs e)
     {
-        if (!_ready || DockOptions is null) return;
-        DockOptions.Visibility = LayoutDock.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        if (!_ready || ShelfOptionsCategory is null || DockOptionsCategory is null || Categories is null) return;
+        UpdateLayoutCategoryVisibility();
+        if (Categories.SelectedItem is ListBoxItem { Visibility: Visibility.Collapsed } && AppearanceCategory is not null)
+            ShowCategory(SettingsCategory.Appearance);
+    }
+    private void UpdateLayoutCategoryVisibility()
+    {
+        if (ShelfOptionsCategory is null || DockOptionsCategory is null) return;
+        var dock = LayoutDock?.IsChecked == true;
+        ShelfOptionsCategory.Visibility = dock ? Visibility.Collapsed : Visibility.Visible;
+        DockOptionsCategory.Visibility = dock ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async void Save_Click(object sender, RoutedEventArgs e)
@@ -515,7 +558,8 @@ public partial class SettingsWindow : Window
 
     private UserSettings Draft()
     {
-        var monitor = (Monitors.SelectedItem as MonitorChoice)?.DeviceName;
+        var monitorBox = LayoutDock.IsChecked == true ? DockMonitors : Monitors;
+        var monitor = (monitorBox.SelectedItem as MonitorChoice)?.DeviceName;
         var current = _session.Current;
         return BoardDraft(current) with
         {
@@ -527,6 +571,10 @@ public partial class SettingsWindow : Window
             DockIconSize = DockIconSizeSlider.Value,
             DockHorizontalPosition = DockHorizontalPositionSlider.Value,
             DockBottomOffset = DockBottomOffsetSlider.Value,
+            DockStyle = DockStyleSelector.SelectedIndex == 1 ? DockStyle.Connected : DockStyle.Separate,
+            DockFrostedGlass = DockFrostedGlass.IsChecked == true,
+            DockShadow = DockShadow.IsChecked == true,
+            DockShadowOpacity = DockShadowSlider.Value,
             MonitorDevice = monitor,
             HorizontalPosition = Horizontal.Value,
             BottomOffset = Bottom.Value,
@@ -539,6 +587,8 @@ public partial class SettingsWindow : Window
 
     private bool ValidateBoardColors()
     {
+        // Shelf board controls are hidden outside Shelf mode; their draft values fall back safely.
+        if (LayoutDock?.IsChecked == true) return true;
         var colors = new (TextBox Input, Expander? Group)[]
         {
             (BoardColor, null), (BoardTextColor, null), (BorderColor, SurfaceGroup),
@@ -547,7 +597,7 @@ public partial class SettingsWindow : Window
         foreach (var (input, group) in colors)
         {
             if (!input.IsEnabled || UserSettings.IsHexColor(input.Text.Trim())) continue;
-            ShowCategory(1);
+            ShowCategory(SettingsCategory.ShelfOptions);
             if (group is not null) group.IsExpanded = true;
             input.BringIntoView();
             input.Focus();
@@ -687,17 +737,62 @@ public partial class SettingsWindow : Window
     private sealed record MonitorChoice(string DeviceName, string Label)
     { public override string ToString() => Label; }
 
-    public void ShowCategory(int index)
+    public void ShowCategory(SettingsCategory category)
     {
-        Categories.SelectedIndex = index;
-        FrameworkElement[] pages = [GeneralPage, LayoutPane, LibraryPage, ArtworkPage, AppearancePage];
-        for (var i = 0; i < pages.Length; i++) pages[i].Visibility = i == index ? Visibility.Visible : Visibility.Collapsed;
+        UpdateLayoutCategoryVisibility();
+        if ((category == SettingsCategory.ShelfOptions && LayoutDock.IsChecked == true)
+            || (category == SettingsCategory.DockOptions && LayoutDock.IsChecked != true))
+            category = SettingsCategory.Appearance;
+        var item = CategoryItem(category);
+        if (!ReferenceEquals(Categories.SelectedItem, item)) Categories.SelectedItem = item;
+        ApplyPageVisibility(category);
         if (IsLoaded) _ = CheckSavedConnectionAsync();
+    }
+    private SettingsCategory? CategoryOf(object? item)
+    {
+        if (ReferenceEquals(item, GeneralCategory)) return SettingsCategory.General;
+        if (ReferenceEquals(item, ShelfOptionsCategory)) return SettingsCategory.ShelfOptions;
+        if (ReferenceEquals(item, DockOptionsCategory)) return SettingsCategory.DockOptions;
+        if (ReferenceEquals(item, LibraryCategory)) return SettingsCategory.Library;
+        if (ReferenceEquals(item, ArtworkCategory)) return SettingsCategory.Artwork;
+        if (ReferenceEquals(item, AppearanceCategory)) return SettingsCategory.Appearance;
+        return null;
+    }
+    private ListBoxItem CategoryItem(SettingsCategory category) => category switch
+    {
+        SettingsCategory.General => GeneralCategory,
+        SettingsCategory.ShelfOptions => ShelfOptionsCategory,
+        SettingsCategory.DockOptions => DockOptionsCategory,
+        SettingsCategory.Library => LibraryCategory,
+        SettingsCategory.Artwork => ArtworkCategory,
+        SettingsCategory.Appearance => AppearanceCategory,
+        _ => GeneralCategory
+    };
+    private void ApplyPageVisibility(SettingsCategory category)
+    {
+        GeneralPage.Visibility = category == SettingsCategory.General ? Visibility.Visible : Visibility.Collapsed;
+        ShelfOptionsPane.Visibility = category == SettingsCategory.ShelfOptions ? Visibility.Visible : Visibility.Collapsed;
+        DockOptionsPage.Visibility = category == SettingsCategory.DockOptions ? Visibility.Visible : Visibility.Collapsed;
+        LibraryPage.Visibility = category == SettingsCategory.Library ? Visibility.Visible : Visibility.Collapsed;
+        ArtworkPage.Visibility = category == SettingsCategory.Artwork ? Visibility.Visible : Visibility.Collapsed;
+        AppearancePage.Visibility = category == SettingsCategory.Appearance ? Visibility.Visible : Visibility.Collapsed;
     }
     private Task CheckSavedConnectionAsync() => ArtworkPage.Visibility == Visibility.Visible && _connection?.State == ArtworkConnectionState.Saved
         ? KeyActionAsync(false) : Task.CompletedTask;
     private void Category_Changed(object sender, SelectionChangedEventArgs e)
-    { if (GeneralPage is not null && ArtworkPage is not null) ShowCategory(Categories.SelectedIndex); }
+    {
+        if (GeneralPage is null || ArtworkPage is null) return;
+        var category = CategoryOf(Categories.SelectedItem) ?? SettingsCategory.General;
+        if ((category == SettingsCategory.ShelfOptions && LayoutDock?.IsChecked == true)
+            || (category == SettingsCategory.DockOptions && LayoutDock?.IsChecked != true))
+        {
+            var fallback = SettingsCategory.Appearance;
+            if (AppearanceCategory is not null) Categories.SelectedItem = CategoryItem(fallback);
+            return;
+        }
+        ApplyPageVisibility(category);
+        if (IsLoaded) _ = CheckSavedConnectionAsync();
+    }
     private void ArtworkState_Changed(object? sender, EventArgs e) => UpdateArtworkState();
     private void UpdateArtworkState()
     {

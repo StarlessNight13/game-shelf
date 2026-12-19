@@ -34,8 +34,11 @@ Require(defaults.Layout == LayoutMode.Shelf, "Default layout must be Shelf.");
 Require(defaults.BubbleHorizontalPosition == 1 && defaults.BubbleVerticalPosition == 0, "Default bubble placement must be (1,0).");
 Require((int)LayoutMode.Dock == 2, "Dock must keep layout value 2.");
 Require(defaults.DockIconSize == UserSettings.DefaultDockIconSize && defaults.DockIconSize == 40
-    && defaults.DockHorizontalPosition == 0.5 && defaults.DockBottomOffset == 12,
-    "Default dock preferences must be 40 DIP icons, centered, 12 DIP above the work area.");
+    && defaults.DockHorizontalPosition == 0.5 && defaults.DockBottomOffset == 12
+    && defaults.DockFrostedGlass && UserSettings.DefaultDockFrostedGlass
+    && !defaults.DockShadow && !UserSettings.DefaultDockShadow
+    && defaults.DockShadowOpacity == UserSettings.DefaultDockShadowOpacity && defaults.DockShadowOpacity == 0.5,
+    "Default dock preferences must be 40 DIP icons, centered, 12 DIP above the work area with frosted glass and no tray shadow.");
 Require(defaults.BoardWidgets.Widgets.Single(w => w.Enabled).Kind == BoardWidgetKind.GameCount
     && defaults.BoardWidgets.Widgets.Single(w => w.Enabled).Zone == BoardWidgetZone.Center, "Fresh widget default must be centered GameCount only.");
 Require(defaults.BoardWidgets.Widgets.Length == Enum.GetValues<BoardWidgetKind>().Length, "Fresh widget defaults must include every widget kind.");
@@ -51,7 +54,8 @@ try
     {
         Layout = LayoutMode.Shelf, BubbleAppearance = BubbleAppearance.Hexagon,
         BubbleHorizontalPosition = 0.25, BubbleVerticalPosition = 0.75,
-        DockIconSize = 48, DockHorizontalPosition = 0.25, DockBottomOffset = 180
+        DockIconSize = 48, DockHorizontalPosition = 0.25, DockBottomOffset = 180, DockFrostedGlass = false,
+        DockShadow = true, DockShadowOpacity = 0.35
     };
     await store.SaveAsync(saved);
     var loaded = (await store.LoadAsync()).Settings;
@@ -59,7 +63,8 @@ try
     Require(loaded.Layout == LayoutMode.Shelf, "Round trip lost Layout.");
     Require(loaded.BubbleHorizontalPosition == 0.25, "Round trip lost horizontal bubble position.");
     Require(loaded.BubbleVerticalPosition == 0.75, "Round trip lost vertical bubble position.");
-    Require(loaded.DockIconSize == 48 && loaded.DockHorizontalPosition == 0.25 && loaded.DockBottomOffset == 180,
+    Require(loaded.DockIconSize == 48 && loaded.DockHorizontalPosition == 0.25 && loaded.DockBottomOffset == 180
+        && !loaded.DockFrostedGlass && loaded.DockShadow && loaded.DockShadowOpacity == 0.35,
         "Round trip lost dock preferences or changed them with saved bubble placement.");
     Require(loaded.BottomOffset == defaults.BottomOffset && loaded.HorizontalPosition == defaults.HorizontalPosition,
         "Dock preferences must stay independent of Shelf placement.");
@@ -69,22 +74,26 @@ try
     await dockStore.LoadAsync();
     var dockSaved = new UserSettings
     {
-        Layout = LayoutMode.Dock, DockIconSize = 32, DockHorizontalPosition = 0, DockBottomOffset = 0,
+        Layout = LayoutMode.Dock, DockStyle = DockStyle.Connected, DockIconSize = 32, DockHorizontalPosition = 0, DockBottomOffset = 0,
+        DockShadow = true, DockShadowOpacity = 0.75,
         HorizontalPosition = 0.3, BubbleHorizontalPosition = 0.2
     };
     await dockStore.SaveAsync(dockSaved);
     var dockLoaded = (await dockStore.LoadAsync()).Settings;
-    Require(dockLoaded.Layout == LayoutMode.Dock && dockLoaded.DockIconSize == 32
+    Require(dockLoaded.DockStyle == DockStyle.Connected && dockLoaded.Layout == LayoutMode.Dock && dockLoaded.DockIconSize == 32
         && dockLoaded.DockHorizontalPosition == 0 && dockLoaded.DockBottomOffset == 0
+        && dockLoaded.DockShadow && dockLoaded.DockShadowOpacity == 0.75
         && dockLoaded.HorizontalPosition == 0.3 && dockLoaded.BubbleHorizontalPosition == 0.2,
         "Dock layout (value 2) and minimum dock preferences must round-trip without disturbing Shelf/Bubble placement.");
 
     var legacyPath = Path.Combine(settingsRoot, "legacy.json");
     await File.WriteAllTextAsync(legacyPath, "{\"version\":1}");
     var legacy = (await new JsonSettingsStore(legacyPath).LoadAsync()).Settings;
+    Require(legacy.DockStyle == DockStyle.Separate, "Legacy settings must keep Separate Dock styling.");
     Require(legacy.Layout == LayoutMode.Shelf, "Legacy settings must default to Shelf.");
     Require(legacy.BubbleHorizontalPosition == 1 && legacy.BubbleVerticalPosition == 0, "Legacy settings must default bubble placement to (1,0).");
-    Require(legacy.DockIconSize == 40 && legacy.DockHorizontalPosition == 0.5 && legacy.DockBottomOffset == 12,
+    Require(legacy.DockIconSize == 40 && legacy.DockHorizontalPosition == 0.5 && legacy.DockBottomOffset == 12
+        && legacy.DockFrostedGlass && !legacy.DockShadow && legacy.DockShadowOpacity == 0.5,
         "Legacy settings without dock fields must receive dock defaults.");
 
     Require(legacy.BubbleAppearance == BubbleAppearance.Circle, "Legacy settings must default to Circle.");
@@ -139,7 +148,8 @@ try
             && migrated.Settings.BottomOffset == 40 && migrated.Settings.BubbleHorizontalPosition == 0.2
             && migrated.Settings.BubbleVerticalPosition == 0.8
             && migrated.Settings.DockIconSize == 52 && migrated.Settings.DockHorizontalPosition == 0.4
-            && migrated.Settings.DockBottomOffset == 90,
+            && migrated.Settings.DockBottomOffset == 90
+            && !migrated.Settings.DockShadow && migrated.Settings.DockShadowOpacity == 0.5,
             "Migration lost appearance defaults, existing positions or dock preferences.");
         await oldStore.SaveAsync(migrated.Settings);
         var migratedReloaded = (await oldStore.LoadAsync()).Settings;
@@ -147,7 +157,8 @@ try
             && migratedReloaded.HorizontalPosition == 0.3 && migratedReloaded.BottomOffset == 40
             && migratedReloaded.BubbleHorizontalPosition == 0.2 && migratedReloaded.BubbleVerticalPosition == 0.8
             && migratedReloaded.DockIconSize == 52 && migratedReloaded.DockHorizontalPosition == 0.4
-            && migratedReloaded.DockBottomOffset == 90,
+            && migratedReloaded.DockBottomOffset == 90
+            && !migratedReloaded.DockShadow && migratedReloaded.DockShadowOpacity == 0.5,
             "Circle round trip failed or altered existing dock preferences.");
     }
     foreach (var bad in new[] { -1, 2, 999 })
@@ -184,7 +195,8 @@ try
         && missingDock.Settings.HorizontalPosition == 0.3 && missingDock.Settings.BottomOffset == 40
         && missingDock.Settings.BubbleHorizontalPosition == 0.2 && missingDock.Settings.BubbleVerticalPosition == 0.8
         && missingDock.Settings.DockIconSize == 40 && missingDock.Settings.DockHorizontalPosition == 0.5
-        && missingDock.Settings.DockBottomOffset == 12,
+        && missingDock.Settings.DockBottomOffset == 12 && missingDock.Settings.DockFrostedGlass
+        && !missingDock.Settings.DockShadow && missingDock.Settings.DockShadowOpacity == 0.5,
         "Settings without Dock fields must default Dock preferences while preserving existing fields.");
     await missingDockStore.SaveAsync(missingDock.Settings);
     var missingDockReloaded = (await missingDockStore.LoadAsync()).Settings;
@@ -192,7 +204,8 @@ try
         && missingDockReloaded.HorizontalPosition == 0.3 && missingDockReloaded.BottomOffset == 40
         && missingDockReloaded.BubbleHorizontalPosition == 0.2 && missingDockReloaded.BubbleVerticalPosition == 0.8
         && missingDockReloaded.DockIconSize == 40 && missingDockReloaded.DockHorizontalPosition == 0.5
-        && missingDockReloaded.DockBottomOffset == 12,
+        && missingDockReloaded.DockBottomOffset == 12 && missingDockReloaded.DockFrostedGlass
+        && !missingDockReloaded.DockShadow && missingDockReloaded.DockShadowOpacity == 0.5,
         "Saving migrated settings must preserve existing fields and store default Dock preferences.");
 
     // Dock preferences: inclusive bounds validate; out-of-range and non-finite values are rejected.
@@ -200,7 +213,9 @@ try
     {
         new UserSettings { DockIconSize = 32, DockHorizontalPosition = 0, DockBottomOffset = 0 },
         new UserSettings { DockIconSize = 64, DockHorizontalPosition = 1, DockBottomOffset = 200 },
-        new UserSettings { DockIconSize = 40, DockHorizontalPosition = 0.5, DockBottomOffset = 12 }
+        new UserSettings { DockIconSize = 40, DockHorizontalPosition = 0.5, DockBottomOffset = 12 },
+        new UserSettings { DockShadow = true, DockShadowOpacity = 0 },
+        new UserSettings { DockShadow = true, DockShadowOpacity = 1 }
     })
         dock.Validate();
     foreach (var badDock in new UserSettings[]
@@ -211,7 +226,10 @@ try
         new() { DockHorizontalPosition = -0.01 }, new() { DockHorizontalPosition = 1.01 },
         new() { DockHorizontalPosition = double.NaN }, new() { DockHorizontalPosition = double.PositiveInfinity },
         new() { DockBottomOffset = -0.1 }, new() { DockBottomOffset = 200.1 },
-        new() { DockBottomOffset = double.NaN }, new() { DockBottomOffset = double.NegativeInfinity }
+        new() { DockBottomOffset = double.NaN }, new() { DockBottomOffset = double.NegativeInfinity },
+        new() { DockShadowOpacity = -0.01 }, new() { DockShadowOpacity = 1.01 },
+        new() { DockShadowOpacity = double.NaN }, new() { DockShadowOpacity = double.PositiveInfinity },
+        new() { DockShadowOpacity = double.NegativeInfinity }
     })
     {
         try { badDock.Validate(); throw new Exception("Expected dock validation failure."); }
@@ -222,7 +240,8 @@ try
         "{\"version\":1,\"dockIconSize\":31}", "{\"version\":1,\"dockIconSize\":65}",
         "{\"version\":1,\"dockIconSize\":\"NaN\"}", "{\"version\":1,\"dockIconSize\":1e400}",
         "{\"version\":1,\"dockHorizontalPosition\":-0.1}", "{\"version\":1,\"dockHorizontalPosition\":1.1}",
-        "{\"version\":1,\"dockBottomOffset\":-1}", "{\"version\":1,\"dockBottomOffset\":201}"
+        "{\"version\":1,\"dockBottomOffset\":-1}", "{\"version\":1,\"dockBottomOffset\":201}",
+        "{\"version\":1,\"dockShadowOpacity\":-0.1}", "{\"version\":1,\"dockShadowOpacity\":1.1}"
     })
     {
         var badDockPath = Path.Combine(settingsRoot, "invalid-dock-" + Guid.NewGuid().ToString("N") + ".json");
@@ -230,6 +249,7 @@ try
         var invalidDock = await new JsonSettingsStore(badDockPath).LoadAsync();
         Require(!invalidDock.CanSave && invalidDock.Settings.DockIconSize == 40
             && invalidDock.Settings.DockHorizontalPosition == 0.5 && invalidDock.Settings.DockBottomOffset == 12
+            && !invalidDock.Settings.DockShadow && invalidDock.Settings.DockShadowOpacity == 0.5
             && await File.ReadAllTextAsync(badDockPath) == badDockJson,
             "Malformed dock values must preserve data read-only with safe defaults.");
     }
@@ -279,3 +299,14 @@ static void Require(bool condition, string message)
 {
     if (!condition) throw new Exception(message);
 }
+
+Require(new UserSettings().DockStyle == DockStyle.Separate, "Dock style must default to Separate.");
+var connectedStyleJson = System.Text.Json.JsonSerializer.Serialize(new UserSettings { DockStyle = DockStyle.Connected });
+Require(System.Text.Json.JsonSerializer.Deserialize<UserSettings>(connectedStyleJson)!.DockStyle == DockStyle.Connected,
+    "Connected Dock style must survive persistence.");
+try
+{
+    (new UserSettings { DockStyle = (DockStyle)99 }).Validate();
+    throw new Exception("Unknown Dock styles must be rejected.");
+}
+catch (InvalidDataException) { }

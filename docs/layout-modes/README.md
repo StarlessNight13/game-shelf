@@ -34,6 +34,6 @@ The vector compositions below are **new layout diagrams**, not screenshots of th
 
 Dock reuses shared discovery, artwork, launch validation, hosting and settings services. Carousel remains planned. Action Bubble was removed; saved selections (numeric value 1) fall back to Shelf while preserving other preferences. Dock and Carousel retain their persisted values 2 and 3.
 
-Windows Release build, Core migration, Settings background and focused Dock view checks pass; the App background suite stops at the known board assertion. Hosting and actual-desktop acceptance remain pending. Historical Bubble evidence is retained in the [retired specification](action-bubble.md) and release checklist; it does not describe current behavior.
+Windows Release build, Core migration, Settings background and focused Dock view checks previously passed; the App background suite stops at the known board assertion. The settings navigation now uses mode-specific **Shelf options** and **Dock options** pages, with the Dock tray's frosted-glass finish, and those latest UI changes await Windows checks. Hosting and actual-desktop acceptance remain pending. Historical Bubble evidence is retained in the [retired specification](action-bubble.md) and release checklist; it does not describe current behavior.
 
 Keep the [Shelf visual reference](../REFERENCE.md) and [release acceptance matrix](../releases/MANUAL_REGRESSION.md) as the acceptance gates.

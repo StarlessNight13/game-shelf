@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Media;
+using GameShelf.App.Presentation;
 using GameShelf.Core.Settings;
 
 namespace GameShelf.App.Settings;
@@ -71,8 +72,6 @@ public static class DockPreviewLayout
 /// <summary>Illustrative, noninteractive Dock tray shown in Settings. It accepts no input.</summary>
 public sealed class DockSettingsPreview : FrameworkElement
 {
-    private static readonly Brush TrayFill = Frozen(Color.FromRgb(0x1C, 0x1C, 0x1C));
-    private static readonly Brush TrayStroke = Frozen(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF));
     private static readonly Brush HighlightStroke = Frozen(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF));
     private static readonly Brush BaselineBrush = Frozen(Color.FromArgb(0x44, 0x80, 0x80, 0x80));
     private static readonly Brush[] IconFills =
@@ -81,9 +80,12 @@ public sealed class DockSettingsPreview : FrameworkElement
         Frozen(Color.FromRgb(0x5B, 0x7B, 0x6A)), Frozen(Color.FromRgb(0x7A, 0x5C, 0x78)),
         Frozen(Color.FromRgb(0x6B, 0x6F, 0x8A))
     ];
-    private static readonly Pen TrayPen = FrozenPen(TrayStroke, 1);
     private static readonly Pen HighlightPen = FrozenPen(HighlightStroke, 1.5);
     private static readonly Pen BaselinePen = FrozenPen(BaselineBrush, 1, dashed: true);
+    public bool Connected { get; set; }
+    private bool _frostedGlass = UserSettings.DefaultDockFrostedGlass;
+    private bool _shadowEnabled = UserSettings.DefaultDockShadow;
+    private double _shadowOpacity = UserSettings.DefaultDockShadowOpacity;
     private double _iconSize = UserSettings.DefaultDockIconSize;
     private double _horizontalPosition = UserSettings.DefaultDockHorizontalPosition;
     private double _bottomOffset = UserSettings.DefaultDockBottomOffset;
@@ -112,18 +114,61 @@ public sealed class DockSettingsPreview : FrameworkElement
         set => SetValue(ref _bottomOffset, value, UserSettings.DefaultDockBottomOffset);
     }
 
-    public void Update(double iconSize, double horizontalPosition, double bottomOffset)
+    public bool FrostedGlass
+    {
+        get => _frostedGlass;
+        set
+        {
+            if (_frostedGlass == value) return;
+            _frostedGlass = value;
+            InvalidateVisual();
+        }
+    }
+
+    public bool ShadowEnabled
+    {
+        get => _shadowEnabled;
+        set
+        {
+            if (_shadowEnabled == value) return;
+            _shadowEnabled = value;
+            InvalidateVisual();
+        }
+    }
+
+    public double ShadowOpacity
+    {
+        get => _shadowOpacity;
+        set
+        {
+            var next = ClampOpacity(value);
+            if (Math.Abs(_shadowOpacity - next) < 0.0001) return;
+            _shadowOpacity = next;
+            InvalidateVisual();
+        }
+    }
+
+    public void Update(double iconSize, double horizontalPosition, double bottomOffset, bool frostedGlass,
+        bool shadowEnabled, double shadowOpacity)
     {
         _iconSize = FiniteOr(iconSize, UserSettings.DefaultDockIconSize);
         _horizontalPosition = FiniteOr(horizontalPosition, UserSettings.DefaultDockHorizontalPosition);
         _bottomOffset = FiniteOr(bottomOffset, UserSettings.DefaultDockBottomOffset);
+        _frostedGlass = frostedGlass;
+        _shadowEnabled = shadowEnabled && !Connected;
+        _shadowOpacity = ClampOpacity(shadowOpacity);
         InvalidateVisual();
     }
+
+    public void Update(double iconSize, double horizontalPosition, double bottomOffset, bool frostedGlass) =>
+        Update(iconSize, horizontalPosition, bottomOffset, frostedGlass, _shadowEnabled, _shadowOpacity);
 
     public void Update(UserSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        Update(settings.DockIconSize, settings.DockHorizontalPosition, settings.DockBottomOffset);
+        Connected = settings.DockStyle == DockStyle.Connected;
+        Update(settings.DockIconSize, settings.DockHorizontalPosition, settings.DockBottomOffset, settings.DockFrostedGlass,
+            settings.DockShadow, settings.DockShadowOpacity);
     }
 
     protected override Size MeasureOverride(Size availableSize) =>
@@ -131,13 +176,44 @@ public sealed class DockSettingsPreview : FrameworkElement
 
     protected override void OnRender(DrawingContext drawingContext)
     {
-        var result = DockPreviewLayout.Calculate(_iconSize, _horizontalPosition, _bottomOffset);
+        var result = DockPreviewLayout.Calculate(_iconSize, _horizontalPosition, Connected ? 0 : _bottomOffset);
         var baseline = DockPreviewLayout.ViewportHeight - DockPreviewLayout.BaselineInset;
+        var trayPen = new Pen(DockAppearance.TrayBorderBrush(_frostedGlass), 1);
+        trayPen.Freeze();
         drawingContext.DrawLine(BaselinePen, new Point(16, baseline), new Point(DockPreviewLayout.ViewportWidth - 16, baseline));
-        drawingContext.DrawRoundedRectangle(TrayFill, TrayPen, result.Tray, 12, 12);
+        var trayBrush = _frostedGlass
+            ? DockAppearance.TrayBrush(true)
+            : DockAppearance.TrayBrush(false);
+        var trayRadius = result.Tray.Height / 2;
+        var shadowVisible = !Connected && _shadowEnabled && _shadowOpacity > 0;
+        if (shadowVisible)
+        {
+            var shadowRect = result.Tray;
+            shadowRect.Offset(0, 3);
+            shadowRect.Inflate(2, 2);
+            var alpha = (byte)Math.Round(0x66 * _shadowOpacity);
+            drawingContext.DrawRoundedRectangle(Frozen(Color.FromArgb(alpha, 0, 0, 0)), null,
+                shadowRect, trayRadius + 2, trayRadius + 2);
+        }
+        if (Connected)
+        {
+            var rect = result.Tray;
+            var geometry = new StreamGeometry();
+            using (var context = geometry.Open())
+            {
+                context.BeginFigure(rect.BottomLeft, true, true);
+                context.LineTo(new Point(rect.Left, rect.Top + trayRadius), true, false);
+                context.QuadraticBezierTo(rect.TopLeft, new Point(rect.Left + trayRadius, rect.Top), true, false);
+                context.LineTo(new Point(rect.Right - trayRadius, rect.Top), true, false);
+                context.QuadraticBezierTo(rect.TopRight, new Point(rect.Right, rect.Top + trayRadius), true, false);
+                context.LineTo(rect.BottomRight, true, false);
+            }
+            drawingContext.DrawGeometry(trayBrush, trayPen, geometry);
+        }
+        else drawingContext.DrawRoundedRectangle(trayBrush, trayPen, result.Tray, trayRadius, trayRadius);
         foreach (var item in result.Items)
         {
-            var radius = Math.Min(8, item.Bounds.Width / 5);
+            var radius = Math.Min(item.Bounds.Width, item.Bounds.Height) / 2;
             drawingContext.DrawRoundedRectangle(IconFills[item.Index % IconFills.Length],
                 item.Highlighted ? HighlightPen : null, item.Bounds, radius, radius);
         }
@@ -152,6 +228,9 @@ public sealed class DockSettingsPreview : FrameworkElement
     }
 
     private static double FiniteOr(double value, double fallback) => double.IsFinite(value) ? value : fallback;
+
+    private static double ClampOpacity(double value) => Math.Clamp(FiniteOr(value, UserSettings.DefaultDockShadowOpacity),
+        UserSettings.MinimumDockShadowOpacity, UserSettings.MaximumDockShadowOpacity);
 
     private static SolidColorBrush Frozen(Color color)
     {
