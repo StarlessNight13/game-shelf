@@ -1,6 +1,6 @@
 # Game Shelf
 
-> **Layout modes:** [Action Bubble](docs/layout-modes/action-bubble.md) is implemented as an opt-in layout (stationary Circle rings with outward pop or Hexagon honeycomb with in-place scaling, saved appearance and scrolling; focused Windows integration checks pass; full acceptance pending). [Dock and Carousel](docs/layout-modes/README.md) remain design-only. The DVD-case Shelf remains the default and unchanged.
+> **Layout modes:** [Dock](docs/layout-modes/dock.md) is implemented as an opt-in layout with independent size and placement settings; focused Windows background checks pass, while the default App background suite has a board assertion failure and desktop acceptance remains pending. [Carousel](docs/layout-modes/carousel.md) remains design-only. The DVD-case Shelf remains the default and unchanged.
 
 A Windows desktop game shelf inspired by the physical DVD-case display in the [original Reddit post](https://www.reddit.com/r/desktops/s/z3bRaxvbXV).
 
@@ -288,13 +288,12 @@ The helper minimizes/restores normal windows, uses an owned neutral backdrop and
 - `src/GameShelf.App/Launching/` – fresh local launch validation, repeat protection and isolated Windows dispatch
 - `src/GameShelf.App/Settings/` – settings dialog and explicit startup/save coordination
 - `src/GameShelf.App/Background/` – native tray, current-user logon entry and instance guard
-- `src/GameShelf.App/Views/ActionBubbleView.xaml(.cs)` – Action Bubble view; `src/GameShelf.App/Presentation/BubbleLayout.cs` / `BubbleMetrics.cs` – stationary ring/honeycomb geometry
 - `tests/GameShelf.Core.SmokeTests/` – dependency-free core smoke test
 - `tests/GameShelf.Discovery.SmokeTests/` – synthetic provider, aggregation, manual-storage and cancellation checks
 - `tests/GameShelf.Artwork.SmokeTests/` – HTTP/bounds/error/cancellation, cache/offline, native credentials and picker checks
 - `tests/GameShelf.Launching.SmokeTests/` – platform/identity/cancellation checks and owned native process creation
 - `tests/GameShelf.Settings.SmokeTests/` – storage/recovery, preference projection, startup, instance and tray checks
-- `tests/GameShelf.App.SmokeTests/` – Windows WPF animation, layout, focus and artwork checks (includes `BubbleChecks.cs` for Action Bubble geometry/interaction)
+- `tests/GameShelf.App.SmokeTests/` – Windows WPF animation, layout, focus and artwork checks
 - `src/GameShelf.App/Hosting/` – isolated Explorer detection, native regions, monitor placement and lifecycle handling
 - `tests/GameShelf.Hosting.SmokeTests/` – Windows native region/fallback checks and opt-in actual Explorer checks
 - `scripts/Capture-Preview.ps1` – actual Windows desktop screenshots and interaction checks

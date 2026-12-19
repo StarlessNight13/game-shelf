@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Source-linked so the pure Dock geometry/motion runs without WPF or a desktop. -->
+    <Compile Include="../../src/GameShelf.App/Presentation/DockMetrics.cs" Link="DockMetrics.cs" />
+    <Compile Include="../../src/GameShelf.App/Presentation/DockLayout.cs" Link="DockLayout.cs" />
+    <Compile Include="../../src/GameShelf.App/Presentation/DockMotion.cs" Link="DockMotion.cs" />
+  </ItemGroup>
+</Project>

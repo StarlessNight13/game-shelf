@@ -11,8 +11,10 @@ namespace GameShelf.App.Hosting;
 /// <summary>Owns only the disposable shelf child; the normal control window survives shell failure.</summary>
 public sealed class WindowsDesktopHost : IDesktopHost
 {
+    private enum HostLayout { Shelf, Dock }
+
     private readonly Func<IDesktopContentView> _createContent;
-    private readonly bool _bubble;
+    private readonly HostLayout _layout;
     private readonly Func<ExplorerDesktopSurface?> _findSurface;
     private readonly Func<ExplorerDesktopSurface, Task<Rect[]>> _readIcons;
     private readonly Dispatcher _dispatcher;
@@ -31,24 +33,28 @@ public sealed class WindowsDesktopHost : IDesktopHost
     private string _refreshReason = "Desktop changed";
     private Task<Rect[]>? _iconQuery;
     private ExplorerDesktopSurface? _iconQuerySurface;
+    private bool _positioning;
+    private ShelfView? _sizedShelf;
+    private DockView? _sizedDock;
+    private EventHandler? _preferredSizeChanged;
 
     public WindowsDesktopHost(Func<ShelfView> createShelf) : this(createShelf, ExplorerDesktopSurface.Find) { }
 
     internal WindowsDesktopHost(Func<ShelfView> createShelf, Func<ExplorerDesktopSurface?> findSurface,
         Func<ExplorerDesktopSurface, Task<Rect[]>>? readIcons = null)
-        : this(() => new ShelfDesktopContentView(createShelf()), false, findSurface, readIcons) { }
+        : this(() => new ShelfDesktopContentView(createShelf()), HostLayout.Shelf, findSurface, readIcons) { }
 
-    public WindowsDesktopHost(Func<ActionBubbleView> createBubble) : this(createBubble, ExplorerDesktopSurface.Find) { }
+    public WindowsDesktopHost(Func<DockView> createDock) : this(createDock, ExplorerDesktopSurface.Find) { }
 
-    internal WindowsDesktopHost(Func<ActionBubbleView> createBubble, Func<ExplorerDesktopSurface?> findSurface,
+    internal WindowsDesktopHost(Func<DockView> createDock, Func<ExplorerDesktopSurface?> findSurface,
         Func<ExplorerDesktopSurface, Task<Rect[]>>? readIcons = null)
-        : this(() => new ActionBubbleDesktopContentView(createBubble()), true, findSurface, readIcons) { }
+        : this(() => new DockDesktopContentView(createDock()), HostLayout.Dock, findSurface, readIcons) { }
 
-    internal WindowsDesktopHost(Func<IDesktopContentView> createContent, bool bubble, Func<ExplorerDesktopSurface?> findSurface,
+    private WindowsDesktopHost(Func<IDesktopContentView> createContent, HostLayout layout, Func<ExplorerDesktopSurface?> findSurface,
         Func<ExplorerDesktopSurface, Task<Rect[]>>? readIcons = null)
     {
         _createContent = createContent;
-        _bubble = bubble;
+        _layout = layout;
         _findSurface = findSurface;
         _readIcons = readIcons ?? (surface => Task.Run(surface.ReadIconBounds));
         _dispatcher = Dispatcher.CurrentDispatcher;
@@ -75,8 +81,8 @@ public sealed class WindowsDesktopHost : IDesktopHost
     internal nint NotificationHandle => _notifications.Handle;
     public double HorizontalPosition { get; set; } = 0.5;
     public double BottomOffset { get; set; } = 12;
-    public double BubbleHorizontalPosition { get; set; } = 1;
-    public double BubbleVerticalPosition { get; set; } = 0;
+    public double DockHorizontalPosition { get; set; } = 0.5;
+    public double DockBottomOffset { get; set; } = 12;
 
     public async Task SetModeAsync(DesktopHostMode mode, string? monitorDevice = null)
     {
@@ -145,26 +151,30 @@ public sealed class WindowsDesktopHost : IDesktopHost
             child.RegionFailed += Child_RegionFailed;
             _desktop = child;
             _surface = surface;
-            if (child.HostedContent.View is ActionBubbleView bubbleView)
-            {
-                var ownedChild = child;
-                bubbleView.PreferredSizeChanged += (_, _) =>
-                {
-                    if (ReferenceEquals(_desktop, ownedChild) && surface.IsAlive)
-                        Position(ownedChild, surface, monitor);
-                };
-            }
-            else if (child.HostedContent.View is ShelfView shelfView)
+
+            if (child.HostedContent.View is ShelfView shelfView)
             {
                 // Catalog, item-size or board changes resize the shelf so hover stays scrollbar-free when it fits.
-                var ownedChild = child;
-                shelfView.PreferredSizeChanged += (_, _) =>
+                _sizedShelf = shelfView;
+                _preferredSizeChanged = (_, _) =>
                 {
-                    if (!ReferenceEquals(_desktop, ownedChild) || !surface.IsAlive) return;
+                    if (!ReferenceEquals(_desktop, child) || !surface.IsAlive) return;
                     // A failed resize keeps the previous bounds; the scrollbar remains the overflow path.
-                    try { Position(ownedChild, surface, monitor); }
+                    try { Position(child, surface, monitor); }
                     catch (Exception error) when (error is Win32Exception or InvalidOperationException) { }
                 };
+                shelfView.PreferredSizeChanged += _preferredSizeChanged;
+            }
+            else if (child.HostedContent.View is DockView dockView)
+            {
+                _sizedDock = dockView;
+                _preferredSizeChanged = (_, _) =>
+                {
+                    if (!ReferenceEquals(_desktop, child) || !surface.IsAlive || _positioning) return;
+                    try { Position(child, surface, monitor); }
+                    catch (Exception error) when (error is Win32Exception or InvalidOperationException) { }
+                };
+                dockView.PreferredSizeChanged += _preferredSizeChanged;
             }
 
             HookShell(surface.ProcessId);
@@ -182,10 +192,18 @@ public sealed class WindowsDesktopHost : IDesktopHost
 
     private void Position(DesktopShelfWindow child, ExplorerDesktopSurface surface, DesktopMonitor monitor)
     {
+        if (_positioning) return;
+        _positioning = true;
+        try { PositionCore(child, surface, monitor); }
+        finally { _positioning = false; }
+    }
+
+    private void PositionCore(DesktopShelfWindow child, ExplorerDesktopSurface surface, DesktopMonitor monitor)
+    {
         var dpi = DesktopNative.GetDpiForWindow(child.Handle);
         var scale = (dpi == 0 ? 96 : dpi) / 96.0;
         if (dpi != 0) _lastDpiScale = scale;
-        if (!_bubble)
+        if (_layout == HostLayout.Shelf)
         {
             var width = (int)Math.Min(child.Shelf.PreferredWindowSize.Width * scale, monitor.WorkArea.Width);
             var height = (int)Math.Ceiling(child.Shelf.PreferredWindowSize.Height * scale);
@@ -206,31 +224,32 @@ public sealed class WindowsDesktopHost : IDesktopHost
             return;
         }
 
-        var preferred = child.Shelf.PreferredWindowSize;
-        var bubbleWidth = (int)Math.Round(preferred.Width * scale);
-        var bubbleHeight = (int)Math.Round(preferred.Height * scale);
-        if (bubbleWidth > monitor.WorkArea.Width) bubbleWidth = (int)monitor.WorkArea.Width;
-        if (bubbleHeight > monitor.WorkArea.Height) bubbleHeight = (int)monitor.WorkArea.Height;
-        var anchor = child.Shelf.Anchor;
-        var anchorX = anchor.X * scale;
-        var anchorY = anchor.Y * scale;
-        var targetX = monitor.WorkArea.Left + monitor.WorkArea.Width * Math.Clamp(BubbleHorizontalPosition, 0, 1);
-        var targetY = monitor.WorkArea.Top + monitor.WorkArea.Height * Math.Clamp(BubbleVerticalPosition, 0, 1);
-        var left = targetX - anchorX;
-        var top = targetY - anchorY;
-        left = Math.Clamp(left, monitor.WorkArea.Left, monitor.WorkArea.Right - bubbleWidth);
-        top = Math.Clamp(top, monitor.WorkArea.Top, monitor.WorkArea.Bottom - bubbleHeight);
-        var bubblePoint = new DesktopNative.NativePoint
+        if (_layout == HostLayout.Dock)
         {
-            X = (int)Math.Round(left), Y = (int)Math.Round(top)
-        };
-        if (!DesktopNative.ScreenToClient(surface.IconView, ref bubblePoint)) throw new Win32Exception("Could not map desktop coordinates.");
-        if (!DesktopNative.SetWindowPos(child.Handle, 0, bubblePoint.X, bubblePoint.Y, bubbleWidth, bubbleHeight, DesktopNative.PositionFlags))
-            throw new Win32Exception("Could not position the desktop bubble.");
-        if (!DesktopNative.GetWindowRect(surface.IconView, out var bubbleParentBounds)
-            || !DesktopNative.GetWindowRect(child.Handle, out var bubbleChildBounds)
-            || !bubbleParentBounds.ToRect().Contains(bubbleChildBounds.ToRect()))
-            throw new InvalidOperationException("Explorer's desktop surface does not cover this monitor.");
+            var dock = (DockDesktopContentView)child.HostedContent;
+            var workWidthDips = monitor.WorkArea.Width / scale;
+            dock.AvailableWidth = workWidthDips; // Must precede PreferredWindowSize: the view reserves its full motion/control envelope.
+            var dockPreferred = dock.PreferredWindowSize;
+            if (dockPreferred.Width > workWidthDips + 0.01 || dockPreferred.Height > monitor.WorkArea.Height / scale + 0.01)
+                throw new InvalidOperationException("This monitor is too small for the Dock's reserved motion envelope and controls.");
+            var dockWidth = (int)Math.Ceiling(dockPreferred.Width * scale);
+            var dockHeight = (int)Math.Ceiling(dockPreferred.Height * scale);
+            var dockAnchor = dock.Anchor;
+            var dockTargetX = monitor.WorkArea.Left + monitor.WorkArea.Width * Math.Clamp(DockHorizontalPosition, 0, 1);
+            var dockTargetY = monitor.WorkArea.Bottom - Math.Max(0, DockBottomOffset) * scale;
+            var dockLeft = Math.Clamp(dockTargetX - dockAnchor.X * scale, monitor.WorkArea.Left, monitor.WorkArea.Right - dockWidth);
+            var dockTop = Math.Clamp(dockTargetY - dockAnchor.Y * scale, monitor.WorkArea.Top, monitor.WorkArea.Bottom - dockHeight);
+            var point = new DesktopNative.NativePoint { X = (int)Math.Round(dockLeft), Y = (int)Math.Round(dockTop) };
+            if (!DesktopNative.ScreenToClient(surface.IconView, ref point)) throw new Win32Exception("Could not map desktop coordinates.");
+            if (!DesktopNative.SetWindowPos(child.Handle, 0, point.X, point.Y, dockWidth, dockHeight, DesktopNative.PositionFlags))
+                throw new Win32Exception("Could not position the desktop Dock.");
+            if (!DesktopNative.GetWindowRect(surface.IconView, out var dockParentBounds)
+                || !DesktopNative.GetWindowRect(child.Handle, out var dockChildBounds)
+                || !dockParentBounds.ToRect().Contains(dockChildBounds.ToRect()))
+                throw new InvalidOperationException("Explorer's desktop surface does not cover this monitor.");
+            return;
+        }
+
     }
 
     private async Task<Rect[]> ReadIconsAsync(ExplorerDesktopSurface surface)
@@ -382,6 +401,12 @@ public sealed class WindowsDesktopHost : IDesktopHost
 
     private void ReleaseDesktop()
     {
+        if (_preferredSizeChanged is not null)
+        {
+            if (_sizedShelf is not null) _sizedShelf.PreferredSizeChanged -= _preferredSizeChanged;
+            if (_sizedDock is not null) _sizedDock.PreferredSizeChanged -= _preferredSizeChanged;
+        }
+        _sizedShelf = null; _sizedDock = null; _preferredSizeChanged = null;
         _activity?.Dispose();
         _activity = null;
         IsSuspended = false;
@@ -410,27 +435,6 @@ public sealed class WindowsDesktopHost : IDesktopHost
         return monitor?.WorkArea ?? Rect.Empty;
     }
 
-    /// <summary>
-    /// Return the bubble's actual clamped anchor, not the requested preference. Near an edge those differ,
-    /// and starting a drag from the preference would leave a dead zone before the window begins to move.
-    /// </summary>
-    public (double Horizontal, double Vertical) GetCurrentBubbleAnchor()
-    {
-        if (_desktop is { } child && DesktopNative.IsWindow(child.Handle)
-            && DesktopNative.GetWindowRect(child.Handle, out var bounds))
-        {
-            var workArea = GetActiveWorkArea();
-            if (workArea.Width > 0 && workArea.Height > 0)
-            {
-                var anchor = child.Shelf.Anchor;
-                var scale = ActiveDpiScale;
-                return (Math.Clamp((bounds.Left + anchor.X * scale - workArea.Left) / workArea.Width, 0, 1),
-                    Math.Clamp((bounds.Top + anchor.Y * scale - workArea.Top) / workArea.Height, 0, 1));
-            }
-        }
-        return (BubbleHorizontalPosition, BubbleVerticalPosition);
-    }
-
     /// <summary>Live child-window DPI scale, with the last known good value and a 1.0 fallback before first attach.</summary>
     internal double ActiveDpiScale
     {
@@ -453,34 +457,6 @@ public sealed class WindowsDesktopHost : IDesktopHost
     }
 
     public Rect ActiveWorkArea => GetActiveWorkArea();
-
-    /// <summary>
-    /// Live reposition used while dragging: moves the hosted bubble to a new normalized anchor.
-    /// Transient failures keep the last good position; the attachment is escalated to the
-    /// existing fallback only when it is genuinely lost.
-    /// </summary>
-    public void MoveBubbleAnchor(double horizontal, double vertical)
-    {
-        var previousH = BubbleHorizontalPosition;
-        var previousV = BubbleVerticalPosition;
-        BubbleHorizontalPosition = Math.Clamp(horizontal, 0, 1);
-        BubbleVerticalPosition = Math.Clamp(vertical, 0, 1);
-        if (_desktop is not { } child || _surface is not { IsAlive: true }) return;
-        try
-        {
-            var monitor = Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice) ?? Monitors.FirstOrDefault();
-            if (monitor is not null) Position(child, _surface, monitor);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            // Keep the last good saved position on transient failures.
-            BubbleHorizontalPosition = previousH;
-            BubbleVerticalPosition = previousV;
-            if (_disposed || !_requestedDesktop) return;
-            if (_surface is not { IsAlive: true } || !DesktopNative.IsWindow(child.Handle))
-                FallBack(exception.Message);
-        }
-    }
 
     public void Dispose()
     {

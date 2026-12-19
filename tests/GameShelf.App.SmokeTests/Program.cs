@@ -32,6 +32,7 @@ internal static partial class Program
     {
         CheckPerformanceBuild();
         var background = args.Contains("--background", StringComparer.Ordinal);
+        var dockOnly = args.Contains("--dock-only", StringComparer.Ordinal);
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
         if (!background)
         {
@@ -47,7 +48,7 @@ internal static partial class Program
                 return MeasureAnimationLayout(args);
         }
 #endif
-        if (background || !args.Contains("--bubble-only"))
+        if (dockOnly) return RunDockBackgroundContracts();
         {
             try { CheckBoardContracts(); }
             catch (Exception exception) { Console.Error.WriteLine(exception); return 1; }
@@ -69,13 +70,6 @@ internal static partial class Program
         {
             try
             {
-                if (args.Contains("--bubble-only"))
-                {
-                    await CheckBubbleAsync();
-                    result = 0;
-                    window.Close();
-                    return;
-                }
                 await CheckLibraryControllerAsync();
                 await CheckResidentFeedbackAsync();
                 if (args.Contains("--local-discovery"))
@@ -108,7 +102,6 @@ internal static partial class Program
                 await CheckPreferredWidthAsync();
                 await CheckLaunchFeedbackAsync(shelf, window, cases);
                 await CheckPointerPathAsync(shelf, window, games);
-                await CheckBubbleAsync();
                 cases = Descendants<GameCase>(shelf).ToArray();
                 window.UpdateLayout();
 

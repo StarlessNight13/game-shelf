@@ -2,6 +2,7 @@
   <Project Path="src/GameShelf.Core/GameShelf.Core.csproj" />
   <Project Path="src/GameShelf.App/GameShelf.App.csproj" />
   <Project Path="tests/GameShelf.Core.SmokeTests/GameShelf.Core.SmokeTests.csproj" />
+  <Project Path="tests/GameShelf.Dock.SmokeTests/GameShelf.Dock.SmokeTests.csproj" />
   <Project Path="tests/GameShelf.Filtering.SmokeTests/GameShelf.Filtering.SmokeTests.csproj" />
   <Project Path="tests/GameShelf.App.SmokeTests/GameShelf.App.SmokeTests.csproj" />
   <Project Path="tests/GameShelf.Hosting.SmokeTests/GameShelf.Hosting.SmokeTests.csproj" />

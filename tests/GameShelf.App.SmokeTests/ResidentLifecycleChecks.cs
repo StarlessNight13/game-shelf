@@ -12,6 +12,25 @@ namespace GameShelf.App.SmokeTests;
 
 internal static partial class Program
 {
+    private static int RunDockBackgroundContracts()
+    {
+        var result = 1;
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.Startup += (_, _) =>
+        {
+            try
+            {
+                DockChecks.Run();
+                Console.WriteLine("PASS: focused background Dock view contracts. SKIP: visible input, focus, menu popup and desktop acceptance.");
+                result = 0;
+            }
+            catch (Exception exception) { Console.Error.WriteLine(exception); }
+            finally { app.Shutdown(result); }
+        };
+        app.Run();
+        return result;
+    }
+
     private static int RunBackgroundContracts()
     {
         var result = 1;
@@ -23,7 +42,8 @@ internal static partial class Program
                 await CheckLibraryControllerAsync();
                 CheckArtwork();
                 await CheckArtworkRefreshControllerAsync();
-                Console.WriteLine("PASS: background library/artwork contracts. SKIP: visible controller, focus, keyboard, popup and physical interaction checks.");
+                DockChecks.Run();
+                Console.WriteLine("PASS: background library/artwork/Dock contracts. SKIP: visible controller, focus, keyboard, popup and physical interaction checks.");
                 result = 0;
             }
             catch (Exception exception) { Console.Error.WriteLine(exception); }

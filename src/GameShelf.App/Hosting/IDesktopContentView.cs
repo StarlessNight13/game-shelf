@@ -14,13 +14,20 @@ internal interface IDesktopContentView
     /// <summary>Preferred child-window size in DIPs.</summary>
     Size PreferredWindowSize { get; }
 
+    /// <summary>
+    /// True when the view animates its faces with render transforms instead of layout.
+    /// The host consumes <see cref="InteractiveBoundsInvalidated"/> through a coalesced
+    /// dispatcher update so animated region changes cannot fall behind visual frames.
+    /// </summary>
+    bool UsesTransformMotion { get; }
+
     bool IsSuspended { get; }
 
     /// <summary>
     /// The view's fixed design point (DIPs) that a normalized desktop anchor maps to.
-    /// Shelf views leave this at the origin; Action Bubble uses its ring centre.
-    /// The host positions the window so this point lands on the normalized anchor;
-    /// it must not be rewritten after positioning.
+    /// Shelf views leave this at the origin; Dock uses
+    /// its fixed bottom-centre design point. The host positions the window so this point
+    /// lands on the normalized anchor; it must not be rewritten after positioning.
     /// </summary>
     Point Anchor { get; set; }
 

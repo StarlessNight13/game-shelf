@@ -36,8 +36,6 @@ public partial class SettingsWindow : Window
     private bool _startupReadable;
     private readonly ArtworkConnection? _connection;
     private readonly AutomaticArtworkQueue? _artworkQueue;
-    private double _bubbleH = 1;
-    private double _bubbleV = 0;
     private string? _boardImagePath;
     private bool _updatingBoardControls;
     private Point? _widgetDragOrigin;
@@ -95,19 +93,19 @@ public partial class SettingsWindow : Window
         Desktop.IsChecked = current.DesktopMode;
         Dragging.IsChecked = current.EnableShelfDragging;
         AutomaticArtwork.IsChecked = current.AutomaticArtwork;
-        BubbleCircle.IsChecked = current.BubbleAppearance == BubbleAppearance.Circle;
-        BubbleHexagon.IsChecked = current.BubbleAppearance == BubbleAppearance.Hexagon;
-        _bubbleH = current.BubbleHorizontalPosition;
-        _bubbleV = current.BubbleVerticalPosition;
         var layout = current.Layout;
-        var unsupportedSaved = layout is LayoutMode.Dock or LayoutMode.Carousel;
+        var unsupportedSaved = layout == LayoutMode.Carousel;
         if (unsupportedSaved) layout = LayoutMode.Shelf;
         LayoutShelf.IsChecked = layout == LayoutMode.Shelf;
-        LayoutBubble.IsChecked = layout == LayoutMode.ActionBubble;
-        BubbleOptions.Visibility = LayoutBubble.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        LayoutDock.IsChecked = layout == LayoutMode.Dock;
+        DockOptions.Visibility = LayoutDock.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         if (unsupportedSaved) Status.Text += " Saved layout is a planned mode currently shown as Shelf.";
         Horizontal.Value = current.HorizontalPosition;
         Bottom.Value = current.BottomOffset;
+        DockIconSizeSlider.Value = current.DockIconSize;
+        DockHorizontalPositionSlider.Value = current.DockHorizontalPosition;
+        DockBottomOffsetSlider.Value = current.DockBottomOffset;
+        UpdateDockPreview();
         UpdateBoardControls(() =>
         {
             ItemSize.Value = current.ShelfItemScale * 100;
@@ -471,9 +469,25 @@ public partial class SettingsWindow : Window
     private void ResetTypography_Click(object sender, RoutedEventArgs e) => UpdateBoardControls(() => SetTypographyControls(DefaultAppearance));
     private void ResetImagePlacement_Click(object sender, RoutedEventArgs e) => UpdateBoardControls(() => SetImagePlacementControls(DefaultAppearance));
     private void ResetDropdown_Click(object sender, RoutedEventArgs e) => UpdateBoardControls(() => SetDropdownControls(DefaultAppearance, Defaults.DropdownFontSize));
-    private void ResetBubble_Click(object sender, RoutedEventArgs e) { _bubbleH = 1; _bubbleV = 0; Status.Text = "Bubble position reset to top-right. Apply to preview it or Save to keep it."; }
+    private void ResetDock_Click(object sender, RoutedEventArgs e)
+    {
+        DockIconSizeSlider.Value = UserSettings.DefaultDockIconSize;
+        DockHorizontalPositionSlider.Value = UserSettings.DefaultDockHorizontalPosition;
+        DockBottomOffsetSlider.Value = UserSettings.DefaultDockBottomOffset;
+        Status.Text = "Dock options reset to 40 DIP, centered and 12 DIP above the work area.";
+    }
+    private void Dock_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateDockPreview();
+    private void UpdateDockPreview()
+    {
+        // Slider values change while InitializeComponent is still creating named controls.
+        if (!_ready || DockPreview is null) return;
+        DockPreview.Update(DockIconSizeSlider.Value, DockHorizontalPositionSlider.Value, DockBottomOffsetSlider.Value);
+    }
     private void LayoutMode_Checked(object sender, RoutedEventArgs e)
-    { if (_ready && BubbleOptions is not null) BubbleOptions.Visibility = LayoutBubble.IsChecked == true ? Visibility.Visible : Visibility.Collapsed; }
+    {
+        if (!_ready || DockOptions is null) return;
+        DockOptions.Visibility = LayoutDock.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
@@ -509,10 +523,10 @@ public partial class SettingsWindow : Window
             DesktopMode = Desktop.IsChecked == true,
             EnableShelfDragging = Dragging.IsChecked == true,
             AutomaticArtwork = AutomaticArtwork.IsChecked == true,
-            Layout = LayoutBubble.IsChecked == true ? LayoutMode.ActionBubble : LayoutMode.Shelf,
-            BubbleAppearance = BubbleHexagon.IsChecked == true ? BubbleAppearance.Hexagon : BubbleAppearance.Circle,
-            BubbleHorizontalPosition = _bubbleH,
-            BubbleVerticalPosition = _bubbleV,
+            Layout = LayoutDock.IsChecked == true ? LayoutMode.Dock : LayoutMode.Shelf,
+            DockIconSize = DockIconSizeSlider.Value,
+            DockHorizontalPosition = DockHorizontalPositionSlider.Value,
+            DockBottomOffset = DockBottomOffsetSlider.Value,
             MonitorDevice = monitor,
             HorizontalPosition = Horizontal.Value,
             BottomOffset = Bottom.Value,

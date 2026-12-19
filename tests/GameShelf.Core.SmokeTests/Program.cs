@@ -32,6 +32,10 @@ Require(defaults.BubbleAppearance == BubbleAppearance.Circle, "Default bubble ap
 Require((int)BubbleAppearance.Circle == 0 && (int)BubbleAppearance.Hexagon == 1, "Appearance persistence values changed.");
 Require(defaults.Layout == LayoutMode.Shelf, "Default layout must be Shelf.");
 Require(defaults.BubbleHorizontalPosition == 1 && defaults.BubbleVerticalPosition == 0, "Default bubble placement must be (1,0).");
+Require((int)LayoutMode.Dock == 2, "Dock must keep layout value 2.");
+Require(defaults.DockIconSize == UserSettings.DefaultDockIconSize && defaults.DockIconSize == 40
+    && defaults.DockHorizontalPosition == 0.5 && defaults.DockBottomOffset == 12,
+    "Default dock preferences must be 40 DIP icons, centered, 12 DIP above the work area.");
 Require(defaults.BoardWidgets.Widgets.Single(w => w.Enabled).Kind == BoardWidgetKind.GameCount
     && defaults.BoardWidgets.Widgets.Single(w => w.Enabled).Zone == BoardWidgetZone.Center, "Fresh widget default must be centered GameCount only.");
 Require(defaults.BoardWidgets.Widgets.Length == Enum.GetValues<BoardWidgetKind>().Length, "Fresh widget defaults must include every widget kind.");
@@ -43,19 +47,45 @@ try
     var settingsPath = Path.Combine(settingsRoot, "settings.json");
     var store = new JsonSettingsStore(settingsPath);
     await store.LoadAsync();
-    var saved = new UserSettings { Layout = LayoutMode.ActionBubble, BubbleAppearance = BubbleAppearance.Hexagon, BubbleHorizontalPosition = 0.25, BubbleVerticalPosition = 0.75 };
+    var saved = new UserSettings
+    {
+        Layout = LayoutMode.Shelf, BubbleAppearance = BubbleAppearance.Hexagon,
+        BubbleHorizontalPosition = 0.25, BubbleVerticalPosition = 0.75,
+        DockIconSize = 48, DockHorizontalPosition = 0.25, DockBottomOffset = 180
+    };
     await store.SaveAsync(saved);
     var loaded = (await store.LoadAsync()).Settings;
     Require(loaded.BubbleAppearance == BubbleAppearance.Hexagon, "Round trip lost Hexagon appearance.");
-    Require(loaded.Layout == LayoutMode.ActionBubble, "Round trip lost Layout.");
+    Require(loaded.Layout == LayoutMode.Shelf, "Round trip lost Layout.");
     Require(loaded.BubbleHorizontalPosition == 0.25, "Round trip lost horizontal bubble position.");
     Require(loaded.BubbleVerticalPosition == 0.75, "Round trip lost vertical bubble position.");
+    Require(loaded.DockIconSize == 48 && loaded.DockHorizontalPosition == 0.25 && loaded.DockBottomOffset == 180,
+        "Round trip lost dock preferences or changed them with saved bubble placement.");
+    Require(loaded.BottomOffset == defaults.BottomOffset && loaded.HorizontalPosition == defaults.HorizontalPosition,
+        "Dock preferences must stay independent of Shelf placement.");
+
+    var dockPath = Path.Combine(settingsRoot, "dock.json");
+    var dockStore = new JsonSettingsStore(dockPath);
+    await dockStore.LoadAsync();
+    var dockSaved = new UserSettings
+    {
+        Layout = LayoutMode.Dock, DockIconSize = 32, DockHorizontalPosition = 0, DockBottomOffset = 0,
+        HorizontalPosition = 0.3, BubbleHorizontalPosition = 0.2
+    };
+    await dockStore.SaveAsync(dockSaved);
+    var dockLoaded = (await dockStore.LoadAsync()).Settings;
+    Require(dockLoaded.Layout == LayoutMode.Dock && dockLoaded.DockIconSize == 32
+        && dockLoaded.DockHorizontalPosition == 0 && dockLoaded.DockBottomOffset == 0
+        && dockLoaded.HorizontalPosition == 0.3 && dockLoaded.BubbleHorizontalPosition == 0.2,
+        "Dock layout (value 2) and minimum dock preferences must round-trip without disturbing Shelf/Bubble placement.");
 
     var legacyPath = Path.Combine(settingsRoot, "legacy.json");
     await File.WriteAllTextAsync(legacyPath, "{\"version\":1}");
     var legacy = (await new JsonSettingsStore(legacyPath).LoadAsync()).Settings;
     Require(legacy.Layout == LayoutMode.Shelf, "Legacy settings must default to Shelf.");
     Require(legacy.BubbleHorizontalPosition == 1 && legacy.BubbleVerticalPosition == 0, "Legacy settings must default bubble placement to (1,0).");
+    Require(legacy.DockIconSize == 40 && legacy.DockHorizontalPosition == 0.5 && legacy.DockBottomOffset == 12,
+        "Legacy settings without dock fields must receive dock defaults.");
 
     Require(legacy.BubbleAppearance == BubbleAppearance.Circle, "Legacy settings must default to Circle.");
     var oldBoardPath = Path.Combine(settingsRoot, "old-board.json");
@@ -101,15 +131,24 @@ try
     foreach (var version in new[] { 0, 1 })
     {
         var oldPath = Path.Combine(settingsRoot, $"bubble-v{version}.json");
-        await File.WriteAllTextAsync(oldPath, "{\"version\":" + version + ",\"layout\":1,\"horizontalPosition\":0.3,\"bottomOffset\":40,\"bubbleHorizontalPosition\":0.2,\"bubbleVerticalPosition\":0.8}");
+        await File.WriteAllTextAsync(oldPath, "{\"version\":" + version + ",\"layout\":1,\"horizontalPosition\":0.3,\"bottomOffset\":40,\"bubbleHorizontalPosition\":0.2,\"bubbleVerticalPosition\":0.8,\"dockIconSize\":52,\"dockHorizontalPosition\":0.4,\"dockBottomOffset\":90}");
         var oldStore = new JsonSettingsStore(oldPath);
         var migrated = await oldStore.LoadAsync();
         Require(migrated.CanSave && migrated.Settings.BubbleAppearance == BubbleAppearance.Circle
-            && migrated.Settings.Layout == LayoutMode.ActionBubble && migrated.Settings.HorizontalPosition == 0.3
+            && migrated.Settings.Layout == LayoutMode.Shelf && migrated.Settings.HorizontalPosition == 0.3
             && migrated.Settings.BottomOffset == 40 && migrated.Settings.BubbleHorizontalPosition == 0.2
-            && migrated.Settings.BubbleVerticalPosition == 0.8, "Migration lost appearance defaults or existing positions.");
+            && migrated.Settings.BubbleVerticalPosition == 0.8
+            && migrated.Settings.DockIconSize == 52 && migrated.Settings.DockHorizontalPosition == 0.4
+            && migrated.Settings.DockBottomOffset == 90,
+            "Migration lost appearance defaults, existing positions or dock preferences.");
         await oldStore.SaveAsync(migrated.Settings);
-        Require((await oldStore.LoadAsync()).Settings.BubbleAppearance == BubbleAppearance.Circle, "Circle round trip failed.");
+        var migratedReloaded = (await oldStore.LoadAsync()).Settings;
+        Require(migratedReloaded.BubbleAppearance == BubbleAppearance.Circle
+            && migratedReloaded.HorizontalPosition == 0.3 && migratedReloaded.BottomOffset == 40
+            && migratedReloaded.BubbleHorizontalPosition == 0.2 && migratedReloaded.BubbleVerticalPosition == 0.8
+            && migratedReloaded.DockIconSize == 52 && migratedReloaded.DockHorizontalPosition == 0.4
+            && migratedReloaded.DockBottomOffset == 90,
+            "Circle round trip failed or altered existing dock preferences.");
     }
     foreach (var bad in new[] { -1, 2, 999 })
     {
@@ -134,6 +173,66 @@ try
     // Undefined enum value.
     try { new UserSettings { Layout = (LayoutMode)999 }.Validate(); throw new Exception("Expected validation failure."); }
     catch (InvalidDataException) { }
+
+    // Missing Dock fields receive defaults when older settings are loaded and saved,
+    // without disturbing existing Shelf/Bubble preferences.
+    var missingDockPath = Path.Combine(settingsRoot, "missing-dock.json");
+    await File.WriteAllTextAsync(missingDockPath, "{\"version\":1,\"layout\":1,\"horizontalPosition\":0.3,\"bottomOffset\":40,\"bubbleHorizontalPosition\":0.2,\"bubbleVerticalPosition\":0.8}");
+    var missingDockStore = new JsonSettingsStore(missingDockPath);
+    var missingDock = await missingDockStore.LoadAsync();
+    Require(missingDock.CanSave && missingDock.Settings.Layout == LayoutMode.Shelf
+        && missingDock.Settings.HorizontalPosition == 0.3 && missingDock.Settings.BottomOffset == 40
+        && missingDock.Settings.BubbleHorizontalPosition == 0.2 && missingDock.Settings.BubbleVerticalPosition == 0.8
+        && missingDock.Settings.DockIconSize == 40 && missingDock.Settings.DockHorizontalPosition == 0.5
+        && missingDock.Settings.DockBottomOffset == 12,
+        "Settings without Dock fields must default Dock preferences while preserving existing fields.");
+    await missingDockStore.SaveAsync(missingDock.Settings);
+    var missingDockReloaded = (await missingDockStore.LoadAsync()).Settings;
+    Require(missingDockReloaded.Layout == LayoutMode.Shelf
+        && missingDockReloaded.HorizontalPosition == 0.3 && missingDockReloaded.BottomOffset == 40
+        && missingDockReloaded.BubbleHorizontalPosition == 0.2 && missingDockReloaded.BubbleVerticalPosition == 0.8
+        && missingDockReloaded.DockIconSize == 40 && missingDockReloaded.DockHorizontalPosition == 0.5
+        && missingDockReloaded.DockBottomOffset == 12,
+        "Saving migrated settings must preserve existing fields and store default Dock preferences.");
+
+    // Dock preferences: inclusive bounds validate; out-of-range and non-finite values are rejected.
+    foreach (var dock in new[]
+    {
+        new UserSettings { DockIconSize = 32, DockHorizontalPosition = 0, DockBottomOffset = 0 },
+        new UserSettings { DockIconSize = 64, DockHorizontalPosition = 1, DockBottomOffset = 200 },
+        new UserSettings { DockIconSize = 40, DockHorizontalPosition = 0.5, DockBottomOffset = 12 }
+    })
+        dock.Validate();
+    foreach (var badDock in new UserSettings[]
+    {
+        new() { DockIconSize = 31.9 }, new() { DockIconSize = 64.1 },
+        new() { DockIconSize = double.NaN }, new() { DockIconSize = double.PositiveInfinity },
+        new() { DockIconSize = double.NegativeInfinity },
+        new() { DockHorizontalPosition = -0.01 }, new() { DockHorizontalPosition = 1.01 },
+        new() { DockHorizontalPosition = double.NaN }, new() { DockHorizontalPosition = double.PositiveInfinity },
+        new() { DockBottomOffset = -0.1 }, new() { DockBottomOffset = 200.1 },
+        new() { DockBottomOffset = double.NaN }, new() { DockBottomOffset = double.NegativeInfinity }
+    })
+    {
+        try { badDock.Validate(); throw new Exception("Expected dock validation failure."); }
+        catch (InvalidDataException) { }
+    }
+    foreach (var badDockJson in new[]
+    {
+        "{\"version\":1,\"dockIconSize\":31}", "{\"version\":1,\"dockIconSize\":65}",
+        "{\"version\":1,\"dockIconSize\":\"NaN\"}", "{\"version\":1,\"dockIconSize\":1e400}",
+        "{\"version\":1,\"dockHorizontalPosition\":-0.1}", "{\"version\":1,\"dockHorizontalPosition\":1.1}",
+        "{\"version\":1,\"dockBottomOffset\":-1}", "{\"version\":1,\"dockBottomOffset\":201}"
+    })
+    {
+        var badDockPath = Path.Combine(settingsRoot, "invalid-dock-" + Guid.NewGuid().ToString("N") + ".json");
+        await File.WriteAllTextAsync(badDockPath, badDockJson);
+        var invalidDock = await new JsonSettingsStore(badDockPath).LoadAsync();
+        Require(!invalidDock.CanSave && invalidDock.Settings.DockIconSize == 40
+            && invalidDock.Settings.DockHorizontalPosition == 0.5 && invalidDock.Settings.DockBottomOffset == 12
+            && await File.ReadAllTextAsync(badDockPath) == badDockJson,
+            "Malformed dock values must preserve data read-only with safe defaults.");
+    }
 
     // Shelf board: defaults validate, saved choices round-trip, and out-of-range/unsafe values are rejected.
     new UserSettings().Validate();

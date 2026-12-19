@@ -143,7 +143,8 @@ public sealed class JsonSettingsStore(string path)
         else if (boardWidgetsElement.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Invalid board widget settings.");
         // Version 0 is the same preference shape; version 1 formalizes bounds and backup behavior.
-        settings = settings with { Version = 1 };
+        // Retired Action Bubble selections fall back without losing other preferences.
+        settings = settings with { Version = 1, Layout = (int)settings.Layout == 1 ? LayoutMode.Shelf : settings.Layout };
         settings.Validate();
         return settings;
     }

@@ -1,0 +1,1288 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using GameShelf.App.Artwork;
+using GameShelf.App.Presentation;
+using GameShelf.Core.Artwork;
+using GameShelf.Core.Catalog;
+using GameShelf.Core.Settings;
+
+namespace GameShelf.App.Views;
+
+/// <summary>
+/// Opt-in horizontal Dock. Stable rest geometry is calculated by <see cref="DockLayout"/>,
+/// spring state by <see cref="DockMotion"/>; this view owns tray, virtualization, focus,
+/// overflow, artwork and event-only activation. It never starts a process.
+/// </summary>
+public sealed partial class DockView : UserControl
+{
+    private const double ControlGutter = 36;
+    private const double TrayPadding = 8;
+    private const double TitleHeight = 26;
+    private const double TitleGap = 6;
+    private const double TitleTop = 2;
+    private const double BottomGutter = 8;
+    private const double MinimumEmptyWidth = 280;
+    private const double NavButtonSize = 28;
+    private const double BoundedOvershoot = 0.08;
+
+    private readonly List<GameEntry> _games = [];
+    private readonly Dictionary<string, int> _gameIndexes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, GameCasePresentation> _presentations = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Button> _buttons = new(StringComparer.Ordinal);
+    private readonly DockMotion _motion = new();
+    private readonly DispatcherTimer _feedbackClear;
+    private DockMetrics _metrics = DockMetrics.ForIconSize(UserSettings.DefaultDockIconSize);
+    private double _iconSize = UserSettings.DefaultDockIconSize;
+    private double _availableWidth = 1040;
+    private string? _artworkDirectory;
+    private IReadOnlyDictionary<string, CachedGameArtwork>? _cachedArtwork;
+    private Size _preferredSize;
+    private Size _notifiedPreferredSize = new(double.NaN, double.NaN);
+    private Point _anchor = new(double.NaN, double.NaN);
+    private bool _suspended;
+    private bool _frameSubscribed;
+    private long _lastFrameTimestamp;
+    private bool _reducedMotion;
+    private bool _highContrast;
+    private double _viewportLeft;
+    private double _viewportWidth;
+    private double _maxScroll;
+    private double _scrollOffset;
+    private double _originX;
+    private double _baselineY;
+    private DockEnvelope? _envelope;
+    private IReadOnlyList<DockFace> _targetFaces = [];
+    private IReadOnlyList<DockFace> _renderedFaces = [];
+    private Point? _pointer;
+    private bool _pointerActive;
+    private bool _keyboardMode;
+    private string? _hoverId;
+    private string? _focusId;
+    private string? _titleId;
+    private string? _pressedId;
+    private int _pressedIndex = -1;
+    private Point _pressPoint;
+    private bool _releasingCapture;
+    private string? _launchGameId;
+    private CaseLaunchState _launchState;
+    private ContextMenu? _actions;
+    private DockOutsideClick? _outsideClick;
+    private string? _menuTargetId;
+    private bool _loaded;
+
+    public DockView()
+    {
+        InitializeComponent();
+        _feedbackClear = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(2.4)
+        };
+        _feedbackClear.Tick += (_, _) => ClearLaunchFeedback();
+        Loaded += DockView_Loaded;
+        Unloaded += DockView_Unloaded;
+        SizeChanged += (_, _) => InvalidateInteractiveBounds();
+        UpdateSystemSettings();
+        RecalculateGeometry();
+        RebuildVisibleControls();
+        RetargetMotion();
+        ApplyMotionSnapshot();
+    }
+
+    /// <summary>Raised only for a validated release on the same current transformed face.</summary>
+    public event EventHandler<GameEntry>? GameLaunchRequested;
+    /// <summary>Raised for Play/edit/artwork/favorite/order/remove requests; the host validates them.</summary>
+    public event EventHandler<GameActionRequest>? GameActionRequested;
+    /// <summary>Raised for the application menu from the tray background or keyboard.</summary>
+    public event EventHandler? MenuRequested;
+    /// <summary>Raised by the empty-state add affordance.</summary>
+    public event EventHandler? SettingsRequested;
+    public event EventHandler? InteractiveBoundsInvalidated;
+    public event EventHandler? PreferredSizeChanged;
+
+    public bool CanEditGames { get; set; }
+
+    /// <summary>Configured base icon size, clamped to the supported 32–64 DIP range.</summary>
+    public double IconSize
+    {
+        get => _iconSize;
+        set
+        {
+            var clamped = double.IsFinite(value)
+                ? Math.Clamp(value, UserSettings.MinimumDockIconSize, UserSettings.MaximumDockIconSize)
+                : UserSettings.DefaultDockIconSize;
+            if (Math.Abs(clamped - _iconSize) < 0.0001) return;
+            _iconSize = clamped;
+            _metrics = DockMetrics.ForIconSize(clamped);
+            RecalculateGeometry();
+            RebuildVisibleControls();
+            RetargetMotion();
+            InvalidateInteractiveBounds();
+        }
+    }
+
+    /// <summary>Work-area width in DIPs; the view reserves its controls and magnification envelope.</summary>
+    public double AvailableWidth
+    {
+        get => _availableWidth;
+        set
+        {
+            if (!double.IsFinite(value) || value <= 0) return;
+            if (Math.Abs(value - _availableWidth) < 0.0001) return;
+            _availableWidth = value;
+            RecalculateGeometry();
+            RebuildVisibleControls();
+            RetargetMotion();
+            InvalidateInteractiveBounds();
+        }
+    }
+
+    public Size PreferredWindowSize => _preferredSize;
+
+    /// <summary>
+    /// Local bottom-centre design anchor of the tray. Defaults to the preferred window's
+    /// bottom centre; the host maps this point to the selected work area without moving it
+    /// during animation.
+    /// </summary>
+    public Point Anchor
+    {
+        get => ResolveAnchor();
+        set
+        {
+            _anchor = value;
+            RecalculateGeometry();
+            RebuildVisibleControls();
+            RetargetMotion();
+            InvalidateInteractiveBounds();
+        }
+    }
+
+    public bool IsSuspended => _suspended;
+
+    internal int RealizedGameCount => _buttons.Count;
+    internal IReadOnlyList<string> RealizedGameIds => _buttons.Keys.ToArray();
+    internal bool IsFrameSubscribed => _frameSubscribed;
+    internal double ScrollOffset => _scrollOffset;
+    internal double MaximumScroll => _maxScroll;
+    internal bool IsActionsOpen => _actions?.IsOpen == true;
+    internal IReadOnlyList<DockFace> RenderedFaces => _renderedFaces;
+    internal DockMotion Motion => _motion;
+
+    public void SetGames(IReadOnlyList<GameEntry> games, string? artworkDirectory = null,
+        IReadOnlyDictionary<string, CachedGameArtwork>? cachedArtwork = null)
+    {
+        ArgumentNullException.ThrowIfNull(games);
+        Dispatcher.VerifyAccess();
+        CloseActions();
+        CancelPress();
+        _artworkDirectory = artworkDirectory;
+        if (cachedArtwork is not null) _cachedArtwork = cachedArtwork;
+
+        _games.Clear();
+        _games.AddRange(games);
+        _gameIndexes.Clear();
+        for (var i = 0; i < _games.Count; i++) _gameIndexes[_games[i].Id] = i;
+        _presentations.Clear();
+        _buttons.Clear();
+        IconLayer.Children.Clear();
+        _motion.Reset();
+        _targetFaces = [];
+        _renderedFaces = [];
+        _pointer = null;
+        _pointerActive = false;
+        _keyboardMode = false;
+        _hoverId = null;
+        _focusId = null;
+        _titleId = null;
+        _scrollOffset = 0;
+
+        if (_launchGameId is not null && !_games.Any(game => game.Id == _launchGameId))
+            ClearLaunchFeedback();
+        if (_focusId is not null && !_gameIndexes.ContainsKey(_focusId)) _focusId = null;
+
+        RecalculateGeometry();
+        RebuildVisibleControls();
+        RetargetMotion();
+        ApplyMotionSnapshot();
+        InvalidateInteractiveBounds();
+    }
+
+    public void UpdateArtwork(IReadOnlyDictionary<string, CachedGameArtwork> changes)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        Dispatcher.VerifyAccess();
+        if (_cachedArtwork is null)
+        {
+            _cachedArtwork = new Dictionary<string, CachedGameArtwork>(changes, StringComparer.Ordinal);
+        }
+        else
+        {
+            var merged = new Dictionary<string, CachedGameArtwork>(_cachedArtwork, StringComparer.Ordinal);
+            foreach (var (id, art) in changes) merged[id] = art;
+            _cachedArtwork = merged;
+        }
+
+        foreach (var (id, art) in changes)
+            if (_presentations.TryGetValue(id, out var presentation)) presentation.UpdateArtwork(art);
+        UpdateButtonAccessibility();
+        InvalidateInteractiveBounds();
+    }
+
+    public void ShowLaunchFeedback(string gameId, CaseLaunchState state)
+    {
+        if (_suspended) return;
+        _feedbackClear.Stop();
+        _launchGameId = state == CaseLaunchState.None ? null : gameId;
+        _launchState = state;
+        if (_launchGameId is not null && !_games.Any(game => game.Id == _launchGameId))
+        {
+            _launchGameId = null;
+            _launchState = CaseLaunchState.None;
+        }
+
+        foreach (var presentation in _presentations.Values)
+            presentation.LaunchState = presentation.Game.Id == _launchGameId ? _launchState : CaseLaunchState.None;
+        UpdateButtonAccessibility();
+        UpdateTitle();
+        if (_launchState is not CaseLaunchState.None and not CaseLaunchState.Launching)
+            _feedbackClear.Start();
+        InvalidateInteractiveBounds();
+    }
+
+    public void SetSuspended(bool suspended)
+    {
+        if (_suspended == suspended) return;
+        _suspended = suspended;
+        IsHitTestVisible = !suspended;
+        if (suspended)
+        {
+            CloseActions();
+            CancelPress();
+            StopFrames();
+            _feedbackClear.Stop();
+            _pointer = null;
+            _pointerActive = false;
+            _keyboardMode = false;
+            _hoverId = null;
+            _focusId = null;
+            _titleId = null;
+            _menuTargetId = null;
+            if (IsKeyboardFocusWithin) Keyboard.ClearFocus();
+            ClearLaunchFeedback();
+            _motion.Reset();
+            RecalculateGeometry();
+            RebuildVisibleControls();
+            RetargetMotion();
+            ApplyMotionSnapshot();
+            _motion.Suspend();
+            InvalidateInteractiveBounds();
+            return;
+        }
+
+        _motion.Resume();
+        UpdateSystemSettings();
+        RecalculateGeometry();
+        RebuildVisibleControls();
+        RetargetMotion();
+        ApplyMotionSnapshot();
+        InvalidateInteractiveBounds();
+    }
+
+    /// <summary>
+    /// Escape contract: close an open menu first, then clear transient pointer/keyboard
+    /// presentation. Returns false when the host should handle Escape itself.
+    /// </summary>
+    public bool TryDismiss()
+    {
+        if (_actions is not null)
+        {
+            CloseActions();
+            return true;
+        }
+        if (_pressedId is not null)
+        {
+            CancelPress();
+            return true;
+        }
+
+        var hadTransient = _pointerActive || _hoverId is not null || _focusId is not null
+            || (_titleId is not null && _launchGameId is null);
+        if (!hadTransient) return false;
+
+        _pointer = null;
+        _pointerActive = false;
+        _keyboardMode = false;
+        _hoverId = null;
+        _focusId = null;
+        if (IsKeyboardFocusWithin) Keyboard.ClearFocus();
+        RetargetMotion();
+        ApplyMotionSnapshot();
+        InvalidateInteractiveBounds();
+        return true;
+    }
+
+    public IReadOnlyList<Rect> GetInteractiveBounds()
+    {
+        var bounds = new List<Rect>();
+        if (_suspended || ActualWidth <= 0 || ActualHeight <= 0) return bounds;
+        var view = new Rect(RenderSize);
+        if (view.IsEmpty || view.Width <= 0 || view.Height <= 0) return bounds;
+
+        void Add(Rect rect)
+        {
+            rect.Intersect(view);
+            if (!rect.IsEmpty && rect.Width > 0.5 && rect.Height > 0.5) bounds.Add(rect);
+        }
+
+        if (_games.Count == 0)
+        {
+            if (EmptyState.Visibility == Visibility.Visible
+                && EmptySettingsButton.Visibility == Visibility.Visible)
+                Add(BoundsOf(EmptySettingsButton));
+            return bounds;
+        }
+
+        // One stable activation surface over the tray and connected icon envelope prevents
+        // gap crossing from collapsing magnification. It is deliberately not the full window.
+        var activation = ActivationBounds();
+        if (activation is { } surface) Add(surface);
+        if (TitleHost.IsVisible) Add(BoundsOf(TitleHost));
+        if (PreviousButton.IsVisible) Add(BoundsOf(PreviousButton));
+        if (NextButton.IsVisible) Add(BoundsOf(NextButton));
+        return bounds;
+    }
+
+    private Rect BoundsOf(FrameworkElement element) =>
+        element.TransformToAncestor(this).TransformBounds(new Rect(element.RenderSize));
+
+    private Rect? ActivationBounds()
+    {
+        if (_renderedFaces.Count == 0 && _targetFaces.Count == 0) return null;
+        var faces = _renderedFaces.Count > 0 ? _renderedFaces : _targetFaces;
+        var left = double.PositiveInfinity;
+        var right = double.NegativeInfinity;
+        foreach (var face in faces)
+        {
+            left = Math.Min(left, face.Left);
+            right = Math.Max(right, face.Right);
+        }
+        if (!double.IsFinite(left) || !double.IsFinite(right)) return null;
+        left = Math.Min(left, -TrayPadding) + _originX;
+        right = Math.Max(right, DockLayout.RestWidth(_games.Count, _metrics) + TrayPadding) + _originX;
+        var top = _baselineY - _metrics.BaseSize * _metrics.MaximumScale - TrayPadding - TitleGap;
+        var bottom = _baselineY + TrayPadding;
+        return new Rect(new Point(left, top), new Point(right, bottom));
+    }
+
+    private void DockView_Loaded(object sender, RoutedEventArgs e)
+    {
+        _loaded = true;
+        SystemParameters.StaticPropertyChanged += SystemParameters_StaticPropertyChanged;
+        UpdateSystemSettings();
+        RecalculateGeometry();
+        RebuildVisibleControls();
+        RetargetMotion();
+        ApplyMotionSnapshot();
+        InvalidateInteractiveBounds();
+    }
+
+    private void DockView_Unloaded(object sender, RoutedEventArgs e)
+    {
+        _loaded = false;
+        SystemParameters.StaticPropertyChanged -= SystemParameters_StaticPropertyChanged;
+        StopFrames();
+        _feedbackClear.Stop();
+        CloseActions();
+        CancelPress();
+        _pointer = null;
+        _pointerActive = false;
+        _keyboardMode = false;
+        _hoverId = null;
+        _titleId = null;
+        _motion.Suspend();
+        InvalidateInteractiveBounds();
+    }
+
+    private void SystemParameters_StaticPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SystemParameters.ClientAreaAnimation)
+            or nameof(SystemParameters.HighContrast))
+            UpdateSystemSettings();
+    }
+
+    private void UpdateSystemSettings()
+    {
+        var reduced = !SystemParameters.ClientAreaAnimation;
+        if (reduced != _reducedMotion)
+        {
+            _reducedMotion = reduced;
+            if (reduced)
+            {
+                _motion.Suspend();
+                StopFrames();
+                ApplyMotionSnapshot();
+            }
+            else
+            {
+                _motion.Resume();
+                RetargetMotion();
+            }
+        }
+
+        if (SystemParameters.HighContrast != _highContrast)
+        {
+            _highContrast = SystemParameters.HighContrast;
+            ApplyTheme();
+        }
+    }
+
+    private void ApplyTheme()
+    {
+        if (_highContrast)
+        {
+            Resources["DockTrayBrush"] = SystemColors.WindowBrush;
+            Resources["DockTrayBorderBrush"] = SystemColors.WindowTextBrush;
+            Resources["DockTextBrush"] = SystemColors.WindowTextBrush;
+            Resources["DockTitleBackgroundBrush"] = SystemColors.WindowBrush;
+            Resources["DockFocusBrush"] = SystemColors.HighlightBrush;
+            Resources["DockNavBackgroundBrush"] = SystemColors.ControlBrush;
+            Resources["DockNavBorderBrush"] = SystemColors.ControlTextBrush;
+        }
+        else
+        {
+            Resources["DockTrayBrush"] = Frozen(Color.FromArgb(0xE6, 0x1B, 0x1B, 0x1B));
+            Resources["DockTrayBorderBrush"] = Frozen(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF));
+            Resources["DockTextBrush"] = Frozen(Color.FromRgb(0xF2, 0xF0, 0xE9));
+            Resources["DockTitleBackgroundBrush"] = Frozen(Color.FromArgb(0xD9, 0x1B, 0x1B, 0x1B));
+            Resources["DockFocusBrush"] = Frozen(Color.FromRgb(0x69, 0xCF, 0xFF));
+            Resources["DockNavBackgroundBrush"] = Frozen(Color.FromArgb(0xCC, 0x2A, 0x2A, 0x2A));
+            Resources["DockNavBorderBrush"] = Frozen(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
+        }
+        UpdateButtonAccessibility();
+    }
+
+    private static SolidColorBrush Frozen(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+
+    private void RecalculateGeometry()
+    {
+        var count = _games.Count;
+        var metrics = _metrics;
+        var restWidth = DockLayout.RestWidth(count, metrics);
+        var faceHeight = metrics.BaseSize * metrics.MaximumScale;
+        var gutter = Math.Max(ControlGutter, metrics.BaseSize * 0.7);
+        var available = double.IsFinite(_availableWidth) && _availableWidth > 0 ? _availableWidth : 1040;
+        var minimum = count == 0 ? MinimumEmptyWidth : 2 * gutter + metrics.BaseSize;
+        double width;
+        _envelope = null;
+
+        if (count == 0)
+        {
+            width = Math.Min(available, Math.Max(1, Math.Max(minimum, MinimumEmptyWidth)));
+        }
+        else
+        {
+            var desired = restWidth + 2 * metrics.Influence + 2 * gutter + 8;
+            if (desired <= available)
+            {
+                // Bounded, icon-only envelope; the view adds tray/title/control gutters below.
+                _envelope = DockLayout.ComputeEnvelope(count, metrics, 0, BoundedOvershoot);
+                desired = Math.Max(desired, _envelope.Value.Width + 2 * gutter + 8);
+            }
+            width = Math.Min(available, Math.Max(1, Math.Max(minimum, desired)));
+        }
+
+        var height = TitleTop + TitleHeight + TitleGap + faceHeight + TrayPadding + BottomGutter;
+        _preferredSize = new Size(width, height);
+        Width = width;
+        Height = height;
+
+        gutter = Math.Min(gutter, Math.Max(1, width / 4));
+        _viewportLeft = gutter;
+        _viewportWidth = Math.Max(1, width - 2 * gutter);
+        _maxScroll = Math.Max(0, restWidth - _viewportWidth);
+        _scrollOffset = Math.Clamp(_scrollOffset, 0, _maxScroll);
+
+        var anchor = ResolveAnchor();
+        _baselineY = anchor.Y - TrayPadding;
+        if (restWidth <= _viewportWidth)
+        {
+            var centered = anchor.X - restWidth / 2;
+            if (_envelope is { } envelope)
+            {
+                var min = _viewportLeft - envelope.Left;
+                var max = _viewportLeft + _viewportWidth - envelope.Right;
+                centered = Math.Clamp(centered, Math.Min(min, max), Math.Max(min, max));
+            }
+            _originX = centered;
+        }
+        else
+        {
+            _originX = _viewportLeft - _scrollOffset;
+        }
+
+        if (_preferredSize != _notifiedPreferredSize)
+        {
+            _notifiedPreferredSize = _preferredSize;
+            PreferredSizeChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private Point ResolveAnchor()
+    {
+        var width = _preferredSize.Width > 0 ? _preferredSize.Width : _availableWidth;
+        var height = _preferredSize.Height > 0 ? _preferredSize.Height : 200;
+        var faceHeight = _metrics.BaseSize * _metrics.MaximumScale;
+        var minY = TitleTop + TitleHeight + TitleGap + faceHeight + TrayPadding;
+        var maxY = Math.Max(minY, height - BottomGutter);
+        var x = double.IsFinite(_anchor.X) ? Math.Clamp(_anchor.X, 0, width) : width / 2;
+        var y = double.IsFinite(_anchor.Y) ? Math.Clamp(_anchor.Y, minY, maxY) : maxY;
+        return new Point(x, y);
+    }
+
+    private (int Start, int End) VisibleRange()
+    {
+        var count = _games.Count;
+        if (count == 0) return (0, -1);
+        if (_maxScroll <= 0.5) return (0, count - 1);
+
+        var overscan = _metrics.Influence + _metrics.Nudge + _metrics.BaseSize * _metrics.MaximumScale + 8;
+        var left = _scrollOffset - overscan;
+        var right = _scrollOffset + _viewportWidth + overscan;
+        var start = (int)Math.Floor((left - _metrics.BaseSize / 2) / _metrics.Pitch) - 1;
+        var end = (int)Math.Ceiling((right - _metrics.BaseSize / 2) / _metrics.Pitch) + 1;
+        start = Math.Clamp(start, 0, count - 1);
+        end = Math.Clamp(end, start, count - 1);
+
+        if (_focusId is not null && IndexOf(_focusId) is var focus and >= 0)
+        {
+            start = Math.Min(start, focus);
+            end = Math.Max(end, focus);
+        }
+        if (_pressedId is not null && IndexOf(_pressedId) is var pressed and >= 0)
+        {
+            start = Math.Min(start, pressed);
+            end = Math.Max(end, pressed);
+        }
+        return (start, end);
+    }
+
+    private int IndexOf(string id)
+        => _gameIndexes.TryGetValue(id, out var index) ? index : -1;
+
+    private void RebuildVisibleControls()
+    {
+        var (start, end) = VisibleRange();
+        var wanted = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = start; i <= end; i++) wanted.Add(_games[i].Id);
+
+        foreach (var id in _buttons.Keys.Where(id => !wanted.Contains(id)).ToArray())
+        {
+            IconLayer.Children.Remove(_buttons[id]);
+            _buttons.Remove(id);
+        }
+
+        var baseSize = _metrics.BaseSize;
+        var centers = DockLayout.StableCenters(_games.Count, _metrics);
+        for (var i = start; i <= end; i++)
+        {
+            var game = _games[i];
+            if (!_presentations.TryGetValue(game.Id, out var presentation))
+            {
+                presentation = CreatePresentation(game);
+                _presentations[game.Id] = presentation;
+            }
+
+            if (!_buttons.TryGetValue(game.Id, out var button))
+            {
+                button = CreateIconButton(presentation);
+                _buttons[game.Id] = button;
+                IconLayer.Children.Add(button);
+            }
+
+            button.DataContext = presentation;
+            button.Width = baseSize;
+            button.Height = baseSize;
+            Canvas.SetLeft(button, _originX + centers[i] - baseSize / 2);
+            Canvas.SetTop(button, _baselineY - baseSize);
+            Panel.SetZIndex(button, i + 1);
+            UpdateButtonAccessibility(button, presentation);
+        }
+    }
+
+    private GameCasePresentation CreatePresentation(GameEntry game)
+    {
+        var presentation = new GameCasePresentation(game, _artworkDirectory, _cachedArtwork?.GetValueOrDefault(game.Id));
+        if (_launchGameId == game.Id) presentation.LaunchState = _launchState;
+        return presentation;
+    }
+
+    private Button CreateIconButton(GameCasePresentation presentation)
+    {
+        var button = new Button
+        {
+            DataContext = presentation,
+            Template = (ControlTemplate)Resources["DockIconTemplate"],
+            RenderTransformOrigin = new Point(0.5, 1),
+            RenderTransform = new TransformGroup { Children = { new ScaleTransform(1, 1), new TranslateTransform() } },
+            Cursor = Cursors.Hand,
+            FocusVisualStyle = null,
+            IsTabStop = true,
+            ToolTip = presentation.Title,
+            BorderThickness = new Thickness(0),
+            BorderBrush = Brushes.White
+        };
+        AutomationProperties.SetName(button, presentation.Title);
+        AutomationProperties.SetHelpText(button, presentation.InvocationHelp);
+        button.GotKeyboardFocus += Icon_GotKeyboardFocus;
+        return button;
+    }
+
+    private void UpdateButtonAccessibility()
+    {
+        foreach (var button in _buttons.Values)
+            if (button.DataContext is GameCasePresentation presentation)
+                UpdateButtonAccessibility(button, presentation);
+    }
+
+    private void UpdateButtonAccessibility(Button button, GameCasePresentation presentation)
+    {
+        AutomationProperties.SetName(button, presentation.Title);
+        AutomationProperties.SetHelpText(button, presentation.InvocationHelp);
+        AutomationProperties.SetItemStatus(button, StatusText(presentation.LaunchState));
+        button.ToolTip = presentation.Title;
+        button.Foreground = (Brush)Resources["DockTextBrush"];
+        button.BorderBrush = _highContrast ? SystemColors.HighlightBrush : Brushes.White;
+    }
+
+    private static string StatusText(CaseLaunchState state) => state switch
+    {
+        CaseLaunchState.Launching => "Launching…",
+        CaseLaunchState.Requested => "Launch requested",
+        CaseLaunchState.Failed => "Launch failed",
+        CaseLaunchState.Demo => "Demo only",
+        CaseLaunchState.Cancelled => "Launch cancelled",
+        CaseLaunchState.Suppressed => "Already requested",
+        _ => string.Empty
+    };
+
+    private void RetargetMotion()
+    {
+        if (_games.Count == 0)
+        {
+            _targetFaces = [];
+            _renderedFaces = [];
+            _motion.Reset();
+            ApplyMotionSnapshot();
+            return;
+        }
+
+        var pointerContentX = PointerContentX();
+        var (start, end) = VisibleRange();
+        if (start > end)
+        {
+            _targetFaces = [];
+            _renderedFaces = [];
+            ApplyMotionSnapshot();
+            return;
+        }
+
+        // Keep motion indices in the stable full-library order. Only the realized/overscan
+        // range is calculated, but faces are re-indexed to that stable order before retarget.
+        var subsetCount = end - start + 1;
+        var pointerSubset = pointerContentX - start * _metrics.Pitch;
+        var subset = DockLayout.Compute(subsetCount, _metrics, pointerSubset, _baselineY);
+        var faces = new DockFace[subset.Faces.Count];
+        for (var i = 0; i < subset.Faces.Count; i++)
+        {
+            var face = subset.Faces[i];
+            faces[i] = new DockFace(
+                face.Index + start,
+                face.RestCenterX + start * _metrics.Pitch,
+                face.CenterX + start * _metrics.Pitch,
+                face.Size,
+                face.BottomY,
+                face.Scale);
+        }
+
+        _targetFaces = faces;
+        _motion.Retarget(faces);
+        if (_reducedMotion)
+        {
+            if (!_motion.IsSuspended) _motion.Suspend();
+            ApplyMotionSnapshot();
+            return;
+        }
+
+        if (_motion.IsSuspended) _motion.Resume();
+        ApplyMotionSnapshot();
+        if (!_motion.IsSettled) StartFrames();
+    }
+
+    private double PointerContentX()
+    {
+        if (_actions?.IsOpen == true && _menuTargetId is not null && IndexOf(_menuTargetId) is var menuIndex and >= 0)
+            return StableCenter(menuIndex);
+        if (_keyboardMode && _focusId is not null && IndexOf(_focusId) is var focusIndex and >= 0)
+            return StableCenter(focusIndex);
+        if (_pointerActive && _pointer is { } pointer)
+            return pointer.X - _originX;
+        return -_metrics.Influence * 2;
+    }
+
+    private double StableCenter(int index) => _metrics.BaseSize / 2 + index * _metrics.Pitch;
+
+    private void StartFrames()
+    {
+        if (_frameSubscribed || _suspended || _reducedMotion || !_loaded) return;
+        _lastFrameTimestamp = Stopwatch.GetTimestamp();
+        CompositionTarget.Rendering += CompositionTarget_Rendering;
+        _frameSubscribed = true;
+    }
+
+    private void StopFrames()
+    {
+        if (!_frameSubscribed) return;
+        CompositionTarget.Rendering -= CompositionTarget_Rendering;
+        _frameSubscribed = false;
+    }
+
+    private void CompositionTarget_Rendering(object? sender, EventArgs e)
+    {
+        if (_suspended || _reducedMotion || !_loaded)
+        {
+            StopFrames();
+            return;
+        }
+        var now = Stopwatch.GetTimestamp();
+        var elapsed = TimeSpan.FromSeconds((now - _lastFrameTimestamp) / (double)Stopwatch.Frequency);
+        _lastFrameTimestamp = now;
+        if (elapsed <= TimeSpan.Zero) return;
+
+        var active = _motion.Step(elapsed);
+        ApplyMotionSnapshot();
+        if (!active) StopFrames();
+    }
+
+    private void ApplyMotionSnapshot()
+    {
+        var states = _motion.Snapshot();
+        var byIndex = new Dictionary<int, DockMotionState>(states.Count);
+        foreach (var state in states) byIndex[state.Index] = state;
+
+        var rendered = new List<DockFace>(_buttons.Count);
+        foreach (var button in _buttons.Values)
+        {
+            if (button.DataContext is not GameCasePresentation presentation) continue;
+            var index = IndexOf(presentation.Game.Id);
+            if (index < 0) continue;
+            DockFace face;
+            if (byIndex.TryGetValue(index, out var state))
+                face = new DockFace(index, state.RestCenterX, state.CenterX,
+                    _metrics.BaseSize * state.Scale, _baselineY, state.Scale);
+            else
+                face = _targetFaces.FirstOrDefault(candidate => candidate.Index == index);
+            if (face.Index != index) continue;
+
+            var transform = (TransformGroup)button.RenderTransform;
+            var scale = (ScaleTransform)transform.Children[0];
+            var translate = (TranslateTransform)transform.Children[1];
+            scale.ScaleX = scale.ScaleY = face.Scale;
+            translate.X = face.CenterX - face.RestCenterX;
+            rendered.Add(face);
+        }
+
+        rendered.Sort((left, right) => left.Index.CompareTo(right.Index));
+        // Independent springs can briefly approach one another more closely than their
+        // final geometry. Clamp only the rendered centers so faces remain ordered and
+        // activatable throughout a reversal; targets and spring velocity stay untouched.
+        for (var i = 1; i < rendered.Count; i++)
+        {
+            var previous = rendered[i - 1];
+            var current = rendered[i];
+            var minimumCenter = previous.CenterX + (previous.Size + current.Size) / 2;
+            if (current.CenterX >= minimumCenter) continue;
+            current = current with { CenterX = minimumCenter };
+            rendered[i] = current;
+            if (_buttons.TryGetValue(_games[current.Index].Id, out var button))
+                ((TranslateTransform)((TransformGroup)button.RenderTransform).Children[1]).X = current.CenterX - current.RestCenterX;
+        }
+        _renderedFaces = rendered;
+        UpdateTray();
+        UpdateTitle();
+        UpdateOverflowControls();
+        UpdateEmptyState();
+        InvalidateInteractiveBounds();
+    }
+
+    private void UpdateTray()
+    {
+        if (_renderedFaces.Count == 0 || _games.Count == 0)
+        {
+            Tray.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var left = double.PositiveInfinity;
+        var right = double.NegativeInfinity;
+        foreach (var face in _renderedFaces)
+        {
+            left = Math.Min(left, face.Left);
+            right = Math.Max(right, face.Right);
+        }
+        var trayLeft = left + _originX - TrayPadding;
+        var trayRight = right + _originX + TrayPadding;
+        var trayTop = _baselineY - _metrics.BaseSize - TrayPadding;
+        var trayBottom = _baselineY + TrayPadding;
+        Tray.Visibility = Visibility.Visible;
+        Canvas.SetLeft(Tray, trayLeft);
+        Canvas.SetTop(Tray, trayTop);
+        Tray.Width = Math.Max(1, trayRight - trayLeft);
+        Tray.Height = Math.Max(1, trayBottom - trayTop);
+    }
+
+    private void UpdateTitle()
+    {
+        var id = _actions?.IsOpen == true ? _menuTargetId : _hoverId;
+        if (id is null && _keyboardMode) id = _focusId;
+        id ??= _launchGameId;
+        var index = id is null ? -1 : IndexOf(id);
+        if (index < 0)
+        {
+            _titleId = null;
+            TitleHost.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var game = _games[index];
+        var face = _renderedFaces.FirstOrDefault(candidate => candidate.Index == index);
+        if (face.Index != index) face = _targetFaces.FirstOrDefault(candidate => candidate.Index == index);
+        if (face.Index != index) face = new DockFace(index, StableCenter(index), StableCenter(index),
+            _metrics.BaseSize, _baselineY, 1);
+
+        _titleId = id;
+        TitleText.Text = game.Title;
+        TitleHost.Visibility = Visibility.Visible;
+        var maxWidth = Math.Max(80, ActualWidth - 16);
+        TitleText.MaxWidth = Math.Max(40, maxWidth - 18);
+        TitleHost.Measure(new Size(maxWidth, TitleHeight + 8));
+        var titleWidth = Math.Min(maxWidth, TitleHost.DesiredSize.Width);
+        var left = Math.Clamp(face.CenterX + _originX - titleWidth / 2, 4, Math.Max(4, ActualWidth - titleWidth - 4));
+        var top = Math.Clamp(face.Top - TitleGap - TitleHost.DesiredSize.Height, 2,
+            Math.Max(2, _baselineY - TitleHost.DesiredSize.Height - 2));
+        Canvas.SetLeft(TitleHost, left);
+        Canvas.SetTop(TitleHost, top);
+    }
+
+    private void UpdateOverflowControls()
+    {
+        var overflow = _maxScroll > 0.5 && _games.Count > 0;
+        PreviousButton.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
+        NextButton.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
+        PreviousButton.IsEnabled = overflow && _scrollOffset > 0.5;
+        NextButton.IsEnabled = overflow && _scrollOffset < _maxScroll - 0.5;
+        var top = Math.Clamp(_baselineY - NavButtonSize / 2, 2, Math.Max(2, ActualHeight - NavButtonSize - 2));
+        Canvas.SetLeft(PreviousButton, 2);
+        Canvas.SetTop(PreviousButton, top);
+        Canvas.SetLeft(NextButton, Math.Max(2, ActualWidth - NavButtonSize - 2));
+        Canvas.SetTop(NextButton, top);
+    }
+
+    private void UpdateEmptyState()
+    {
+        var empty = _games.Count == 0;
+        EmptyState.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        if (empty)
+        {
+            Tray.Visibility = Visibility.Collapsed;
+            TitleHost.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ScrollBy(double delta)
+    {
+        if (_maxScroll <= 0.5) return;
+        var next = Math.Clamp(_scrollOffset + delta, 0, _maxScroll);
+        if (Math.Abs(next - _scrollOffset) < 0.01) return;
+        CancelPress();
+        _scrollOffset = next;
+        _pointer = null;
+        _pointerActive = false;
+        _hoverId = null;
+        _keyboardMode = false;
+        RecalculateGeometry();
+        RebuildVisibleControls();
+        RetargetMotion();
+        ApplyMotionSnapshot();
+        InvalidateInteractiveBounds();
+    }
+
+    private void PreviousButton_Click(object sender, RoutedEventArgs e) =>
+        ScrollBy(-Math.Max(_metrics.Pitch, _viewportWidth * 0.8));
+
+    private void NextButton_Click(object sender, RoutedEventArgs e) =>
+        ScrollBy(Math.Max(_metrics.Pitch, _viewportWidth * 0.8));
+
+    private void EmptySettingsButton_Click(object sender, RoutedEventArgs e) =>
+        SettingsRequested?.Invoke(this, EventArgs.Empty);
+
+    private void DockView_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (_suspended || _actions?.IsOpen == true) return;
+        var point = e.GetPosition(this);
+        _pointer = point;
+        _pointerActive = true;
+        _keyboardMode = false;
+        var face = HitTestFace(point);
+        _hoverId = face is { } hit ? _games[hit.Index].Id : null;
+        RetargetMotion();
+        ApplyMotionSnapshot();
+    }
+
+    private void DockView_MouseLeave(object sender, MouseEventArgs e)
+    {
+        if (_actions?.IsOpen == true) return;
+        _pointer = null;
+        _pointerActive = false;
+        _hoverId = null;
+        RetargetMotion();
+        ApplyMotionSnapshot();
+    }
+
+    private void DockView_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_suspended) return;
+        if (_actions?.IsOpen == true)
+        {
+            CloseActions();
+            e.Handled = true;
+            return;
+        }
+
+        var point = e.GetPosition(this);
+        var face = HitTestFace(point);
+        if (face is not { } hit)
+        {
+            _pointer = point;
+            _pointerActive = true;
+            _keyboardMode = false;
+            _hoverId = null;
+            RetargetMotion();
+            ApplyMotionSnapshot();
+            return;
+        }
+
+        _pressedId = _games[hit.Index].Id;
+        _pressedIndex = hit.Index;
+        _pressPoint = point;
+        _pointer = point;
+        _pointerActive = true;
+        _keyboardMode = false;
+        _hoverId = _pressedId;
+        CaptureMouse();
+        if (_buttons.TryGetValue(_pressedId, out var button)) button.Focus();
+        e.Handled = true;
+    }
+
+    private void DockView_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_pressedId is null) return;
+        var id = _pressedId;
+        var index = _pressedIndex;
+        var point = e.GetPosition(this);
+        CancelPress(releaseCapture: true);
+        e.Handled = true;
+        if (_suspended || _actions?.IsOpen == true || index < 0 || index >= _games.Count) return;
+        if (!string.Equals(_games[index].Id, id, StringComparison.Ordinal)) return;
+        if ((point - _pressPoint).Length > Math.Max(SystemParameters.MinimumHorizontalDragDistance,
+                SystemParameters.MinimumVerticalDragDistance)) return;
+        var face = HitTestFace(point);
+        if (face is not { } hit || hit.Index != index) return;
+        GameLaunchRequested?.Invoke(this, _games[index]);
+    }
+
+    private void DockView_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        if (_releasingCapture) return;
+        CancelPress(releaseCapture: false);
+    }
+
+    private void CancelPress(bool releaseCapture = false)
+    {
+        _pressedId = null;
+        _pressedIndex = -1;
+        if (releaseCapture && IsMouseCaptured)
+        {
+            _releasingCapture = true;
+            try { ReleaseMouseCapture(); }
+            finally { _releasingCapture = false; }
+        }
+        else if (IsMouseCaptured && !releaseCapture)
+        {
+            _releasingCapture = true;
+            try { ReleaseMouseCapture(); }
+            finally { _releasingCapture = false; }
+        }
+    }
+
+    private void DockView_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_suspended) return;
+        if (_actions?.IsOpen == true)
+        {
+            CloseActions();
+            e.Handled = true;
+            return;
+        }
+
+        var point = e.GetPosition(this);
+        var face = HitTestFace(point);
+        if (face is { } hit)
+        {
+            OpenGameActions(hit.Index);
+            e.Handled = true;
+            return;
+        }
+        if (ActivationBounds()?.Contains(point) == true)
+        {
+            MenuRequested?.Invoke(this, EventArgs.Empty);
+            e.Handled = true;
+        }
+    }
+
+    private void DockView_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (_suspended || _maxScroll <= 0.5) return;
+        ScrollBy(-e.Delta * 0.8);
+        e.Handled = true;
+    }
+
+    private DockFace? HitTestFace(Point point)
+    {
+        // Topmost actual rendered face wins during a transient spring overlap.
+        var faces = _renderedFaces.Count > 0 ? _renderedFaces : _targetFaces;
+        DockFace? found = null;
+        foreach (var face in faces)
+        {
+            var rect = new Rect(face.Left + _originX, face.Top, face.Size, face.Size);
+            if (!rect.Contains(point)) continue;
+            if (found is not { } current || face.Index > current.Index) found = face;
+        }
+        return found;
+    }
+
+    private void DockView_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_suspended) return;
+        var sourceButton = e.OriginalSource as Button;
+        var gameButton = sourceButton is not null && _buttons.ContainsValue(sourceButton);
+
+        switch (e.Key)
+        {
+            case Key.Escape:
+                if (TryDismiss()) e.Handled = true;
+                return;
+            case Key.Left:
+            case Key.Right:
+            case Key.Home:
+            case Key.End:
+                if (_games.Count == 0 || (sourceButton is not null && !gameButton)) return;
+                MoveFocus(e.Key);
+                e.Handled = true;
+                return;
+            case Key.Enter:
+            case Key.Space:
+                if (sourceButton is not null && !gameButton) return;
+                if (e.IsRepeat) { e.Handled = true; return; }
+                var launchId = _keyboardMode ? _focusId : _hoverId ?? _focusId;
+                var launchIndex = launchId is null ? -1 : IndexOf(launchId);
+                if (launchIndex < 0) return;
+                GameLaunchRequested?.Invoke(this, _games[launchIndex]);
+                e.Handled = true;
+                return;
+            case Key.Apps:
+            case Key.F10 when (Keyboard.Modifiers & ModifierKeys.Shift) != 0:
+                if (sourceButton is not null && !gameButton)
+                {
+                    MenuRequested?.Invoke(this, EventArgs.Empty);
+                    e.Handled = true;
+                    return;
+                }
+                var menuId = _keyboardMode ? _focusId : _hoverId ?? _focusId;
+                if (menuId is not null && IndexOf(menuId) is var menuIndex and >= 0)
+                    OpenGameActions(menuIndex);
+                else
+                    MenuRequested?.Invoke(this, EventArgs.Empty);
+                e.Handled = true;
+                return;
+        }
+    }
+
+    private void MoveFocus(Key key)
+    {
+        var current = _focusId is not null ? IndexOf(_focusId) : -1;
+        if (current < 0) current = _hoverId is not null ? IndexOf(_hoverId) : 0;
+        current = key switch
+        {
+            Key.Home => 0,
+            Key.End => _games.Count - 1,
+            Key.Left => Math.Max(0, current - 1),
+            Key.Right => Math.Min(_games.Count - 1, current + 1),
+            _ => current
+        };
+        FocusIndex(current);
+    }
+
+    private void FocusIndex(int index)
+    {
+        if (_games.Count == 0) return;
+        index = Math.Clamp(index, 0, _games.Count - 1);
+        _keyboardMode = true;
+        _pointer = null;
+        _pointerActive = false;
+        _hoverId = null;
+        _focusId = _games[index].Id;
+        EnsureIndexVisible(index);
+        RecalculateGeometry();
+        RebuildVisibleControls();
+        RetargetMotion();
+        ApplyMotionSnapshot();
+        if (_buttons.TryGetValue(_focusId, out var button)) button.Focus();
+        UpdateTitle();
+        InvalidateInteractiveBounds();
+    }
+
+    private void EnsureIndexVisible(int index)
+    {
+        if (_maxScroll <= 0.5) return;
+        var center = StableCenter(index);
+        var half = _metrics.BaseSize * _metrics.MaximumScale / 2 + TrayPadding;
+        var left = center - half;
+        var right = center + half;
+        if (left < _scrollOffset) _scrollOffset = Math.Clamp(left, 0, _maxScroll);
+        else if (right > _scrollOffset + _viewportWidth)
+            _scrollOffset = Math.Clamp(right - _viewportWidth, 0, _maxScroll);
+    }
+
+    private void Icon_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is not Button { DataContext: GameCasePresentation presentation }) return;
+        _focusId = presentation.Game.Id;
+        if (!_pointerActive) _keyboardMode = true;
+        RetargetMotion();
+        ApplyMotionSnapshot();
+    }
+
+    private void DockView_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (e.NewFocus is Button { DataContext: GameCasePresentation presentation })
+        {
+            _focusId = presentation.Game.Id;
+            if (!_pointerActive) _keyboardMode = true;
+            RetargetMotion();
+        }
+    }
+
+    private void DockView_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (_actions?.IsOpen == true) return;
+        if (e.NewFocus is DependencyObject target && IsAncestorOf(target)) return;
+        _focusId = null;
+        if (!_pointerActive) _keyboardMode = false;
+        RetargetMotion();
+        ApplyMotionSnapshot();
+    }
+
+    private void OpenGameActions(int index)
+    {
+        if (_suspended || index < 0 || index >= _games.Count) return;
+        CloseActions();
+        var game = _games[index];
+        _menuTargetId = game.Id;
+        _hoverId = game.Id;
+        _pointer = null;
+        _pointerActive = false;
+        RetargetMotion();
+        ApplyMotionSnapshot();
+
+        var target = _buttons.TryGetValue(game.Id, out var button) ? (UIElement)button : Surface;
+        var menu = new ContextMenu
+        {
+            PlacementTarget = target,
+            Placement = PlacementMode.Top,
+            StaysOpen = false,
+            MinWidth = 240
+        };
+        menu.Opened += (_, _) =>
+        {
+            _outsideClick?.Dispose();
+            _outsideClick = new DockOutsideClick(menu, () => menu.IsOpen, () => menu.IsOpen = false, this);
+        };
+        menu.Items.Add(new MenuItem { Header = game.Title, IsEnabled = false });
+        menu.Items.Add(new Separator());
+        Add("Play", () => GameLaunchRequested?.Invoke(this, game));
+        Add("Edit metadata…", () => Request(GameAction.EditMetadata), CanEditGames);
+        Add("Artwork…", () => Request(GameAction.Artwork));
+        Add("Toggle favorite", () => Request(GameAction.ToggleFavorite), CanEditGames);
+        menu.Items.Add(new Separator());
+        Add("Move left", () => Request(GameAction.MoveLeft), CanEditGames && index > 0);
+        Add("Move right", () => Request(GameAction.MoveRight), CanEditGames && index < _games.Count - 1);
+        menu.Items.Add(new Separator());
+        Add("Remove from shelf", () => Request(GameAction.Remove), CanEditGames);
+        menu.Closed += (_, _) =>
+        {
+            if (!ReferenceEquals(_actions, menu)) return;
+            _outsideClick?.Dispose();
+            _outsideClick = null;
+            _actions = null;
+            _menuTargetId = null;
+            _hoverId = null;
+            _pointerActive = false;
+            RetargetMotion();
+            ApplyMotionSnapshot();
+        };
+        _actions = menu;
+        menu.IsOpen = true;
+
+        void Request(GameAction action) => GameActionRequested?.Invoke(this, new GameActionRequest(game, action));
+        void Add(string label, Action invoke, bool enabled = true)
+        {
+            var item = new MenuItem { Header = label, IsEnabled = enabled };
+            item.Click += (_, _) => invoke();
+            menu.Items.Add(item);
+        }
+    }
+
+    private void CloseActions()
+    {
+        _outsideClick?.Dispose();
+        _outsideClick = null;
+        var menu = _actions;
+        _actions = null;
+        if (menu is not null) menu.IsOpen = false;
+        _menuTargetId = null;
+    }
+
+    private void ClearLaunchFeedback()
+    {
+        _feedbackClear.Stop();
+        _launchGameId = null;
+        _launchState = CaseLaunchState.None;
+        foreach (var presentation in _presentations.Values) presentation.LaunchState = CaseLaunchState.None;
+        UpdateButtonAccessibility();
+        UpdateTitle();
+        InvalidateInteractiveBounds();
+    }
+
+    private void InvalidateInteractiveBounds() => InteractiveBoundsInvalidated?.Invoke(this, EventArgs.Empty);
+}

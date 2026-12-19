@@ -379,26 +379,7 @@
                   </StackPanel>
                 </StackPanel>
               </RadioButton>
-              <RadioButton x:Name="LayoutBubble" GroupName="LayoutMode" AutomationProperties.Name="Action Bubble layout mode" Margin="0,0,0,8" Checked="LayoutMode_Checked">
-                <StackPanel Orientation="Horizontal">
-                  <Viewbox Width="64" Height="48" Margin="0,0,12,0">
-                    <Canvas Width="64" Height="48">
-                      <Ellipse Canvas.Left="20" Canvas.Top="12" Width="24" Height="24" Fill="#C0C0C0"/>
-                      <Ellipse Canvas.Left="8" Canvas.Top="4" Width="6" Height="6" Fill="#909090"/>
-                      <Ellipse Canvas.Left="50" Canvas.Top="4" Width="6" Height="6" Fill="#909090"/>
-                      <Ellipse Canvas.Left="4" Canvas.Top="21" Width="6" Height="6" Fill="#909090"/>
-                      <Ellipse Canvas.Left="54" Canvas.Top="21" Width="6" Height="6" Fill="#909090"/>
-                      <Ellipse Canvas.Left="8" Canvas.Top="38" Width="6" Height="6" Fill="#909090"/>
-                      <Ellipse Canvas.Left="50" Canvas.Top="38" Width="6" Height="6" Fill="#909090"/>
-                    </Canvas>
-                  </Viewbox>
-                  <StackPanel>
-                    <TextBlock Text="Action Bubble" FontWeight="SemiBold"/>
-                    <TextBlock Text="Floating draggable button with a radial ring of game icons. Single click selects, double-click launches." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                  </StackPanel>
-                </StackPanel>
-              </RadioButton>
-              <RadioButton x:Name="LayoutDock" GroupName="LayoutMode" IsEnabled="False" AutomationProperties.Name="Dock layout mode (planned)">
+              <RadioButton x:Name="LayoutDock" GroupName="LayoutMode" AutomationProperties.Name="Dock layout mode">
                 <StackPanel Orientation="Horizontal">
                   <Viewbox Width="64" Height="48" Margin="0,0,12,0">
                     <Canvas Width="64" Height="48">
@@ -409,8 +390,8 @@
                     </Canvas>
                   </Viewbox>
                   <StackPanel>
-                    <TextBlock Text="Dock — Planned, not available in this build" FontWeight="SemiBold"/>
-                    <TextBlock Text="Horizontal desktop dock of game icons." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                    <TextBlock Text="Dock" FontWeight="SemiBold"/>
+                    <TextBlock Text="A horizontal row of game icons that grows around the pointer." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                   </StackPanel>
                 </StackPanel>
               </RadioButton>
@@ -430,16 +411,30 @@
                 </StackPanel>
               </RadioButton>
             </StackPanel>
-            <StackPanel x:Name="BubbleOptions" Margin="0,0,0,8" Visibility="Collapsed">
-              <TextBlock Text="Action Bubble options" Margin="0,0,0,6"/>
-              <TextBlock Text="Bubble appearance" Margin="0,0,0,6"/>
-              <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                <RadioButton x:Name="BubbleCircle" Content="Circle" GroupName="BubbleAppearance" AutomationProperties.Name="Circle bubble appearance" Margin="0,0,16,0"/>
-                <RadioButton x:Name="BubbleHexagon" Content="Hexagon" GroupName="BubbleAppearance" AutomationProperties.Name="Hexagon bubble appearance"/>
+            <Expander x:Name="DockOptions" Header="Dock options" Margin="0,0,0,8" HorizontalContentAlignment="Stretch">
+              <StackPanel>
+                <TextBlock Text="Adjust the Dock size and position on your selected monitor." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
+                <TextBlock Text="Dock icon size"/>
+                <Slider x:Name="DockIconSizeSlider" Minimum="32" Maximum="64" TickFrequency="1" IsSnapToTickEnabled="True" Value="40"
+                        AutomationProperties.Name="Dock icon size" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
+                <TextBlock Text="{Binding ElementName=DockIconSizeSlider, Path=Value, StringFormat={}{0:0} DIP}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                <TextBlock Text="Horizontal position (left to right)" Margin="0,12,0,0"/>
+                <Slider x:Name="DockHorizontalPositionSlider" Minimum="0" Maximum="1" TickFrequency="0.05" Value="0.5"
+                        AutomationProperties.Name="Dock horizontal position" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
+                <TextBlock Text="{Binding ElementName=DockHorizontalPositionSlider, Path=Value, StringFormat={}{0:P0}}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                <TextBlock Text="Distance above the bottom of the work area" Margin="0,12,0,0"/>
+                <Slider x:Name="DockBottomOffsetSlider" Minimum="0" Maximum="200" TickFrequency="1" IsSnapToTickEnabled="True" Value="12"
+                        AutomationProperties.Name="Dock bottom offset" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
+                <TextBlock Text="{Binding ElementName=DockBottomOffsetSlider, Path=Value, StringFormat={}{0:0} DIP}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                <Button Content="Reset Dock options" Click="ResetDock_Click" HorizontalAlignment="Left" Margin="0,12,0,0" AutomationProperties.Name="Reset Dock options"/>
+                <Border Background="#141414" CornerRadius="8" Padding="8" Margin="0,12,0,0">
+                  <Viewbox MaxHeight="190" Stretch="Uniform" StretchDirection="DownOnly">
+                    <settings:DockSettingsPreview x:Name="DockPreview" AutomationProperties.Name="Illustrative Dock preview with placeholder icons"/>
+                  </Viewbox>
+                </Border>
+                <TextBlock Text="Illustration with placeholder icons. Your games use their available artwork." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,8,0,0"/>
               </StackPanel>
-              <TextBlock Text="The bubble is moved by dragging it. Its position is saved per user and restored at restart. Reset returns it to the top-right of the work area." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8"/>
-              <Button Content="Reset bubble to top-right" Click="ResetBubble_Click" HorizontalAlignment="Left" Margin="0,0,0,8" AutomationProperties.Name="Reset bubble to top-right"/>
-            </StackPanel>
+            </Expander>
           </StackPanel>
         </settings:SettingsPage>
       </Grid>

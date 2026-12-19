@@ -43,6 +43,7 @@ internal static partial class Program
         if (background && monitor.IsPrimary) throw new ArgumentException("Select a secondary display for background checks.");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml") });
+        CheckDockContentAdapter();
         var controller = new Window { Title = "Game Shelf hosting checks", Width = 300, Height = 120,
             ShowActivated = !background, ShowInTaskbar = !background };
         controller.SourceInitialized += (_, _) => PlaceBackgroundWindow(controller, monitor);
@@ -118,6 +119,23 @@ internal static partial class Program
         };
         app.Run(controller);
         return result;
+    }
+
+    private static void CheckDockContentAdapter()
+    {
+        var view = new DockView();
+        var adapter = new DockDesktopContentView(view);
+        Require(adapter.UsesTransformMotion, "Dock transform motion was not exposed to the desktop host.");
+        var invalidations = 0;
+        adapter.InteractiveBoundsInvalidated += (_, _) => invalidations++;
+        adapter.AvailableWidth = 520;
+        Require(adapter.PreferredWindowSize.Width <= 520.01, "Dock did not reserve its layout within the host-published work-area width.");
+        Require(invalidations > 0, "Dock adapter did not forward interactive-bound invalidation.");
+        adapter.Dispose();
+        var before = invalidations;
+        adapter.AvailableWidth = 640;
+        Require(invalidations == before, "Retired Dock adapter kept its view invalidation subscription.");
+        Console.WriteLine("PASS: Dock host adapter width, motion and subscription lifecycle.");
     }
 
     private static async Task CheckActivityAsync()

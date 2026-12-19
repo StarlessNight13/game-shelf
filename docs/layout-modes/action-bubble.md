@@ -1,4 +1,6 @@
-# Action Bubble — radial floating launcher
+# Action Bubble — retired
+
+Removed from the application on 2026-12-19. This document and its diagram retain historical design and validation evidence only. Saved selections now fall back to Shelf. The implementation details below describe the retired version.
 
 ![Layout reference](images/action-bubble.svg)
 

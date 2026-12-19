@@ -16,6 +16,12 @@ public sealed record UserSettings
     public const double MinimumDropdownFontSize = 10;
     public const double MaximumDropdownFontSize = 28;
     public const double DefaultDropdownFontSize = 14;
+    public const double MinimumDockIconSize = 32;
+    public const double MaximumDockIconSize = 64;
+    public const double DefaultDockIconSize = 40;
+    public const double DefaultDockHorizontalPosition = 0.5;
+    public const double DefaultDockBottomOffset = 12;
+    public const double MaximumDockBottomOffset = 200;
     public const int MaximumBoardImagePathLength = 1024;
     public int Version { get; init; } = 1;
     public bool InstalledLibrary { get; init; }
@@ -43,14 +49,23 @@ public sealed record UserSettings
     /// <summary>Option text size in the board's dropdown; independent of Item size and the board.</summary>
     public double DropdownFontSize { get; init; } = DefaultDropdownFontSize;
     public LayoutMode Layout { get; init; } = LayoutMode.Shelf;
+    // Retired layout preferences are retained only for old settings compatibility.
     public BubbleAppearance BubbleAppearance { get; init; } = BubbleAppearance.Circle;
     public BoardWidgetSettings BoardWidgets { get; init; } = new();
     public double BubbleHorizontalPosition { get; init; } = 1;
     public double BubbleVerticalPosition { get; init; } = 0;
+    /// <summary>Dock base icon size in DIPs; spacing and magnification scale from it.</summary>
+    public double DockIconSize { get; init; } = DefaultDockIconSize;
+    /// <summary>Dock center across the selected monitor's work area, normalized to 0–1.</summary>
+    public double DockHorizontalPosition { get; init; } = DefaultDockHorizontalPosition;
+    /// <summary>Distance in DIPs between the dock and the selected work area's bottom edge.</summary>
+    public double DockBottomOffset { get; init; } = DefaultDockBottomOffset;
     public bool LaunchAtLogon { get; init; }
     public string[] GameOrder { get; init; } = [];
     public string[] HiddenGames { get; init; } = [];
     public Dictionary<string, GameMetadata> Metadata { get; init; } = new(StringComparer.Ordinal);
+
+    public Dictionary<string, string> ExecutableOverrides { get; init; } = new(StringComparer.Ordinal);
 
     public void Validate()
     {
@@ -60,13 +75,14 @@ public sealed record UserSettings
             || !double.IsFinite(ShelfItemScale) || ShelfItemScale is < MinimumShelfItemScale or > MaximumShelfItemScale
             || !double.IsFinite(BubbleHorizontalPosition) || BubbleHorizontalPosition is < 0 or > 1
             || !double.IsFinite(BubbleVerticalPosition) || BubbleVerticalPosition is < 0 or > 1
+            || !double.IsFinite(DockIconSize) || DockIconSize is < MinimumDockIconSize or > MaximumDockIconSize
+            || !double.IsFinite(DockHorizontalPosition) || DockHorizontalPosition is < 0 or > 1
+            || !double.IsFinite(DockBottomOffset) || DockBottomOffset is < 0 or > MaximumDockBottomOffset
             || MonitorDevice is { Length: > 128 } || MonitorDevice?.Any(char.IsControl) == true)
             throw new InvalidDataException("Unsupported settings values.");
         if (!double.IsFinite(BoardHeight) || BoardHeight is < MinimumBoardHeight or > MaximumBoardHeight
             || !double.IsFinite(BoardWidth) || (BoardWidth != 0 && BoardWidth is < MinimumBoardWidth or > MaximumBoardWidth)
             || !IsHexColor(BoardColor) || !IsHexColor(BoardTextColor)
-    public Dictionary<string, string> ExecutableOverrides { get; init; } = new(StringComparer.Ordinal);
-
             || new[] { BoardRadiusTopLeft, BoardRadiusTopRight, BoardRadiusBottomRight, BoardRadiusBottomLeft }
                 .Any(radius => !double.IsFinite(radius) || radius is < 0 or > MaximumBoardCornerRadius)
             || !double.IsFinite(DropdownFontSize) || DropdownFontSize is < MinimumDropdownFontSize or > MaximumDropdownFontSize
@@ -78,6 +94,12 @@ public sealed record UserSettings
             if (ids is null || ids.Length > 10000 || ids.Any(id => string.IsNullOrWhiteSpace(id)
                 || id.Length > 256 || id.Any(char.IsControl)) || ids.Distinct(StringComparer.Ordinal).Count() != ids.Length)
                 throw new InvalidDataException("Invalid game preferences.");
+        if (ExecutableOverrides is null || ExecutableOverrides.Count > 10000
+            || ExecutableOverrides.Any(pair => string.IsNullOrWhiteSpace(pair.Key) || pair.Key.Length > 512
+                || pair.Key.Any(char.IsControl) || string.IsNullOrWhiteSpace(pair.Value)
+                || pair.Value.Any(char.IsControl) || !Path.IsPathFullyQualified(pair.Value)
+                || !pair.Value.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Invalid executable preferences.");
         if (Metadata is null || Metadata.Count > 10000)
             throw new InvalidDataException("Invalid metadata preferences.");
         foreach (var (id, metadata) in Metadata)
@@ -94,12 +116,6 @@ public sealed record UserSettings
     public static bool IsHexColor(string? value) => value is { Length: 7 or 9 } && value[0] == '#'
         && value.AsSpan(1).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0;
 
-        if (ExecutableOverrides is null || ExecutableOverrides.Count > 10000
-            || ExecutableOverrides.Any(pair => string.IsNullOrWhiteSpace(pair.Key) || pair.Key.Length > 512
-                || pair.Key.Any(char.IsControl) || string.IsNullOrWhiteSpace(pair.Value)
-                || pair.Value.Any(char.IsControl) || !Path.IsPathFullyQualified(pair.Value)
-                || !pair.Value.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidDataException("Invalid executable preferences.");
     public GameEntry ApplyMetadata(GameEntry game) => Metadata.TryGetValue(game.Id, out var metadata)
         ? game with { Title = metadata.Title } : game;
 

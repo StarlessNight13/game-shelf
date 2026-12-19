@@ -32,8 +32,9 @@ public partial class MainWindow : Window
     private GameLibrarySnapshot? _displayedSnapshot;
     private GameLibrarySnapshot? _artworkSnapshot;
     private WeakReference<ShelfView>? _desktopShelf;
-    private WeakReference<ActionBubbleView>? _desktopBubble;
-    private ActionBubbleView? _previewBubble;
+    private WeakReference<DockView>? _desktopDock;
+    private DockView? _previewDock;
+    private bool _placingDockPreview;
     private LayoutMode _layoutMode = LayoutMode.Shelf;
     private IDesktopHost? _host;
     private string? _monitorDevice;
@@ -60,13 +61,9 @@ public partial class MainWindow : Window
     private bool _initializing = true, _closing, _started;
     private string? _settingsStatus;
     private readonly ShelfDragController _drag;
-    private bool _bubbleDragging;
-    private double _bubbleDragStartH, _bubbleDragStartV;
     private IDesktopHost? _lastHost;
     private bool _hasLastHostDesktopMode;
     private bool _lastHostDesktopMode;
-    private bool _previewBubbleDragging;
-    private double _previewBubbleDragStartLeft, _previewBubbleDragStartTop;
     private string? _boardWarning;
     private string? _shelfTitleQuery;
     private LibraryProviderFilter _shelfProvider = LibraryProviderFilter.All;
@@ -128,13 +125,13 @@ public partial class MainWindow : Window
             Width = Shelf.PreferredWidth;
             Height = Shelf.Height + 8;
         }
+
         else
         {
-            _previewBubble = CreatePreviewBubble();
+            _previewDock = CreatePreviewDock();
             Root.Children.Remove(Shelf);
-            Root.Children.Add(_previewBubble);
-            Width = _previewBubble.PreferredWindowSize.Width;
-            Height = _previewBubble.PreferredWindowSize.Height;
+            Root.Children.Add(_previewDock);
+            PlaceDockPreviewWindow();
         }
         _artworkConnection = new(_artworkKeys, new SteamGridDbClient(_artworkHttp, _artworkKeys.Read));
         _artworkRefresh = new(_artworkCache.LoadAsync, ApplyArtwork);
@@ -157,7 +154,7 @@ public partial class MainWindow : Window
         Closed += (_, _) => _drag.Dispose();
         Loaded += MainWindow_Loaded;
         Closing += (_, e) => { if (_settingsWindow?.IsSaving == true || _metadataWindow?.IsSaving == true || _savingGame) e.Cancel = true; };
-        Closed += (_, _) => { _closing = true; CloseShelfFilterPanel(); _launchLifetime.Cancel(); _settingsWindow?.Close(); _metadataWindow?.Close(); _artworkWindow?.Close(); _artworkRefresh.Dispose(); _automaticArtwork.Dispose(); _artworkConnection.Dispose(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); _tray?.Dispose(); _windowSource?.RemoveHook(WindowMessage); };
+        Closed += (_, _) => { _closing = true; CloseShelfFilterPanel(); _launchLifetime.Cancel(); _settingsWindow?.Close(); _metadataWindow?.Close(); _artworkWindow?.Close(); _previewDock?.SetSuspended(true); if (_desktopDock?.TryGetTarget(out var closingDock) == true) closingDock.SetSuspended(true); _artworkRefresh.Dispose(); _automaticArtwork.Dispose(); _artworkConnection.Dispose(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); _tray?.Dispose(); _windowSource?.RemoveHook(WindowMessage); };
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -240,11 +237,7 @@ public partial class MainWindow : Window
         _hasLastHostDesktopMode = true;
         _lastHostDesktopMode = desktop;
         if (hostChanged || modeChanged || waitingForDesktop || _host.IsSuspended) CloseShelfFilterPanel();
-        if (hostChanged || modeChanged || waitingForDesktop || _host.IsAttaching || _host.IsSuspended || (!desktop && (_previewBubble?.IsSuspended ?? false)))
-        {
-            _bubbleDragging = false;
-            _previewBubbleDragging = false;
-        }
+
         if (!desktop && !waitingForDesktop && !IsVisible && !_closing) ShowControls();
         if (_layoutMode == LayoutMode.Shelf)
         {
@@ -256,13 +249,13 @@ public partial class MainWindow : Window
             Width = Shelf.PreferredWidth;
             Height = Shelf.Height + 8; // Preserve the case/menu shadow below the row.
         }
-        else if (_previewBubble is not null)
+
+        else if (_layoutMode == LayoutMode.Dock && _previewDock is not null)
         {
-            _previewBubble.Visibility = desktop ? Visibility.Collapsed : Visibility.Visible;
-            _previewBubble.IsHitTestVisible = !desktop && !waitingForDesktop && !_host.IsSuspended;
-            _previewBubble.SetSuspended(desktop || waitingForDesktop || _host.IsSuspended);
-            Width = _previewBubble.PreferredWindowSize.Width;
-            Height = _previewBubble.PreferredWindowSize.Height;
+            // Only the live preview Dock keeps its motion clocks; the desktop Dock lives in its host child.
+            _previewDock.Visibility = desktop ? Visibility.Collapsed : Visibility.Visible;
+            _previewDock.IsHitTestVisible = !desktop && !waitingForDesktop && !_host.IsSuspended;
+            _previewDock.SetSuspended(desktop || waitingForDesktop || _host.IsSuspended);
         }
         Title = desktop ? "Game Shelf - Desktop controls" : "Game Shelf - Preview";
         _automaticArtwork.SetSuspended(_host.IsSuspended || _host.IsAttaching || _initializing);
@@ -273,7 +266,7 @@ public partial class MainWindow : Window
         if (desktop) { Hide(); return; }
         if (waitingForDesktop) return;
         if (_layoutMode == LayoutMode.Shelf) PlaceShelfPreviewWindow();
-        else if (_previewBubble is not null && _host.Monitors.Any()) PlaceBubblePreviewWindow();
+        else if (_layoutMode == LayoutMode.Dock) PlaceDockPreviewWindow();
     }
 
     private void PlaceShelfPreviewWindow()
@@ -305,6 +298,33 @@ public partial class MainWindow : Window
         PlaceShelfPreviewWindow();
     }
 
+    /// <summary>
+    /// Places the preview Dock at the same bottom-centre work-area position the desktop host uses.
+    /// The work-area width is published before the preferred size is read so overflow is known first.
+    /// </summary>
+    private void PlaceDockPreviewWindow()
+    {
+        if (_closing || _previewDock is null || _layoutMode != LayoutMode.Dock || _placingDockPreview) return;
+        _placingDockPreview = true;
+        try
+        {
+            var workArea = GetPreviewWorkArea();
+            _previewDock.AvailableWidth = workArea.Width;
+            var size = _previewDock.PreferredWindowSize;
+            var width = Math.Min(size.Width, workArea.Width);
+            var height = Math.Min(size.Height, workArea.Height);
+            var center = workArea.Left + workArea.Width * Math.Clamp(Preferences.DockHorizontalPosition, 0, 1);
+            var left = Math.Clamp(center - width / 2, workArea.Left, Math.Max(workArea.Left, workArea.Right - width));
+            var top = Math.Clamp(workArea.Bottom - Preferences.DockBottomOffset - height,
+                workArea.Top, Math.Max(workArea.Top, workArea.Bottom - height));
+            Width = width;
+            Height = height;
+            Left = left;
+            Top = top;
+        }
+        finally { _placingDockPreview = false; }
+    }
+
     /// <summary>Applies the saved board size, colors, image and text to the single shared shelf board.</summary>
     private void ApplyBoardAppearance()
     {
@@ -330,8 +350,8 @@ public partial class MainWindow : Window
         if (_library is null) return;
         Shelf.CanEditGames = _settings?.Loaded.CanSave == true && !_savingGame && !_library.IsRefreshing;
         if (_desktopShelf?.TryGetTarget(out var editableShelf) == true) editableShelf.CanEditGames = Shelf.CanEditGames;
-        if (_previewBubble is not null) _previewBubble.CanEditGames = Shelf.CanEditGames;
-        if (_desktopBubble?.TryGetTarget(out var editableBubble) == true) editableBubble.CanEditGames = Shelf.CanEditGames;
+        if (_previewDock is not null) _previewDock.CanEditGames = Shelf.CanEditGames;
+        if (_desktopDock?.TryGetTarget(out var editableDock) == true) editableDock.CanEditGames = Shelf.CanEditGames;
         if (_library.IsRefreshing) _launchStatus = null;
         if (!ReferenceEquals(_displayedSnapshot, _library.Snapshot))
         {
@@ -339,10 +359,10 @@ public partial class MainWindow : Window
             _games = Preferences.Project(_library.Snapshot.Games);
             RefreshShelfFilter();
             var artwork = (Application.Current as App)?.SampleArtworkDirectory;
-            if (_previewBubble is not null)
-                _previewBubble.SetGames(_games, artwork, _cachedArtwork);
-            if (_desktopBubble?.TryGetTarget(out var desktopBubble) == true && desktopBubble.IsLoaded)
-                desktopBubble.SetGames(_games, artwork, _cachedArtwork);
+            if (_previewDock is not null)
+                _previewDock.SetGames(_games, artwork, _cachedArtwork);
+            if (_desktopDock?.TryGetTarget(out var desktopDock) == true && desktopDock.IsLoaded)
+                desktopDock.SetGames(_games, artwork, _cachedArtwork);
             _artworkRefresh.SetGames(_games);
         }
         if (!ReferenceEquals(_artworkSnapshot, _library.Snapshot))
@@ -395,16 +415,8 @@ public partial class MainWindow : Window
         if (_closing || _host?.IsAttaching == true || _host?.IsSuspended == true) return;
         if (_host?.Mode == DesktopHostMode.Desktop)
         {
-            if (_layoutMode == LayoutMode.ActionBubble)
-            {
-                if (_desktopBubble?.TryGetTarget(out var bubble) == true && !bubble.IsSuspended)
-                    bubble.SetExpanded(true);
-            }
-            else
-            {
-                // Settings remains reachable through the tray and duplicate activation with no board.
-                OpenSettings(artworkPage: false, showControls: false);
-            }
+            // Settings remains reachable through the tray and duplicate activation with no board.
+            OpenSettings(artworkPage: false, showControls: false);
             return;
         }
         else { Show(); WindowState = WindowState.Normal; Activate(); }
@@ -420,9 +432,10 @@ public partial class MainWindow : Window
         if (_host?.Mode == DesktopHostMode.Desktop && _tray?.IsAvailable == true
             && _settingsWindow is null && _artworkWindow is null && _metadataWindow is null && !_launching)
         {
-            if (_layoutMode == LayoutMode.ActionBubble && _desktopBubble?.TryGetTarget(out var bubble) == true)
-                bubble.SetExpanded(false);
-            else Menu.Dismiss();
+            {
+                Menu.Dismiss();
+                if (_desktopDock?.TryGetTarget(out var dock) == true) dock.TryDismiss();
+            }
             Hide();
         }
     }
@@ -442,10 +455,13 @@ public partial class MainWindow : Window
         if (_launching) return;
         await ChangeModeAsync(DesktopHostMode.Preview);
         await SaveRuntimePreferencesAsync(mode: true);
+        if (!_closing && _host?.Mode != DesktopHostMode.Desktop)
+        { Show(); WindowState = WindowState.Normal; Activate(); }
     }
 
     private void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings();
-    private void OpenSettings() => OpenSettings(false, showControls: _layoutMode != LayoutMode.Shelf);
+    private void OpenSettings() => OpenSettings(false, showControls: false);
+
     private async void OpenSettings(bool artworkPage, bool showControls = true)
     {
         CloseShelfFilterPanel();
@@ -455,8 +471,6 @@ public partial class MainWindow : Window
         _openingSettings = true;
         var previewStarted = false;
         try
-        if (!_closing && _host?.Mode != DesktopHostMode.Desktop)
-        { Show(); WindowState = WindowState.Normal; Activate(); }
         {
             await _settings.BeginPreviewAsync();
             previewStarted = true;
@@ -503,8 +517,8 @@ public partial class MainWindow : Window
         _drag.IsEnabled = Preferences.EnableShelfDragging;
         ApplyBoardAppearance();
         EnsurePreviewContent();
-        if (_previewBubble is not null) _previewBubble.Appearance = Preferences.BubbleAppearance;
-        if (_desktopBubble?.TryGetTarget(out var appearanceBubble) == true) appearanceBubble.Appearance = Preferences.BubbleAppearance;
+        if (_previewDock is not null) _previewDock.IconSize = Preferences.DockIconSize;
+        if (_desktopDock?.TryGetTarget(out var appearanceDock) == true) appearanceDock.IconSize = Preferences.DockIconSize;
         _monitorDevice = _host.Monitors.FirstOrDefault(m => m.DeviceName == Preferences.MonitorDevice)?.DeviceName ?? _host.Monitors.FirstOrDefault()?.DeviceName;
         UpdateAutomaticArtwork();
         _displayedSnapshot = null;
@@ -515,7 +529,7 @@ public partial class MainWindow : Window
             _host.Dispose();
             _host = null;
             _desktopShelf = null;
-            _desktopBubble = null;
+            _desktopDock = null;
             _host = CreateDesktopHost((Application.Current as App)?.SampleArtworkDirectory);
             _host.StateChanged += Host_StateChanged;
         }
@@ -523,8 +537,8 @@ public partial class MainWindow : Window
         {
             host.HorizontalPosition = Preferences.HorizontalPosition;
             host.BottomOffset = Preferences.BottomOffset;
-            host.BubbleHorizontalPosition = Preferences.BubbleHorizontalPosition;
-            host.BubbleVerticalPosition = Preferences.BubbleVerticalPosition;
+            host.DockHorizontalPosition = Preferences.DockHorizontalPosition;
+            host.DockBottomOffset = Preferences.DockBottomOffset;
         }
         if (_library.UsesInstalledLibrary != Preferences.InstalledLibrary) await _library.RefreshAsync(Preferences.InstalledLibrary);
         else Library_StateChanged(this, EventArgs.Empty);
@@ -589,30 +603,27 @@ public partial class MainWindow : Window
             CloseShelfFilterPanel();
             return;
         }
-        if (_layoutMode == LayoutMode.ActionBubble)
+        if (_layoutMode == LayoutMode.Dock)
         {
-            var bubble = _host?.Mode == DesktopHostMode.Desktop
-                ? (_desktopBubble?.TryGetTarget(out var db) == true ? db : null)
-                : _previewBubble;
             if (e.Key == Key.Escape)
             {
-                if (bubble is not null && bubble.IsExpanded)
-                {
-                    bubble.SetExpanded(false);
-                    e.Handled = true;
-                    return;
-                }
-                Close();
+                // Escape dismisses the Dock's menu/transient presentation first; it never quits.
                 e.Handled = true;
+                if (!e.IsRepeat) ActiveDockView()?.TryDismiss();
                 return;
             }
         }
+
         if (e.Key == Key.Escape) Close();
     }
 
+    private DockView? ActiveDockView() => _host?.Mode == DesktopHostMode.Desktop
+        ? (_desktopDock?.TryGetTarget(out var dock) == true ? dock : null)
+        : _previewDock;
+
     private async void Shelf_CaseInvoked(object? sender, GameEntry game) => await LaunchGameAsync(game);
 
-    private async void ActionBubble_GameLaunchRequested(object? sender, GameEntry game) => await LaunchGameAsync(game);
+    private async void Dock_GameLaunchRequested(object? sender, GameEntry game) => await LaunchGameAsync(game);
 
     private async Task LaunchGameAsync(GameEntry game)
     {
@@ -655,11 +666,11 @@ public partial class MainWindow : Window
     {
         if (_closing) return;
         Shelf.ShowLaunchFeedback(gameId, state);
-        if (_previewBubble is not null) _previewBubble.ShowLaunchFeedback(gameId, state);
         if (_host?.Mode == DesktopHostMode.Desktop && _desktopShelf?.TryGetTarget(out var desktopShelf) == true && desktopShelf.IsLoaded)
             desktopShelf.ShowLaunchFeedback(gameId, state);
-        if (_host?.Mode == DesktopHostMode.Desktop && _desktopBubble?.TryGetTarget(out var desktopBubble) == true && desktopBubble.IsLoaded)
-            desktopBubble.ShowLaunchFeedback(gameId, state);
+        if (_previewDock is not null) _previewDock.ShowLaunchFeedback(gameId, state);
+        if (_host?.Mode == DesktopHostMode.Desktop && _desktopDock?.TryGetTarget(out var desktopDock) == true && desktopDock.IsLoaded)
+            desktopDock.ShowLaunchFeedback(gameId, state);
     }
 
     private void OpenArtwork(string? gameId = null)
@@ -853,49 +864,54 @@ public partial class MainWindow : Window
         if (_closing) return;
         Shelf.UpdateArtwork(changes);
         if (_desktopShelf?.TryGetTarget(out var desktopShelf) == true) desktopShelf.UpdateArtwork(changes);
-        if (_previewBubble is not null) _previewBubble.UpdateArtwork(changes);
-        if (_desktopBubble?.TryGetTarget(out var desktopBubble) == true) desktopBubble.UpdateArtwork(changes);
+        if (_previewDock is not null) _previewDock.UpdateArtwork(changes);
+        if (_desktopDock?.TryGetTarget(out var desktopDock) == true) desktopDock.UpdateArtwork(changes);
         UpdateStatus();
     }
 
-    private ActionBubbleView CreatePreviewBubble()
+    private DockView CreatePreviewDock()
     {
-        var view = new ActionBubbleView { Appearance = Preferences.BubbleAppearance, CanEditGames = _settings?.Loaded.CanSave == true };
+        var workArea = GetPreviewWorkArea();
+        var view = new DockView
+        {
+            CanEditGames = _settings?.Loaded.CanSave == true,
+            IconSize = Preferences.DockIconSize,
+            AvailableWidth = workArea.Width
+        };
+        ConfigureDockView(view);
         view.PreferredSizeChanged += (_, _) =>
         {
-            if (ReferenceEquals(view, _previewBubble))
-            {
-                Width = Math.Min(view.PreferredWindowSize.Width, SystemParameters.WorkArea.Width);
-                Height = Math.Min(view.PreferredWindowSize.Height, SystemParameters.WorkArea.Height);
-            }
+            if (ReferenceEquals(view, _previewDock) && !_closing) PlaceDockPreviewWindow();
         };
-        view.GameLaunchRequested += ActionBubble_GameLaunchRequested;
-        view.GameActionRequested += Shelf_GameActionRequested;
-        view.MenuRequested += Bubble_MenuRequested;
-        view.DragMoved += Bubble_DragMoved;
-        view.DragCompleted += Bubble_DragCompleted;
-        view.KeyDown += Window_KeyDown;
         return view;
+    }
+
+    private void ConfigureDockView(DockView view)
+    {
+        view.GameLaunchRequested += Dock_GameLaunchRequested;
+        view.GameActionRequested += Shelf_GameActionRequested;
+        view.MenuRequested += Dock_MenuRequested;
+        view.SettingsRequested += Dock_SettingsRequested;
+        view.KeyDown += Window_KeyDown;
     }
 
     private IDesktopHost CreateDesktopHost(string? artworkDirectory)
     {
-        if (_layoutMode == LayoutMode.ActionBubble)
+        if (_layoutMode == LayoutMode.Dock)
         {
             var host = new WindowsDesktopHost(() =>
             {
-                var view = new ActionBubbleView { Appearance = Preferences.BubbleAppearance, CanEditGames = _settings?.Loaded.CanSave == true };
+                var view = new DockView
+                {
+                    CanEditGames = _settings?.Loaded.CanSave == true,
+                    IconSize = Preferences.DockIconSize
+                };
                 view.SetGames(_games, artworkDirectory, _cachedArtwork);
-                view.GameLaunchRequested += ActionBubble_GameLaunchRequested;
-                view.GameActionRequested += Shelf_GameActionRequested;
-                view.MenuRequested += Bubble_MenuRequested;
-                view.DragMoved += Bubble_DragMoved;
-                view.DragCompleted += Bubble_DragCompleted;
-                view.KeyDown += Window_KeyDown;
-                _desktopBubble = new(view);
+                ConfigureDockView(view);
+                _desktopDock = new(view);
                 return view;
             })
-            { BubbleHorizontalPosition = Preferences.BubbleHorizontalPosition, BubbleVerticalPosition = Preferences.BubbleVerticalPosition };
+            { DockHorizontalPosition = Preferences.DockHorizontalPosition, DockBottomOffset = Preferences.DockBottomOffset };
             return host;
         }
 
@@ -916,41 +932,49 @@ public partial class MainWindow : Window
 
     private void EnsurePreviewContent()
     {
-        if (_layoutMode == LayoutMode.ActionBubble)
+        if (_layoutMode == LayoutMode.Dock)
         {
-            if (_previewBubble is null)
+            if (_previewDock is null)
             {
-                _previewBubble = CreatePreviewBubble();
-                _previewBubble.SetGames(_games, (Application.Current as App)?.SampleArtworkDirectory, _cachedArtwork);
+                _previewDock = CreatePreviewDock();
+                _previewDock.SetGames(_games, (Application.Current as App)?.SampleArtworkDirectory, _cachedArtwork);
             }
-            if (!Root.Children.Contains(_previewBubble)) Root.Children.Add(_previewBubble);
+            if (!Root.Children.Contains(_previewDock)) Root.Children.Add(_previewDock);
             if (Root.Children.Contains(Shelf)) Root.Children.Remove(Shelf);
         }
+
         else
         {
-            if (_previewBubble is not null)
-            {
-                _previewBubble.SetExpanded(false);
-                _previewBubbleDragging = false;
-                if (Root.Children.Contains(_previewBubble)) Root.Children.Remove(_previewBubble);
-            }
+            RetirePreviewDock();
             if (!Root.Children.Contains(Shelf)) Root.Children.Add(Shelf);
         }
     }
 
+    private void RetirePreviewDock()
+    {
+        if (_previewDock is null) return;
+        _previewDock.SetSuspended(true);
+        if (Root.Children.Contains(_previewDock)) Root.Children.Remove(_previewDock);
+        _previewDock = null;
+    }
+
     private static LayoutMode EffectiveLayout(LayoutMode requested, out bool unsupported)
     {
-        unsupported = requested is not LayoutMode.Shelf and not LayoutMode.ActionBubble;
+        unsupported = requested is not LayoutMode.Shelf and not LayoutMode.Dock;
         return requested switch
         {
-            LayoutMode.ActionBubble => LayoutMode.ActionBubble,
+            LayoutMode.Dock => LayoutMode.Dock,
             _ => LayoutMode.Shelf
         };
     }
 
-    private void Bubble_MenuRequested(object? sender, EventArgs e)
+    private void Dock_MenuRequested(object? sender, EventArgs e) => ShowAppMenu(sender as FrameworkElement);
+
+    private void Dock_SettingsRequested(object? sender, EventArgs e) => OpenSettings(artworkPage: false, showControls: false);
+
+    private void ShowAppMenu(FrameworkElement? target)
     {
-        var target = sender as FrameworkElement;
+        if (_closing || target is null) return;
         var menu = new ContextMenu { PlacementTarget = target, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, StaysOpen = false };
         var status = $"{_host?.Status ?? "Preview mode"} · {_launchStatus ?? _library?.Status ?? "Demo data"}";
         if (_settingsStatus is not null) status += " · " + _settingsStatus;
@@ -988,107 +1012,6 @@ public partial class MainWindow : Window
         var exitItem = new MenuItem { Header = "Exit Game Shelf" };
         exitItem.Click += (_, _) => Close();
         menu.Items.Add(exitItem);
-    }
-
-    private void Bubble_DragMoved(object? sender, BubbleDragEventArgs e)
-    {
-        if (_host is WindowsDesktopHost whost && whost.Mode == DesktopHostMode.Desktop)
-        {
-            if (!_bubbleDragging)
-            {
-                _bubbleDragging = true;
-                (_bubbleDragStartH, _bubbleDragStartV) = whost.GetCurrentBubbleAnchor();
-            }
-            var scale = whost.ActiveDpiScale;
-            var workArea = whost.GetActiveWorkArea();
-            if (workArea.Width > 0 && workArea.Height > 0)
-            {
-                var newH = _bubbleDragStartH + (e.Delta.X * scale) / workArea.Width;
-                var newV = _bubbleDragStartV + (e.Delta.Y * scale) / workArea.Height;
-                whost.MoveBubbleAnchor(newH, newV);
-            }
-        }
-        else if (_previewBubble is not null)
-        {
-            if (!_previewBubbleDragging)
-            {
-                _previewBubbleDragging = true;
-                _previewBubbleDragStartLeft = Left;
-                _previewBubbleDragStartTop = Top;
-            }
-            var workArea = GetPreviewWorkArea();
-            var newLeft = _previewBubbleDragStartLeft + e.Delta.X;
-            var newTop = _previewBubbleDragStartTop + e.Delta.Y;
-            newLeft = Math.Clamp(newLeft, workArea.Left, Math.Max(workArea.Left, workArea.Right - Width));
-            newTop = Math.Clamp(newTop, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - Height));
-            Left = newLeft;
-            Top = newTop;
-        }
-    }
-
-    private void Bubble_DragCompleted(object? sender, EventArgs e)
-    {
-        if (_host is WindowsDesktopHost whost && whost.Mode == DesktopHostMode.Desktop)
-        {
-            _bubbleDragging = false;
-            _ = PersistBubbleAnchorAsync(whost.BubbleHorizontalPosition, whost.BubbleVerticalPosition);
-        }
-        else if (_previewBubble is not null)
-        {
-            _previewBubbleDragging = false;
-            var workArea = GetPreviewWorkArea();
-            var anchor = _previewBubble.Anchor;
-            var anchorX = Left + anchor.X;
-            var anchorY = Top + anchor.Y;
-            var h = workArea.Width > 0 ? (anchorX - workArea.Left) / workArea.Width : 0.5;
-            var v = workArea.Height > 0 ? (anchorY - workArea.Top) / workArea.Height : 0.5;
-            h = Math.Clamp(h, 0, 1);
-            v = Math.Clamp(v, 0, 1);
-            var size = _previewBubble.PreferredWindowSize;
-            var left = Math.Clamp(workArea.Left + workArea.Width * h - anchor.X, workArea.Left, Math.Max(workArea.Left, workArea.Right - size.Width));
-            var top = Math.Clamp(workArea.Top + workArea.Height * v - anchor.Y, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - size.Height));
-            Left = left;
-            Top = top;
-            Width = size.Width;
-            Height = size.Height;
-            _ = PersistBubbleAnchorAsync(h, v);
-        }
-    }
-
-    private async Task PersistBubbleAnchorAsync(double horizontal, double vertical)
-    {
-        if (_closing || _settings is null || _settings.IsPreviewing || !_settings.Loaded.CanSave) return;
-        try
-        {
-            var layout = _layoutMode;
-            await _settings.UpdateAsync(current => current with
-            {
-                BubbleHorizontalPosition = horizontal,
-                BubbleVerticalPosition = vertical,
-                Layout = layout
-            }, updateStartup: false);
-        }
-        catch (Exception exception) when (JsonSettingsStore.IsStorageError(exception) || exception is InvalidOperationException)
-        {
-            _settingsStatus = "Preferences could not be saved; previous settings retained";
-            UpdateStatus();
-        }
-    }
-
-    private void PlaceBubblePreviewWindow()
-    {
-        if (_previewBubble is null) return;
-        var workArea = GetPreviewWorkArea();
-        var anchor = _previewBubble.Anchor;
-        var size = _previewBubble.PreferredWindowSize;
-        var desiredLeft = workArea.Left + workArea.Width * Math.Clamp(Preferences.BubbleHorizontalPosition, 0, 1) - anchor.X;
-        var desiredTop = workArea.Top + workArea.Height * Math.Clamp(Preferences.BubbleVerticalPosition, 0, 1) - anchor.Y;
-        var left = Math.Clamp(desiredLeft, workArea.Left, Math.Max(workArea.Left, workArea.Right - size.Width));
-        var top = Math.Clamp(desiredTop, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - size.Height));
-        Width = size.Width;
-        Height = size.Height;
-        Left = left;
-        Top = top;
     }
 
     private Rect GetPreviewWorkArea()

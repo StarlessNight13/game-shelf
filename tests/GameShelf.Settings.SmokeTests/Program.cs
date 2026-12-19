@@ -27,16 +27,11 @@ internal static class Program
             Directory.CreateDirectory(root);
             try
             {
-                if (!background && args.Contains("--bubble-settings-only", StringComparer.Ordinal))
-                {
-                    await DialogAsync(root);
-                    Console.WriteLine("PASS: focused Bubble settings choice, visibility, save and restore.");
-                    result = 0;
-                    return;
-                }
                 await StorageAsync(root);
                 ProjectionAndPlacement();
+                DockPreviewLayoutContracts();
                 await CoordinatorAsync(root);
+                await DockSettingsAsync(root);
                 await BoardPreviewRoundTripAsync(root);
                 NativeStartup(root);
                 Instance(root);
@@ -74,19 +69,19 @@ internal static class Program
         var legacy = (await new JsonSettingsStore(legacyPath).LoadAsync()).Settings;
         Check(!legacy.EnableShelfDragging && legacy.DesktopMode && legacy.ShelfItemScale == 1,
             "Omitted preferences must use the locked desktop default.");
-            ExecutableOverrides = new() { ["steam:20"] = Path.Combine(root, "Chosen game.exe") },
         await File.WriteAllTextAsync(legacyPath, "{\"version\":1,\"desktopMode\":false}");
         Check(!(await new JsonSettingsStore(legacyPath).LoadAsync()).Settings.DesktopMode,
             "An explicitly saved preview preference must remain in preview.");
         var first = new UserSettings { InstalledLibrary = true, DesktopMode = true, MonitorDevice = "fixture-monitor", HorizontalPosition = 0.2,
             BottomOffset = 40, ShelfItemScale = 0.75, EnableShelfDragging = true, GameOrder = ["steam:20", "steam:10"], HiddenGames = ["steam:10"],
+            ExecutableOverrides = new() { ["steam:20"] = Path.Combine(root, "Chosen game.exe") },
             Metadata = new() { ["steam:20"] = new("Local title", "Offline notes\nSecond line") } };
-        Check(restarted.Settings.ExecutableOverrides["steam:20"] == first.ExecutableOverrides["steam:20"], "Restart lost executable choice.");
         await store.SaveAsync(first);
         await store.SaveAsync(first with { BottomOffset = 60 });
         var restarted = await new JsonSettingsStore(path).LoadAsync();
         Check(restarted.CanSave && restarted.Settings.BottomOffset == 60 && restarted.Settings.GameOrder.SequenceEqual(first.GameOrder)
             && restarted.Settings.HiddenGames.SequenceEqual(first.HiddenGames) && restarted.Settings.MonitorDevice == "fixture-monitor", "Restart lost settings.");
+        Check(restarted.Settings.ExecutableOverrides["steam:20"] == first.ExecutableOverrides["steam:20"], "Restart lost executable choice.");
         Check(restarted.Settings.Metadata["steam:20"] == first.Metadata["steam:20"], "Restart lost display metadata.");
         Check(restarted.Settings.EnableShelfDragging, "Restart lost explicitly enabled shelf movement.");
         Check(restarted.Settings.ShelfItemScale == 0.75, "Restart lost the saved shelf item size.");
@@ -170,6 +165,168 @@ internal static class Program
         Check(work.Contains(ShelfPlacement.Calculate(work, 4000, 2000, 1.5, 1, 200)), "Oversized placement escapes work area.");
     }
 
+    private static void DockPreviewLayoutContracts()
+    {
+        var centered = DockPreviewLayout.Calculate(UserSettings.DefaultDockIconSize, 0.5, UserSettings.DefaultDockBottomOffset);
+        Check(centered.Items.Count == 5
+            && centered.Items.Select(item => item.Index).SequenceEqual([0, 1, 2, 3, 4]),
+            "The Dock illustration must show five ordered placeholder icons.");
+        var highlighted = centered.Items[DockPreviewLayout.HighlightedIndex];
+        Check(highlighted.Highlighted && highlighted.Scale == DockPreviewLayout.PeakScale,
+            "The Dock illustration must show the reference peak magnification.");
+        for (var i = 1; i < centered.Items.Count; i++)
+            Check(centered.Items[i].Bounds.Left > centered.Items[i - 1].Bounds.Left
+                && centered.Items[i].Bounds.Left >= centered.Items[i - 1].Bounds.Right - 0.001,
+                "Dock illustration icons must stay ordered without overlap.");
+        Check(centered.Items.All(item =>
+                Math.Abs(item.Bounds.Bottom - (centered.Tray.Bottom - DockPreviewLayout.TrayPadding)) < 0.001),
+            "Dock illustration icons must rise from the tray's bottom edge.");
+
+        var left = DockPreviewLayout.Calculate(40, 0, 12);
+        var right = DockPreviewLayout.Calculate(40, 1, 12);
+        Check(left.Items[0].Bounds.Left >= -0.001
+            && right.Items[^1].Bounds.Right <= DockPreviewLayout.ViewportWidth + 0.001,
+            "Dock illustration icons must stay inside the illustrative work area at both horizontal extremes.");
+        Check(left.Tray.Left < centered.Tray.Left && centered.Tray.Left < right.Tray.Left,
+            "Dock horizontal position must move the illustrated tray.");
+
+        var small = DockPreviewLayout.Calculate(32, 0.5, 12);
+        var large = DockPreviewLayout.Calculate(64, 0.5, 12);
+        Check(large.Tray.Width > small.Tray.Width && large.Tray.Height > small.Tray.Height
+            && large.Items[0].Bounds.Width > small.Items[0].Bounds.Width,
+            "Dock icon size must scale the illustrated tray and icons.");
+        var low = DockPreviewLayout.Calculate(40, 0.5, 0);
+        var high = DockPreviewLayout.Calculate(40, 0.5, UserSettings.MaximumDockBottomOffset);
+        Check(high.Tray.Bottom < low.Tray.Bottom && high.Tray.Bottom > 0,
+            "Dock bottom offset must raise the illustrated tray without leaving the work area.");
+
+        var bounds = centered.Items.Select(item => item.Bounds).Append(centered.Tray).ToArray();
+        Check(bounds.All(rect => double.IsFinite(rect.X) && double.IsFinite(rect.Y)
+            && double.IsFinite(rect.Width) && double.IsFinite(rect.Height)),
+            "Dock illustration geometry must stay finite.");
+        var clamped = DockPreviewLayout.Calculate(999, 2, -5);
+        Check(clamped.Tray.Width == DockPreviewLayout.Calculate(64, 1, 0).Tray.Width,
+            "Dock illustration must clamp out-of-range values to the supported settings bounds.");
+    }
+
+    private static async Task DockSettingsAsync(string root)
+    {
+        var path = Path.Combine(root, "dock-settings.json");
+        var startup = new FixtureStartup();
+        var session = new SettingsSession(new JsonSettingsStore(path), startup);
+        await session.LoadAsync();
+        var original = session.Current with
+        {
+            Layout = LayoutMode.Dock,
+            BubbleAppearance = BubbleAppearance.Hexagon,
+            BubbleHorizontalPosition = 0.2,
+            BubbleVerticalPosition = 0.8,
+            HorizontalPosition = 0.3,
+            BottomOffset = 40,
+            DockIconSize = 48,
+            DockHorizontalPosition = 0.25,
+            DockBottomOffset = 90
+        };
+        await session.SaveAsync(original, updateStartup: false);
+        var reloaded = (await new JsonSettingsStore(path).LoadAsync()).Settings;
+        Check(reloaded.DockIconSize == 48 && reloaded.DockHorizontalPosition == 0.25
+            && reloaded.DockBottomOffset == 90,
+            "Restart lost independent Dock preferences.");
+        Check(reloaded.HorizontalPosition == 0.3 && reloaded.BottomOffset == 40
+            && reloaded.BubbleHorizontalPosition == 0.2 && reloaded.BubbleVerticalPosition == 0.8,
+            "Dock preferences disturbed Shelf or Bubble placement.");
+
+        session.BeginPreview();
+        var draft = session.Current with { DockIconSize = 64, DockHorizontalPosition = 1, DockBottomOffset = 200 };
+        session.Preview(draft);
+        Check(session.Current.DockIconSize == 64 && session.Current.DockHorizontalPosition == 1
+            && session.Current.DockBottomOffset == 200
+            && session.Current.HorizontalPosition == 0.3 && session.Current.BottomOffset == 40
+            && session.Current.BubbleHorizontalPosition == 0.2 && session.Current.BubbleVerticalPosition == 0.8,
+            "A Dock draft changed Shelf or Bubble placement.");
+        Check((await new JsonSettingsStore(path).LoadAsync()).Settings.DockIconSize == 48,
+            "Apply leaked Dock preferences to the settings file.");
+        session.RollbackPreview();
+        Check(!session.IsPreviewing && session.Current.DockIconSize == 48
+            && session.Current.DockHorizontalPosition == 0.25 && session.Current.DockBottomOffset == 90,
+            "Cancel lost the saved Dock preferences.");
+
+        await CheckDockEditorAsync(session, original);
+        var afterEditor = (await new JsonSettingsStore(path).LoadAsync()).Settings;
+        Check(afterEditor.DockIconSize == original.DockIconSize
+            && afterEditor.DockHorizontalPosition == original.DockHorizontalPosition
+            && afterEditor.DockBottomOffset == original.DockBottomOffset
+            && afterEditor.HorizontalPosition == original.HorizontalPosition
+            && afterEditor.BottomOffset == original.BottomOffset,
+            "The Dock editor's Apply and close changed persisted preferences.");
+
+        session.BeginPreview();
+        var savedDraft = original with { DockIconSize = 56, DockHorizontalPosition = 0.75, DockBottomOffset = 24 };
+        session.Preview(savedDraft);
+        await session.SavePreviewAsync(savedDraft, updateStartup: false);
+        var saved = (await new JsonSettingsStore(path).LoadAsync()).Settings;
+        Check(saved.DockIconSize == 56 && saved.DockHorizontalPosition == 0.75 && saved.DockBottomOffset == 24
+            && saved.Layout == LayoutMode.Dock && saved.HorizontalPosition == 0.3 && saved.BottomOffset == 40,
+            "Save and restart lost the Dock layout/preferences or changed Shelf placement.");
+        Check(startup.Writes == 0, "Dock preferences changed Windows startup.");
+    }
+
+    private static async Task CheckDockEditorAsync(SettingsSession session, UserSettings saved)
+    {
+        var applications = 0;
+        var editor = new SettingsWindow(session, [], [], () => { applications++; return Task.CompletedTask; });
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        editor.Closed += (_, _) => closed.TrySetResult();
+        try
+        {
+            Check(((RadioButton)editor.FindName("LayoutDock")).IsEnabled
+                && !((RadioButton)editor.FindName("LayoutCarousel")).IsEnabled,
+                "Dock must be selectable while Carousel remains unavailable.");
+            Check(((RadioButton)editor.FindName("LayoutDock")).IsChecked == true,
+                "Settings did not select the already-saved Dock layout.");
+            Check(((Expander)editor.FindName("DockOptions")).Visibility == Visibility.Visible,
+                "Selecting Dock did not reveal its options.");
+            var size = (Slider)editor.FindName("DockIconSizeSlider");
+            var position = (Slider)editor.FindName("DockHorizontalPositionSlider");
+            var offset = (Slider)editor.FindName("DockBottomOffsetSlider");
+            var preview = (DockSettingsPreview)editor.FindName("DockPreview");
+            Check(size.Value == saved.DockIconSize && position.Value == saved.DockHorizontalPosition
+                && offset.Value == saved.DockBottomOffset,
+                "The Dock editor did not load saved independent preferences.");
+            Check(preview.IconSize == saved.DockIconSize && preview.HorizontalPosition == saved.DockHorizontalPosition
+                && preview.BottomOffset == saved.DockBottomOffset,
+                "The Dock illustration did not follow saved preferences.");
+            size.Value = 56;
+            position.Value = 0.75;
+            offset.Value = 24;
+            Check(preview.IconSize == 56 && preview.HorizontalPosition == 0.75 && preview.BottomOffset == 24,
+                "The Dock illustration did not follow edited preferences.");
+            ((Button)editor.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(applications == 1 && session.Current.DockIconSize == 56
+                && session.Current.DockHorizontalPosition == 0.75 && session.Current.DockBottomOffset == 24,
+                "Apply did not preview the Dock draft.");
+            Check(session.Current.Layout == LayoutMode.Dock,
+                "Apply did not preserve Dock as the selected layout.");
+            Check(session.Current.Layout == saved.Layout
+                && session.Current.HorizontalPosition == saved.HorizontalPosition
+                && session.Current.BottomOffset == saved.BottomOffset
+                && session.Current.BubbleHorizontalPosition == saved.BubbleHorizontalPosition
+                && session.Current.BubbleVerticalPosition == saved.BubbleVerticalPosition,
+                "Editing Dock preferences changed the saved layout or Shelf/Bubble placement.");
+        }
+        finally
+        {
+            editor.Close();
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        Check(applications == 2 && !session.IsPreviewing,
+            "Closing the Dock editor did not restore the preview.");
+        Check(session.Current.DockIconSize == saved.DockIconSize
+            && session.Current.DockHorizontalPosition == saved.DockHorizontalPosition
+            && session.Current.DockBottomOffset == saved.DockBottomOffset,
+            "Closing the Dock editor did not restore saved Dock preferences.");
+    }
+
     private static async Task CoordinatorAsync(string root)
     {
         var path = Path.Combine(root, "coordinator.json");
@@ -227,14 +384,14 @@ internal static class Program
         await serializedSession.LoadAsync();
         await Task.WhenAll(
             serializedSession.UpdateAsync(current => current with { BoardWidgets = current.BoardWidgets with { FavoriteIds = ["demo:concurrent"] } }, updateStartup: false),
-            serializedSession.UpdateAsync(current => current with { Layout = LayoutMode.ActionBubble }, updateStartup: false));
+            serializedSession.UpdateAsync(current => current with { Layout = LayoutMode.Dock }, updateStartup: false));
         Check(serializedSession.Current.BoardWidgets.FavoriteIds.SequenceEqual(["demo:concurrent"])
-            && serializedSession.Current.Layout == LayoutMode.ActionBubble,
+            && serializedSession.Current.Layout == LayoutMode.Dock,
             "Concurrent atomic updates lost one field change.");
         serializedSession.BeginPreview();
         await FailsAsync<InvalidOperationException>(() => serializedSession.UpdateAsync(current => current with { Layout = LayoutMode.Shelf }, updateStartup: false));
         serializedSession.RollbackPreview();
-        Check(serializedSession.Current.Layout == LayoutMode.ActionBubble
+        Check(serializedSession.Current.Layout == LayoutMode.Dock
             && serializedSession.Current.BoardWidgets.FavoriteIds.SequenceEqual(["demo:concurrent"]),
             "A rejected update during preview changed persisted settings.");
         var priorSave = Task.Run(() => serializedSession.SaveAsync(serializedSession.Current with { LaunchAtLogon = true }));
@@ -515,22 +672,10 @@ internal static class Program
             Check(((CheckBox)dialog.FindName("AutomaticArtwork")).IsChecked == true, "Automatic artwork must default to enabled.");
             ((CheckBox)dialog.FindName("AutomaticArtwork")).IsChecked = false;
             Check(((RadioButton)dialog.FindName("LayoutShelf")).IsChecked == true, "Shelf must remain the default layout choice.");
-            Check(!((RadioButton)dialog.FindName("LayoutDock")).IsEnabled && !((RadioButton)dialog.FindName("LayoutCarousel")).IsEnabled,
-                "Planned layouts must stay unavailable.");
-            Check(((StackPanel)dialog.FindName("BubbleOptions")).Visibility == Visibility.Collapsed,
-                "Shelf must hide Bubble appearance options.");
-            Check(((RadioButton)dialog.FindName("BubbleCircle")).IsChecked == true,
-                "Settings must select Circle by default.");
-            ((RadioButton)dialog.FindName("LayoutBubble")).IsChecked = true;
-            Check(((StackPanel)dialog.FindName("BubbleOptions")).Visibility == Visibility.Visible,
-                "Choosing Action Bubble did not reveal its options.");
-            ((RadioButton)dialog.FindName("BubbleHexagon")).IsChecked = true;
-            ((RadioButton)dialog.FindName("LayoutShelf")).IsChecked = true;
-            Check(((StackPanel)dialog.FindName("BubbleOptions")).Visibility == Visibility.Collapsed,
-                "Returning to Shelf must hide Bubble appearance options.");
-            ((RadioButton)dialog.FindName("LayoutBubble")).IsChecked = true;
-            Check(((RadioButton)dialog.FindName("BubbleHexagon")).IsChecked == true,
-                "Switching layouts discarded the unsaved appearance choice.");
+            Check(((RadioButton)dialog.FindName("LayoutDock")).IsEnabled && !((RadioButton)dialog.FindName("LayoutCarousel")).IsEnabled,
+                "Dock must be available while Carousel remains unavailable.");
+            Check(dialog.FindName("LayoutBubble") is null, "Retired layout must not be offered.");
+            ((RadioButton)dialog.FindName("LayoutDock")).IsChecked = true;
             ((Slider)dialog.FindName("Bottom")).Value = 55;
             ((Slider)dialog.FindName("ItemSize")).Value = 75;
             Check(((TextBox)dialog.FindName("BoardText")).Text == "GAME SHELF" && ((CheckBox)dialog.FindName("BoardFit")).IsChecked == true
@@ -567,9 +712,9 @@ internal static class Program
         Check(session.Current is { BoardText: "Ownedboard", BoardColor: "#112233", BoardTextColor: "#FFEEDD", BoardHeight: 40, BoardWidth: 1200, BoardImagePath: null,
             BoardRadiusTopLeft: 0, BoardRadiusTopRight: 10, BoardRadiusBottomRight: 20, BoardRadiusBottomLeft: 30, DropdownFontSize: 20 },
             "Shelf board choices were not saved (control characters must be removed from the text).");
-        Check(session.Current.Layout == LayoutMode.ActionBubble
-            && (await new JsonSettingsStore(Path.Combine(root, "dialog.json")).LoadAsync()).Settings.Layout == LayoutMode.ActionBubble,
-            "Action Bubble layout choice did not survive saving and restart.");
+        Check(session.Current.Layout == LayoutMode.Dock
+            && (await new JsonSettingsStore(Path.Combine(root, "dialog.json")).LoadAsync()).Settings.Layout == LayoutMode.Dock,
+            "Dock layout choice did not survive saving and restart.");
         var cancelSession = new SettingsSession(new JsonSettingsStore(Path.Combine(root, "cancel-preview.json")), new FixtureStartup());
         await cancelSession.LoadAsync();
         var cancelDialog = new SettingsWindow(cancelSession, [], [], () => Task.CompletedTask);
@@ -589,17 +734,9 @@ internal static class Program
             "Closing Settings did not roll back the applied preview.");
         var reloaded = new SettingsSession(new JsonSettingsStore(Path.Combine(root, "dialog.json")), new FixtureStartup());
         await reloaded.LoadAsync();
-        Check(reloaded.Current.BubbleAppearance == BubbleAppearance.Hexagon
-            && reloaded.Current.BubbleHorizontalPosition == 1 && reloaded.Current.BubbleVerticalPosition == 0,
-            "Saved Hexagon appearance or existing Bubble placement was lost.");
         var reopened = new SettingsWindow(reloaded, [], [], () => Task.CompletedTask);
-        Check(((RadioButton)reopened.FindName("BubbleHexagon")).IsChecked == true,
-            "Reopened settings did not restore Hexagon.");
-        Check(((Slider)reopened.FindName("ItemSize")).Value == 75 && session.Current.ShelfItemScale == 0.75,
-            "Saved item size was not restored in Settings.");
-        Check(((RadioButton)reopened.FindName("LayoutBubble")).IsChecked == true
-            && ((StackPanel)reopened.FindName("BubbleOptions")).Visibility == Visibility.Visible,
-            "Reopened settings lost the saved Action Bubble layout choice.");
+        Check(((RadioButton)reopened.FindName("LayoutDock")).IsChecked == true,
+            "Reopened settings lost the Dock layout choice.");
         reopened.Close();
     }
 

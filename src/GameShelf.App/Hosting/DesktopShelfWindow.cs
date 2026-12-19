@@ -17,6 +17,7 @@ internal sealed class DesktopShelfWindow : Window
     private bool _regionDirty = true;
     private DispatcherOperation? _pendingRegionUpdate;
     private HwndSource? _source;
+    private EventHandler? _contentRenderedHandler;
     private bool _closing;
 
     internal DesktopShelfWindow(IDesktopContentView content)
@@ -35,20 +36,22 @@ internal sealed class DesktopShelfWindow : Window
         var size = content.PreferredWindowSize;
         Width = size.Width;
         Height = size.Height;
-        // Content alignment is content-specific (shelf = Top, bubble = Stretch) and is
+        // Content alignment is content-specific (shelf = Top, Dock = Stretch) and is
         // configured by each adapter; do not force it here.
         Content = content.View;
         content.InteractiveBoundsInvalidated += OnInteractiveBoundsInvalidated;
         SizeChanged += InvalidateInputRegion;
         LayoutUpdated += OnLayoutUpdated;
-        ContentRendered += (_, _) => SetIconBounds(_iconBounds);
+        _contentRenderedHandler = (_, _) => SetIconBounds(_iconBounds);
+        ContentRendered += _contentRenderedHandler;
     }
 
     /// <summary>Backward-compatible constructor for the existing Shelf view.</summary>
     internal DesktopShelfWindow(ShelfView shelf) : this(new ShelfDesktopContentView(shelf)) { }
 
-    /// <summary>Constructor for the Action Bubble view.</summary>
-    internal DesktopShelfWindow(ActionBubbleView bubble) : this(new ActionBubbleDesktopContentView(bubble)) { }
+
+    /// <summary>Constructor for the Dock view.</summary>
+    internal DesktopShelfWindow(DockView dock) : this(new DockDesktopContentView(dock)) { }
 
     internal IDesktopContentView HostedContent { get; }
 
@@ -152,9 +155,10 @@ internal sealed class DesktopShelfWindow : Window
 
     private void OnInteractiveBoundsInvalidated(object? sender, EventArgs e)
     {
-        // Bubble transforms animate without layout. Consume their rendered bounds through
-        // the existing coalesced dispatcher update; keep Shelf's layout-driven path intact.
-        if (HostedContent.View is ActionBubbleView) ScheduleInputRegionUpdate();
+        // Transform-animated views (Dock) move/fade without layout. Consume
+        // their rendered bounds through the existing coalesced dispatcher update; keep
+        // Shelf's layout-driven path intact.
+        if (HostedContent.UsesTransformMotion) ScheduleInputRegionUpdate();
         else InvalidateInputRegion(sender, e);
     }
 
@@ -219,8 +223,14 @@ internal sealed class DesktopShelfWindow : Window
         _pendingRegionUpdate?.Abort();
         _pendingRegionUpdate = null;
         HostedContent.InteractiveBoundsInvalidated -= OnInteractiveBoundsInvalidated;
+        if (HostedContent is IDisposable disposableContent) disposableContent.Dispose();
         SizeChanged -= InvalidateInputRegion;
         LayoutUpdated -= OnLayoutUpdated;
+        if (_contentRenderedHandler is not null)
+        {
+            ContentRendered -= _contentRenderedHandler;
+            _contentRenderedHandler = null;
+        }
         if (_source is { IsDisposed: false }) _source.RemoveHook(WindowMessage);
         // Destroy only our HWND; no detach/DPI reset is needed for a window being closed.
         Close();
