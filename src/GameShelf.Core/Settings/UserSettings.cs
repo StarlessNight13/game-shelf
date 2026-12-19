@@ -26,6 +26,25 @@ public sealed record UserSettings
     public const double MaximumDockShadowOpacity = 1;
     public const double DefaultDockShadowOpacity = 0.5;
     public const double MaximumDockBottomOffset = 200;
+    public const double MinimumDockLaunchAnimationSpeed = 0.5;
+    public const double MaximumDockLaunchAnimationSpeed = 2.0;
+    public const double DefaultDockLaunchAnimationSpeed = 1.0;
+    public const double MinimumDockLaunchAnimationIntensity = 0.5;
+    public const double MaximumDockLaunchAnimationIntensity = 1.5;
+    public const double DefaultDockLaunchAnimationIntensity = 1.0;
+    public const string DefaultDockLaunchAnimationColor = "#E11421";
+    public const double MinimumDockAuroraBrightness = 0.5;
+    public const double MaximumDockAuroraBrightness = 1.5;
+    public const double DefaultDockAuroraBrightness = 1.0;
+    public const double MinimumDockAuroraGlowHeight = 40;
+    public const double MaximumDockAuroraGlowHeight = 140;
+    public const double DefaultDockAuroraGlowHeight = 80;
+    public const double MinimumDockAuroraMorphIntensity = 0.5;
+    public const double MaximumDockAuroraMorphIntensity = 1.5;
+    public const double DefaultDockAuroraMorphIntensity = 1.0;
+    public const string DefaultDockAuroraCustomColor1 = "#FF4D6D";
+    public const string DefaultDockAuroraCustomColor2 = "#4D8BFF";
+    public const string DefaultDockAuroraCustomColor3 = "#45E0B0";
     public const int MaximumBoardImagePathLength = 1024;
     public int Version { get; init; } = 1;
     public bool InstalledLibrary { get; init; }
@@ -76,6 +95,23 @@ public sealed record UserSettings
     public bool DockShadow { get; init; } = DefaultDockShadow;
     /// <summary>Detached Dock shadow opacity, 0–1.</summary>
     public double DockShadowOpacity { get; init; } = DefaultDockShadowOpacity;
+    /// <summary>Dock launch animation; appearance/feedback only, never a launch instruction.</summary>
+    public DockLaunchAnimationKind DockLaunchAnimation { get; init; } = DockLaunchAnimationKind.SpringBounce;
+    public double DockLaunchAnimationSpeed { get; init; } = DefaultDockLaunchAnimationSpeed;
+    public double DockLaunchAnimationIntensity { get; init; } = DefaultDockLaunchAnimationIntensity;
+    /// <summary>#RRGGBB or #AARRGGBB effect color; only kinds that support color use it.</summary>
+    public string DockLaunchAnimationColor { get; init; } = DefaultDockLaunchAnimationColor;
+    /// <summary>Shared Aurora ambient-light color source.</summary>
+    public DockAuroraColorMode DockAuroraColorMode { get; init; } = DockAuroraColorMode.Rgb;
+    public double DockAuroraBrightness { get; init; } = DefaultDockAuroraBrightness;
+    /// <summary>Initial ambient glow spread above the taskbar, in logical pixels.</summary>
+    public double DockAuroraGlowHeight { get; init; } = DefaultDockAuroraGlowHeight;
+    public DockAuroraColorMovement DockAuroraColorMovement { get; init; } = DockAuroraColorMovement.Flowing;
+    public string DockAuroraCustomColor1 { get; init; } = DefaultDockAuroraCustomColor1;
+    public string DockAuroraCustomColor2 { get; init; } = DefaultDockAuroraCustomColor2;
+    public string DockAuroraCustomColor3 { get; init; } = DefaultDockAuroraCustomColor3;
+    /// <summary>Liquid Morph deformation amplitude multiplier.</summary>
+    public double DockAuroraMorphIntensity { get; init; } = DefaultDockAuroraMorphIntensity;
     public bool LaunchAtLogon { get; init; }
     public string[] GameOrder { get; init; } = [];
     public string[] HiddenGames { get; init; } = [];
@@ -95,6 +131,15 @@ public sealed record UserSettings
             || !double.IsFinite(DockHorizontalPosition) || DockHorizontalPosition is < 0 or > 1
             || !double.IsFinite(DockBottomOffset) || DockBottomOffset is < 0 or > MaximumDockBottomOffset
             || !double.IsFinite(DockShadowOpacity) || DockShadowOpacity is < MinimumDockShadowOpacity or > MaximumDockShadowOpacity
+            || !Enum.IsDefined(DockLaunchAnimation)
+            || !double.IsFinite(DockLaunchAnimationSpeed) || DockLaunchAnimationSpeed is < MinimumDockLaunchAnimationSpeed or > MaximumDockLaunchAnimationSpeed
+            || !double.IsFinite(DockLaunchAnimationIntensity) || DockLaunchAnimationIntensity is < MinimumDockLaunchAnimationIntensity or > MaximumDockLaunchAnimationIntensity
+            || !IsHexColor(DockLaunchAnimationColor)
+            || !Enum.IsDefined(DockAuroraColorMode) || !Enum.IsDefined(DockAuroraColorMovement)
+            || !double.IsFinite(DockAuroraBrightness) || DockAuroraBrightness is < MinimumDockAuroraBrightness or > MaximumDockAuroraBrightness
+            || !double.IsFinite(DockAuroraGlowHeight) || DockAuroraGlowHeight is < MinimumDockAuroraGlowHeight or > MaximumDockAuroraGlowHeight
+            || !double.IsFinite(DockAuroraMorphIntensity) || DockAuroraMorphIntensity is < MinimumDockAuroraMorphIntensity or > MaximumDockAuroraMorphIntensity
+            || !IsHexColor(DockAuroraCustomColor1) || !IsHexColor(DockAuroraCustomColor2) || !IsHexColor(DockAuroraCustomColor3)
             || MonitorDevice is { Length: > 128 } || MonitorDevice?.Any(char.IsControl) == true)
             throw new InvalidDataException("Unsupported settings values.");
         if (!Enum.IsDefined(DockBackground) || !IsHexColor(DockBackgroundCustomColor) || !IsHexColor(DockBackgroundCustomTintColor)

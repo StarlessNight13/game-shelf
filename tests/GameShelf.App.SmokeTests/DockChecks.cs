@@ -6,6 +6,7 @@ using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.IO;
 using GameShelf.App.Presentation;
+using GameShelf.App.Presentation.LaunchAnimations;
 using GameShelf.App.Views;
 using GameShelf.Core.Catalog;
 using GameShelf.Core.Settings;
@@ -319,6 +320,136 @@ internal static class DockChecks
         dock.SettingsRequested += (_, _) => settingsRequests++;
         emptySettings.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Require(settingsRequests == 1, "The empty-state Settings affordance must emit one request.");
+
+        // Dock launch-animation integration: per-game feedback, host wiring, reduced motion,
+        // spotlight dimming, suspension and unregister/rebuild (detached/offscreen contract).
+        dock.ApplyLaunchReducedMotion(false); // Deterministic fixture state, independent of host animation preference.
+        Require(dock.LaunchAnimation.Equals(DockLaunchAnimationSpec.Default)
+                && dock.LaunchAnimationHost.DefaultSpec.Equals(DockLaunchAnimationSpec.Default),
+            "A new DockView must default LaunchAnimation to the normalized default spec on its host.");
+        dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.EnergyCharge, Speed = 99 };
+        Require(dock.LaunchAnimation.Speed == DockLaunchAnimationSpec.ClampSpeed(99)
+                && dock.LaunchAnimationHost.DefaultSpec.Kind == DockLaunchAnimationKind.EnergyCharge
+                && dock.LaunchAnimationHost.DefaultSpec.Speed == dock.LaunchAnimation.Speed,
+            "Setting LaunchAnimation must normalize and update the host default spec immediately.");
+        dock.SetGames(games, artworkDirectory);
+        dock.Measure(dock.PreferredWindowSize);
+        dock.Arrange(new Rect(dock.PreferredWindowSize));
+        dock.UpdateLayout();
+        var launchIds = dock.RealizedGameIds.Take(3).ToArray();
+        Require(launchIds.Length == 3, "Launch-animation checks need three realized icons.");
+        Button IconFor(string id) => Descendants<Button>(dock)
+            .First(button => button.DataContext is GameCasePresentation p && p.Game.Id == id);
+        var firstIcon = IconFor(launchIds[0]);
+        var launchContentHost = firstIcon.Template.FindName("LaunchContentHost", firstIcon) as FrameworkElement;
+        var launchBackOverlay = firstIcon.Template.FindName("LaunchBackOverlay", firstIcon) as Canvas;
+        var launchStage = launchContentHost?.Parent as Panel;
+        Require(launchContentHost is not null
+                && (launchContentHost.RenderTransform is null
+                    || ReferenceEquals(launchContentHost.RenderTransform, Transform.Identity))
+                && firstIcon.Template.FindName("LaunchOverlay", firstIcon) is Canvas { IsHitTestVisible: false, ClipToBounds: false }
+                && launchBackOverlay is { IsHitTestVisible: false, ClipToBounds: false }
+                && launchStage is not null
+                && launchStage.Children.IndexOf(launchBackOverlay) >= 0
+                && launchStage.Children.IndexOf(launchBackOverlay) < launchStage.Children.IndexOf(launchContentHost),
+            "Each Dock icon must stage a behind-icon overlay before the engine-owned content (no prior transform), plus a front hit-test-invisible, non-clipping overlay.");
+        Require(firstIcon.RenderTransform is TransformGroup { Children.Count: 2 },
+            "Launch staging must not replace the Dock magnification transform on the button.");
+
+        dock.ShowLaunchFeedback(launchIds[0], CaseLaunchState.Launching);
+        dock.ShowLaunchFeedback(launchIds[1], CaseLaunchState.Launching);
+        Require(dock.LaunchAnimationHost.IsActive(launchIds[0]) && dock.LaunchAnimationHost.IsActive(launchIds[1])
+                && dock.LaunchStateFor(launchIds[0]) == CaseLaunchState.Launching
+                && dock.LaunchStateFor(launchIds[1]) == CaseLaunchState.Launching
+                && ((GameCasePresentation)IconFor(launchIds[0]).DataContext).LaunchState == CaseLaunchState.Launching
+                && ((GameCasePresentation)IconFor(launchIds[1]).DataContext).LaunchState == CaseLaunchState.Launching,
+            "Two different games must be able to launch concurrently with independent feedback.");
+        dock.ShowLaunchFeedback(launchIds[0], CaseLaunchState.Failed);
+        Require(!dock.LaunchAnimationHost.IsActive(launchIds[0]) && dock.LaunchAnimationHost.IsActive(launchIds[1])
+                && dock.LaunchStateFor(launchIds[0]) == CaseLaunchState.Failed
+                && dock.LaunchStateFor(launchIds[1]) == CaseLaunchState.Launching,
+            "A terminal state for one game must stop only that game and preserve the other.");
+        dock.ShowLaunchFeedback(launchIds[1], CaseLaunchState.None);
+        Require(!dock.LaunchAnimationHost.IsActive(launchIds[1]) && dock.LaunchStateFor(launchIds[1]) == CaseLaunchState.None
+                && dock.LaunchStateFor(launchIds[0]) == CaseLaunchState.Failed,
+            "Clearing one game with None must leave the other's feedback intact.");
+        dock.ShowLaunchFeedback(launchIds[0], CaseLaunchState.None);
+        Require(dock.LaunchAnimationHost.ActiveCount == 0 && dock.LaunchStateFor(launchIds[0]) == CaseLaunchState.None,
+            "None must produce no active animation or feedback for its game.");
+
+        dock.ShowLaunchFeedback(launchIds[0], CaseLaunchState.Launching);
+        Require(dock.LaunchAnimationHost.IsActive(launchIds[0]), "Launching must start the loading animation.");
+        dock.ApplyLaunchReducedMotion(true);
+        Require(dock.LaunchReducedMotion && !dock.LaunchAnimationHost.IsActive(launchIds[0]),
+            "Reduced motion must cancel active launch animations immediately.");
+        dock.ShowLaunchFeedback(launchIds[1], CaseLaunchState.Launching);
+        Require(!dock.LaunchAnimationHost.IsActive(launchIds[1])
+                && dock.LaunchStateFor(launchIds[1]) == CaseLaunchState.Launching,
+            "Reduced motion must suppress future playback while feedback state still records Launching.");
+        dock.ApplyLaunchReducedMotion(false);
+        dock.ShowLaunchFeedback(launchIds[0], CaseLaunchState.None);
+        dock.ShowLaunchFeedback(launchIds[1], CaseLaunchState.None);
+
+        dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.Spotlight };
+        dock.ShowLaunchFeedback(launchIds[0], CaseLaunchState.Launching);
+        dock.ShowLaunchFeedback(launchIds[1], CaseLaunchState.Launching);
+        Require(IconFor(launchIds[0]).Opacity == 1 && IconFor(launchIds[1]).Opacity < 0.9,
+            "Spotlight must dim surrounding icons while leaving the highlighted icon undimmed.");
+        dock.ShowLaunchFeedback(launchIds[0], CaseLaunchState.None);
+        Require(IconFor(launchIds[1]).Opacity == 1 && IconFor(launchIds[0]).Opacity < 0.9,
+            "Ending the highlighted Spotlight must switch the highlight and dim the former icon.");
+        dock.ShowLaunchFeedback(launchIds[1], CaseLaunchState.None);
+        Require(IconFor(launchIds[0]).Opacity == 1 && IconFor(launchIds[1]).Opacity == 1
+                && dock.LaunchAnimationHost.ActiveCount == 0,
+            "Completing overlapping Spotlights must restore every icon's exact prior opacity.");
+
+        // Bulk cleanup while dimmed: suspension (bulk unregister) and game replacement
+        // (per-icon unregister) must each restore every icon's exact prior opacity.
+        dock.ShowLaunchFeedback(launchIds[0], CaseLaunchState.Launching);
+        Require(IconFor(launchIds[1]).Opacity < 0.9,
+            "Spotlight must be dimming surrounding icons before bulk cleanup.");
+        dock.SetSuspended(true);
+        Require(dock.LaunchAnimationHost.ActiveCount == 0
+                && launchIds.All(id => IconFor(id).Opacity == 1),
+            "Suspension during Spotlight must restore every icon's exact prior opacity.");
+        dock.SetSuspended(false);
+        dock.ShowLaunchFeedback(launchIds[0], CaseLaunchState.Launching);
+        dock.SetGames([]);
+        dock.SetGames(games, artworkDirectory);
+        dock.Measure(dock.PreferredWindowSize);
+        dock.Arrange(new Rect(dock.PreferredWindowSize));
+        dock.UpdateLayout();
+        Require(launchIds.All(id => IconFor(id).Opacity == 1),
+            "Replacing games during Spotlight must leave rebuilt icons at exact prior opacity.");
+
+        dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.EnergyCharge };
+        dock.ShowLaunchFeedback(launchIds[0], CaseLaunchState.Launching);
+        dock.ShowLaunchFeedback(launchIds[1], CaseLaunchState.Launching);
+        dock.SetSuspended(true);
+        Require(dock.LaunchAnimationHost.ActiveCount == 0
+                && dock.LaunchStateFor(launchIds[0]) == CaseLaunchState.None
+                && IconFor(launchIds[0]).Opacity == 1,
+            "Suspension must cancel launch animations, clear feedback and restore dimming.");
+        dock.SetSuspended(false);
+        dock.ApplyLaunchReducedMotion(false);
+
+        dock.ShowLaunchFeedback(launchIds[0], CaseLaunchState.Launching);
+        Require(dock.LaunchAnimationHost.IsActive(launchIds[0]), "Rebuilt icons must accept launch animations again.");
+        dock.SetGames([]);
+        Require(dock.LaunchAnimationHost.ActiveCount == 0 && !dock.LaunchAnimationHost.ActiveKeys.Contains(launchIds[0]),
+            "Removing games must unregister their launch environments with no stale active key.");
+        dock.SetGames(games, artworkDirectory);
+        dock.Measure(dock.PreferredWindowSize);
+        dock.Arrange(new Rect(dock.PreferredWindowSize));
+        dock.UpdateLayout();
+        Require(dock.RealizedGameIds.Contains(launchIds[0]), "Rebuilt Dock must realize the first fixture again.");
+        dock.ShowLaunchFeedback(launchIds[0], CaseLaunchState.Launching);
+        Require(dock.LaunchAnimationHost.IsActive(launchIds[0]),
+            "Re-registering after a rebuild must restart launch playback.");
+        dock.ShowLaunchFeedback(launchIds[0], CaseLaunchState.None);
+        Require(dock.LaunchAnimationHost.ActiveCount == 0, "A cleared rebuilt icon must leave no active animation.");
+        dock.LaunchAnimation = DockLaunchAnimationSpec.Default;
+        dock.SetGames([]);
         Require(launches == 0, "Dock state changes must not launch fixture games.");
     }
 

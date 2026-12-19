@@ -33,9 +33,9 @@ public partial class ShelfView : UserControl
     private ContextMenuOutsideClick? _outsideClick;
     private HwndSource? _menuHost;
     private readonly DispatcherTimer _pointerCheck;
-    private readonly DispatcherTimer _feedbackClear;
-    private string? _launchGameId;
-    private CaseLaunchState _launchState;
+    private readonly Dictionary<string, CaseLaunchState> _launchStates = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DispatcherTimer> _feedbackTimers = new(StringComparer.Ordinal);
+    private string? _pinnedLaunchId;
     private readonly Dictionary<string, GameCasePresentation> _presentations = new(StringComparer.Ordinal);
     private GameCase[]? _interactiveCases;
     private ScrollContentPresenter? _interactiveViewport;
@@ -70,8 +70,6 @@ public partial class ShelfView : UserControl
         // Reconcile only while a pointer interaction is active; idle shelves do not poll.
         _pointerCheck = new(DispatcherPriority.Input, Dispatcher) { Interval = TimeSpan.FromMilliseconds(50) };
         _pointerCheck.Tick += (_, _) => ReconcilePointer();
-        _feedbackClear = new(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromSeconds(2.4) };
-        _feedbackClear.Tick += (_, _) => ClearLaunchFeedback();
         Unloaded += (_, _) => { _pointerCheck.Stop(); ClearLaunchFeedback(false); if (_actions is not null) _actions.IsOpen = false; DisposeMenuHost(); };
     }
 
@@ -134,22 +132,72 @@ public partial class ShelfView : UserControl
     internal void ShowLaunchFeedback(string gameId, CaseLaunchState state)
     {
         if (IsSuspended) return;
-        _feedbackClear.Stop();
-        _launchGameId = state == CaseLaunchState.None ? null : gameId;
-        _launchState = state;
-        foreach (var item in Cases.Items.Cast<GameCasePresentation>())
-            item.LaunchState = item.Game.Id == _launchGameId ? state : CaseLaunchState.None;
+        if (state == CaseLaunchState.None)
+        {
+            ClearLaunchFeedbackFor(gameId);
+        }
+        else
+        {
+            _launchStates[gameId] = state;
+            _pinnedLaunchId = gameId;
+            foreach (var item in Cases.Items.Cast<GameCasePresentation>())
+                if (item.Game.Id == gameId) item.LaunchState = state;
+            CancelFeedbackTimer(gameId);
+            if (state != CaseLaunchState.Launching) ScheduleFeedbackClear(gameId);
+        }
         if (_actions is not null) _actions.IsOpen = false;
         _lastPointer = null;
         Activate(null);
-        if (state != CaseLaunchState.None && state != CaseLaunchState.Launching) _feedbackClear.Start();
+    }
+
+    private void ScheduleFeedbackClear(string gameId)
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromSeconds(2.4) };
+        timer.Tick += (_, _) =>
+        {
+            ClearLaunchFeedbackFor(gameId);
+            ReconcilePointer();
+        };
+        _feedbackTimers[gameId] = timer;
+        timer.Start();
+    }
+
+    private void CancelFeedbackTimer(string gameId)
+    {
+        if (_feedbackTimers.Remove(gameId, out var timer)) timer.Stop();
+    }
+
+    private void ClearLaunchFeedbackFor(string gameId)
+    {
+        CancelFeedbackTimer(gameId);
+        _launchStates.Remove(gameId);
+        if (_pinnedLaunchId == gameId)
+            _pinnedLaunchId = _launchStates.FirstOrDefault(pair => pair.Value == CaseLaunchState.Launching).Key
+                ?? _launchStates.Keys.FirstOrDefault();
+        foreach (var item in Cases.Items.Cast<GameCasePresentation>())
+            if (item.Game.Id == gameId) item.LaunchState = CaseLaunchState.None;
+    }
+
+    private void PruneLaunchFeedback(IReadOnlyList<GameEntry> games)
+    {
+        var present = games.Select(game => game.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var id in _launchStates.Keys.ToArray())
+        {
+            if (present.Contains(id)) continue;
+            CancelFeedbackTimer(id);
+            _launchStates.Remove(id);
+        }
+        if (_pinnedLaunchId is null || !_launchStates.ContainsKey(_pinnedLaunchId))
+            _pinnedLaunchId = _launchStates.FirstOrDefault(pair => pair.Value == CaseLaunchState.Launching).Key
+                ?? _launchStates.Keys.FirstOrDefault();
     }
 
     private void ClearLaunchFeedback(bool reconcile = true)
     {
-        _feedbackClear.Stop();
-        _launchGameId = null;
-        _launchState = CaseLaunchState.None;
+        foreach (var timer in _feedbackTimers.Values) timer.Stop();
+        _feedbackTimers.Clear();
+        _launchStates.Clear();
+        _pinnedLaunchId = null;
         foreach (var item in Cases.Items.Cast<GameCasePresentation>()) item.LaunchState = CaseLaunchState.None;
         _lastPointer = null;
         if (reconcile) ReconcilePointer();
@@ -340,17 +388,18 @@ public partial class ShelfView : UserControl
         Interlocked.Increment(ref ArtworkRefreshDiagnostics.ShelfResets);
 #endif
         InvalidateInteractiveVisuals();
+        PruneLaunchFeedback(games);
         if (_actions is not null) _actions.IsOpen = false;
         Activate(null);
         _focusedCase = null;
         _mouseFocusedCase = null;
         Cases.ItemsSource = games.Select(game => new GameCasePresentation(game, artworkDirectory,
             cachedArtwork?.GetValueOrDefault(game.Id))
-        { LaunchState = game.Id == _launchGameId ? _launchState : CaseLaunchState.None }).ToArray();
+        { LaunchState = _launchStates.GetValueOrDefault(game.Id, CaseLaunchState.None) }).ToArray();
         _presentations.Clear();
         foreach (var item in Cases.Items.Cast<GameCasePresentation>()) _presentations[item.Game.Id] = item;
         UpdateGeometry();
-        Dispatcher.BeginInvoke(() => { if (!IsSuspended && _launchGameId is not null) Activate(null); });
+        Dispatcher.BeginInvoke(() => { if (!IsSuspended && _pinnedLaunchId is not null) Activate(null); });
     }
 
     internal void UpdateArtwork(IReadOnlyDictionary<string, CachedGameArtwork> changes)
@@ -500,9 +549,9 @@ public partial class ShelfView : UserControl
 
     private void Activate(GameCase? gameCase)
     {
-        if (!IsSuspended && _launchGameId is not null)
+        if (!IsSuspended && _pinnedLaunchId is not null && _launchStates.ContainsKey(_pinnedLaunchId))
         {
-            var item = Cases.Items.Cast<GameCasePresentation>().FirstOrDefault(item => item.Game.Id == _launchGameId);
+            var item = Cases.Items.Cast<GameCasePresentation>().FirstOrDefault(item => item.Game.Id == _pinnedLaunchId);
             if (item is not null) gameCase = FindDescendantCase(Cases.ItemContainerGenerator.ContainerFromItem(item));
         }
         if (IsSuspended) return;

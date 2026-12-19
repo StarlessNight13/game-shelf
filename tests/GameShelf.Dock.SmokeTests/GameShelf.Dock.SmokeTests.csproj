@@ -10,5 +10,15 @@
     <Compile Include="../../src/GameShelf.App/Presentation/DockMetrics.cs" Link="DockMetrics.cs" />
     <Compile Include="../../src/GameShelf.App/Presentation/DockLayout.cs" Link="DockLayout.cs" />
     <Compile Include="../../src/GameShelf.App/Presentation/DockMotion.cs" Link="DockMotion.cs" />
+    <Compile Include="../../src/GameShelf.App/Presentation/CaseLaunchState.cs" Link="CaseLaunchState.cs" />
+    <!-- Pure (WPF-free) launch-animation spec/metadata/bounds; the WPF definitions/host stay App-only. -->
+    <Compile Include="../../src/GameShelf.App/Presentation/LaunchAnimations/DockLaunchAnimationSpec.cs" Link="DockLaunchAnimationSpec.cs" />
+    <Compile Include="../../src/GameShelf.App/Presentation/LaunchAnimations/DockLaunchAnimationMetadata.cs" Link="DockLaunchAnimationMetadata.cs" />
+    <Compile Include="../../src/GameShelf.App/Presentation/LaunchAnimations/DockLaunchAnimationBounds.cs" Link="DockLaunchAnimationBounds.cs" />
+    <Compile Include="../../src/GameShelf.App/Presentation/LaunchAnimations/AuroraLaunchMath.cs" Link="AuroraLaunchMath.cs" />
+    <Compile Include="../../src/GameShelf.App/Launching/GameWindowDetection.cs" Link="GameWindowDetection.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/GameShelf.Core/GameShelf.Core.csproj" />
   </ItemGroup>
 </Project>

@@ -1,6 +1,8 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using GameShelf.App.Presentation;
+using GameShelf.App.Presentation.LaunchAnimations;
 using GameShelf.Core.Settings;
 
 namespace GameShelf.App.Settings;
@@ -69,9 +71,20 @@ public static class DockPreviewLayout
     }
 }
 
-/// <summary>Illustrative, noninteractive Dock tray shown in Settings. It accepts no input.</summary>
-public sealed class DockSettingsPreview : FrameworkElement
+/// <summary>
+/// Illustrative, noninteractive Dock tray shown in Settings. It accepts no input.
+/// The tray and non-highlighted icons are drawn statically; the highlighted
+/// center icon is a real child stage (at base icon size, magnified by an outer
+/// transform exactly like a Dock button) so the shared launch-animation host
+/// can play the selected animation against it.
+/// </summary>
+public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
 {
+    /// <summary>Host key for the single highlighted preview icon.</summary>
+    internal const string LaunchAnimationPreviewKey = "settings-preview";
+
+    /// <summary>Representative tint of the highlighted preview icon (#RRGGBB of its fill).</summary>
+    internal const string PreviewAuroraGameTintHex = "#5B7B6A";
     private static readonly Brush HighlightStroke = Frozen(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF));
     private static readonly Brush BaselineBrush = Frozen(Color.FromArgb(0x44, 0x80, 0x80, 0x80));
     private static readonly Brush[] IconFills =
@@ -96,11 +109,237 @@ public sealed class DockSettingsPreview : FrameworkElement
     private double _iconSize = UserSettings.DefaultDockIconSize;
     private double _horizontalPosition = UserSettings.DefaultDockHorizontalPosition;
     private double _bottomOffset = UserSettings.DefaultDockBottomOffset;
+    private readonly Grid _stage;
+    private readonly Grid _scene;
+    private readonly PreviewBackdropElement _backdrop;
+    private readonly Grid _ambientHost;
+    private readonly Grid _effectOverlayHost;
+    private readonly Canvas _stageBehindOverlay;
+    private readonly Border _stageContent;
+    private readonly Canvas _stageOverlay;
+    private readonly DockLaunchAnimationEnvironment _environment;
+    private readonly DockLaunchAnimationHost _launchHost;
+    private readonly EmbeddedAuroraPresenter _auroraPresenter;
+    private readonly DockAuroraScene _auroraScene;
+    private DockLaunchAnimationSpec _launchSpec = DockLaunchAnimationSpec.Default;
+    private bool _spotlightDimmed;
+    private bool? _reducedMotionOverride;
 
     public DockSettingsPreview()
     {
         IsHitTestVisible = false;
         Focusable = false;
+        ClipToBounds = false;
+        _stageContent = new Border
+        {
+            Background = IconFills[DockPreviewLayout.HighlightedIndex],
+            BorderBrush = HighlightStroke,
+            BorderThickness = new Thickness(1.5),
+            IsHitTestVisible = false
+        };
+        _stageBehindOverlay = new Canvas { IsHitTestVisible = false, ClipToBounds = false };
+        _stageOverlay = new Canvas { IsHitTestVisible = false, ClipToBounds = false };
+        _stage = new Grid { IsHitTestVisible = false, ClipToBounds = false };
+        // Stage layer order matters: behind-icon effects (halos/glows/rings) must
+        // render under the icon, so the behind overlay is the first child,
+        // before the content and the front overlay.
+        _stage.Children.Add(_stageBehindOverlay);
+        _stage.Children.Add(_stageContent);
+        _stage.Children.Add(_stageOverlay);
+        _stage.RenderTransform = new ScaleTransform(DockPreviewLayout.PeakScale, DockPreviewLayout.PeakScale);
+        _stage.RenderTransformOrigin = new Point(0.5, 1);
+        _backdrop = new PreviewBackdropElement(this) { IsHitTestVisible = false };
+        _scene = new Grid { IsHitTestVisible = false, ClipToBounds = false };
+        _scene.Children.Add(_backdrop);
+        _scene.Children.Add(_stage);
+        _ambientHost = new Grid
+        {
+            IsHitTestVisible = false,
+            ClipToBounds = true,
+            VerticalAlignment = VerticalAlignment.Bottom
+        };
+        _effectOverlayHost = new Grid { IsHitTestVisible = false, ClipToBounds = false };
+        Children.Add(_scene);
+        Children.Add(_ambientHost);
+        Children.Add(_effectOverlayHost);
+        _environment = new DockLaunchAnimationEnvironment(_stageContent, _stageOverlay)
+        {
+            SpotlightDimmer = this,
+            BehindOverlayLayer = _stageBehindOverlay,
+            // The preview icon has no GameCasePresentation, so Aurora "Game icon colors"
+            // derives its palette from this representative tint of the highlighted icon.
+            AuroraGameTintHex = PreviewAuroraGameTintHex
+        };
+        _auroraPresenter = new EmbeddedAuroraPresenter(_ambientHost, AuroraGlowEdge.Bottom,
+            () => SystemParameters.HighContrast ? SystemColors.HighlightColor : null);
+        _auroraScene = new DockAuroraScene(_scene, _effectOverlayHost, _auroraPresenter, () => PreviewOriginFraction());
+        _environment.AuroraScene = _auroraScene;
+        _launchHost = new DockLaunchAnimationHost();
+        _launchHost.Register(LaunchAnimationPreviewKey, _environment);
+        Loaded += DockSettingsPreview_Loaded;
+        Unloaded += DockSettingsPreview_Unloaded;
+        SyncStage();
+    }
+
+    private double PreviewOriginFraction()
+    {
+        var result = DockPreviewLayout.Calculate(_iconSize, _horizontalPosition, Connected ? 0 : _bottomOffset);
+        var item = result.Items[DockPreviewLayout.HighlightedIndex];
+        return Math.Clamp((item.Bounds.Left + item.Bounds.Width / 2) / DockPreviewLayout.ViewportWidth, 0, 1);
+    }
+
+    private sealed class PreviewBackdropElement(DockSettingsPreview owner) : FrameworkElement
+    {
+        protected override void OnRender(DrawingContext drawingContext) => owner.DrawBackdrop(drawingContext);
+    }
+
+    internal DockAuroraScene AuroraSceneForTesting => _auroraScene;
+    internal Grid PreviewSceneForTesting => _scene;
+    internal Grid PreviewAmbientHostForTesting => _ambientHost;
+    internal Grid PreviewEffectOverlayForTesting => _effectOverlayHost;
+    internal int ActiveAmbientLayerCount => _ambientHost.Children.OfType<AuroraAmbientLayer>().Count(layer => layer.IsActive);
+    internal bool IsAuroraAmbientActive => ActiveAmbientLayerCount > 0;
+    internal bool IsPreviewSceneRestored => Math.Abs(_scene.Opacity - 1) < 0.0001
+        && (_scene.RenderTransform is null || ReferenceEquals(_scene.RenderTransform, Transform.Identity));
+
+    /// <summary>Environment tint used for Aurora Game-icon-colors previews (tests/diagnostics).</summary>
+    internal string? PreviewAuroraTintHexForTesting => _environment.AuroraGameTintHex;
+
+    /// <summary>Palette resolved by the last Aurora scene start (tests/diagnostics).</summary>
+    internal IReadOnlyList<DockLaunchRgba>? LastAuroraPaletteForTesting => _auroraScene.LastPaletteForTesting;
+
+    /// <summary>Tint hex handed to the last Aurora scene start (tests/diagnostics).</summary>
+    internal string? LastAuroraGameTintHexForTesting => _auroraScene.LastGameTintHexForTesting;
+
+    /// <summary>Requests the graceful completion fade for the running preview (tests/diagnostics).</summary>
+    internal bool CompleteLaunchAnimationPreviewForTesting() => _launchHost.Complete(LaunchAnimationPreviewKey);
+
+    /// <summary>Safety-clamped base icon size handed to the animation engine (never the magnified size).</summary>
+    internal double LaunchAnimationBaseSize => DockLaunchAnimationBounds.NormalizeBaseSize(_iconSize);
+
+    /// <summary>Stage grid for tests: children must be [behind overlay, content, front overlay].</summary>
+    internal Grid StageForTesting => _stage;
+
+    /// <summary>Behind-icon overlay layer for tests (must be the stage's first child).</summary>
+    internal Canvas BehindOverlayForTesting => _stageBehindOverlay;
+
+    /// <summary>Normalized launch-animation spec currently shown by the highlighted preview icon.</summary>
+    public DockLaunchAnimationSpec LaunchAnimationSpec => _launchSpec;
+
+    /// <summary>Number of preview plays that actually started (tests/diagnostics).</summary>
+    public int LaunchAnimationPlayCount { get; private set; }
+
+    /// <summary>Alias used by diagnostics: successful preview plays.</summary>
+    internal int LaunchAnimationReplayCount => LaunchAnimationPlayCount;
+
+    public int ActiveLaunchAnimationCount => _launchHost.ActiveCount;
+    public bool IsLaunchAnimationActive => _launchHost.IsActive(LaunchAnimationPreviewKey);
+    public DockLaunchAnimationKind? ActiveLaunchAnimationKind => _launchHost.ActiveKind(LaunchAnimationPreviewKey);
+
+    /// <summary>True while a Spotlight preview is dimming the other four icons.</summary>
+    internal bool IsSpotlightDimmed => _spotlightDimmed;
+
+    /// <summary>How many times the other icons entered the dimmed state (tests/diagnostics).</summary>
+    internal int SpotlightDimCount { get; private set; }
+
+    /// <summary>Test hook: overrides <see cref="SystemParameters.ClientAreaAnimation"/> when set.</summary>
+    internal bool? ReducedMotionOverrideForTesting
+    {
+        get => _reducedMotionOverride;
+        set { _reducedMotionOverride = value; SyncReducedMotion(); }
+    }
+
+    /// <summary>Effective reduced-motion state: test override, else Windows client-area animation preference.</summary>
+    public bool EffectiveReducedMotion => _reducedMotionOverride ?? !SystemParameters.ClientAreaAnimation;
+
+    /// <summary>Stores the spec to preview next without starting playback.</summary>
+    public void SetLaunchAnimationSpec(DockLaunchAnimationSpec spec)
+    {
+        _launchSpec = DockLaunchAnimationSpec.Normalize(spec);
+        _environment.BaseSize = LaunchAnimationBaseSize;
+        InvalidateArrange();
+        if (_launchSpec.IsNone) _launchHost.Cancel(LaunchAnimationPreviewKey);
+    }
+
+    /// <summary>Plays the current spec as a bounded one-shot preview; false when suppressed (None/reduced motion).</summary>
+    public bool PlayLaunchAnimationPreview()
+    {
+        SyncReducedMotion();
+        _environment.BaseSize = LaunchAnimationBaseSize;
+        if (_launchSpec.IsNone || EffectiveReducedMotion)
+        {
+            _launchHost.Cancel(LaunchAnimationPreviewKey);
+            return false;
+        }
+        if (!_launchHost.PlayPreview(LaunchAnimationPreviewKey, _launchSpec)) return false;
+        LaunchAnimationPlayCount++;
+        return true;
+    }
+
+    public bool PlayLaunchAnimationPreview(DockLaunchAnimationSpec spec)
+    {
+        SetLaunchAnimationSpec(spec);
+        return PlayLaunchAnimationPreview();
+    }
+
+    /// <summary>Restarts the preview animation with the current spec (Replay button).</summary>
+    public bool ReplayLaunchAnimationPreview() => PlayLaunchAnimationPreview();
+
+    public void CancelLaunchAnimationPreview()
+    {
+        _launchHost.Cancel(LaunchAnimationPreviewKey);
+        _auroraScene.CancelAll();
+        _auroraPresenter.Cancel();
+        SetSpotlight(null);
+    }
+
+    /// <summary>Applies an explicit reduced-motion state (used by Settings when Windows preference changes).</summary>
+    public void SetLaunchAnimationReducedMotion(bool reduced) => ReducedMotionOverrideForTesting = reduced;
+
+    private void SyncReducedMotion() => _launchHost.SetReducedMotion(EffectiveReducedMotion);
+
+    /// <summary>Spotlight dimming of the non-highlighted icons; restored exactly on a null key.</summary>
+    public void SetSpotlight(string? spotlightKey)
+    {
+        var dimmed = spotlightKey is not null;
+        if (_spotlightDimmed == dimmed) return;
+        _spotlightDimmed = dimmed;
+        if (dimmed) SpotlightDimCount++;
+        InvalidatePreview();
+    }
+
+    internal void DockSettingsPreview_Loaded(object sender, RoutedEventArgs e)
+    {
+        _launchHost.Register(LaunchAnimationPreviewKey, _environment);
+        SyncReducedMotion();
+        SyncStage();
+    }
+
+    internal void DockSettingsPreview_Unloaded(object sender, RoutedEventArgs e) => HandlePreviewUnloaded();
+
+    /// <summary>Cancels any active preview and unregisters the stage (unload/disposal cleanup).</summary>
+    internal void HandlePreviewUnloaded()
+    {
+        CancelLaunchAnimationPreview();
+        _launchHost.Unregister(LaunchAnimationPreviewKey);
+        SetSpotlight(null);
+    }
+
+    private void SyncStage()
+    {
+        var baseSize = LaunchAnimationBaseSize;
+        _stage.Width = baseSize;
+        _stage.Height = baseSize;
+        _stageContent.CornerRadius = new CornerRadius(baseSize / 2);
+        _environment.BaseSize = baseSize;
+        InvalidateArrange();
+        InvalidatePreview();
+    }
+
+    private void InvalidatePreview()
+    {
+        _backdrop.InvalidateVisual();
+        InvalidateVisual();
     }
 
     public double IconSize
@@ -129,7 +368,7 @@ public sealed class DockSettingsPreview : FrameworkElement
         {
             if (_backgroundSpec.Equals(value)) return;
             _backgroundSpec = value;
-            InvalidateVisual();
+            InvalidatePreview();
         }
     }
 
@@ -142,7 +381,7 @@ public sealed class DockSettingsPreview : FrameworkElement
         {
             if (_shadowEnabled == value) return;
             _shadowEnabled = value;
-            InvalidateVisual();
+            InvalidatePreview();
         }
     }
 
@@ -154,7 +393,7 @@ public sealed class DockSettingsPreview : FrameworkElement
             var next = ClampOpacity(value);
             if (Math.Abs(_shadowOpacity - next) < 0.0001) return;
             _shadowOpacity = next;
-            InvalidateVisual();
+            InvalidatePreview();
         }
     }
 
@@ -167,7 +406,8 @@ public sealed class DockSettingsPreview : FrameworkElement
         _backgroundSpec = background;
         _shadowEnabled = shadowEnabled && !Connected;
         _shadowOpacity = ClampOpacity(shadowOpacity);
-        InvalidateVisual();
+        SyncStage();
+        InvalidatePreview();
     }
 
     public void Update(double iconSize, double horizontalPosition, double bottomOffset, DockBackgroundSpec background) =>
@@ -181,16 +421,45 @@ public sealed class DockSettingsPreview : FrameworkElement
             DockBackgroundSpec.From(settings), settings.DockShadow, settings.DockShadowOpacity);
     }
 
-    protected override Size MeasureOverride(Size availableSize) =>
-        new(DockPreviewLayout.ViewportWidth, DockPreviewLayout.ViewportHeight);
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var size = new Size(DockPreviewLayout.ViewportWidth, DockPreviewLayout.ViewportHeight);
+        _scene.Measure(size);
+        _ambientHost.Measure(size);
+        _effectOverlayHost.Measure(size);
+        return size;
+    }
+
+    protected override Size ArrangeOverride(Size arrangeSize)
+    {
+        var size = new Size(DockPreviewLayout.ViewportWidth, DockPreviewLayout.ViewportHeight);
+        _scene.Arrange(new Rect(size));
+        _backdrop.Arrange(new Rect(size));
+        // Arrange the base-size stage so its 2.25x bottom-center scale lands
+        // exactly on the highlighted item's magnified bounds.
+        var result = DockPreviewLayout.Calculate(_iconSize, _horizontalPosition, Connected ? 0 : _bottomOffset);
+        var item = result.Items[DockPreviewLayout.HighlightedIndex];
+        var baseSize = LaunchAnimationBaseSize;
+        var left = item.Bounds.Left + (item.Bounds.Width - baseSize) / 2;
+        var top = item.Bounds.Bottom - baseSize;
+        _stage.Arrange(new Rect(left, top, baseSize, baseSize));
+        var glowHeight = Math.Clamp(_launchSpec.AuroraGlowHeight, 40, DockPreviewLayout.ViewportHeight);
+        _ambientHost.Arrange(new Rect(0, DockPreviewLayout.ViewportHeight - glowHeight, DockPreviewLayout.ViewportWidth, glowHeight));
+        _effectOverlayHost.Arrange(new Rect(size));
+        return size;
+    }
 
     protected override void OnRender(DrawingContext drawingContext)
     {
-        var result = DockPreviewLayout.Calculate(_iconSize, _horizontalPosition, Connected ? 0 : _bottomOffset);
-        var baseline = DockPreviewLayout.ViewportHeight - DockPreviewLayout.BaselineInset;
-        // Illustrative wallpaper behind the tray so translucent materials read clearly.
+        // Illustrative wallpaper stays put while the dock/tray transforms into light.
         drawingContext.DrawRectangle(DockBackgroundSwatch.IllustrativeWallpaper, null,
             new Rect(0, 0, DockPreviewLayout.ViewportWidth, DockPreviewLayout.ViewportHeight));
+    }
+
+    private void DrawBackdrop(DrawingContext drawingContext)
+    {
+        var result = DockPreviewLayout.Calculate(_iconSize, _horizontalPosition, Connected ? 0 : _bottomOffset);
+        var baseline = DockPreviewLayout.ViewportHeight - DockPreviewLayout.BaselineInset;
         drawingContext.DrawLine(BaselinePen, new Point(16, baseline), new Point(DockPreviewLayout.ViewportWidth - 16, baseline));
         var highContrast = SystemParameters.HighContrast;
         var trayPen = highContrast ? HighContrastTrayBorderPen : TrayBorderPen;
@@ -222,11 +491,23 @@ public sealed class DockSettingsPreview : FrameworkElement
             drawingContext.DrawGeometry(trayBrush, trayPen, geometry);
         }
         else drawingContext.DrawRoundedRectangle(trayBrush, trayPen, result.Tray, trayRadius, trayRadius);
-        foreach (var item in result.Items)
+        // The highlighted icon is the child stage (drawn after this); only the
+        // four neighbours are drawn here, dimmed while a Spotlight preview runs.
+        var dimmed = _spotlightDimmed;
+        if (dimmed) drawingContext.PushOpacity(0.35);
+        try
         {
-            var radius = Math.Min(item.Bounds.Width, item.Bounds.Height) / 2;
-            drawingContext.DrawRoundedRectangle(IconFills[item.Index % IconFills.Length],
-                item.Highlighted ? HighlightPen : null, item.Bounds, radius, radius);
+            foreach (var item in result.Items)
+            {
+                if (item.Highlighted) continue;
+                var radius = Math.Min(item.Bounds.Width, item.Bounds.Height) / 2;
+                drawingContext.DrawRoundedRectangle(IconFills[item.Index % IconFills.Length],
+                    null, item.Bounds, radius, radius);
+            }
+        }
+        finally
+        {
+            if (dimmed) drawingContext.Pop();
         }
     }
 
@@ -235,7 +516,8 @@ public sealed class DockSettingsPreview : FrameworkElement
         var next = FiniteOr(value, fallback);
         if (field.Equals(next)) return;
         field = next;
-        InvalidateVisual();
+        SyncStage();
+        InvalidatePreview();
     }
 
     private static double FiniteOr(double value, double fallback) => double.IsFinite(value) ? value : fallback;

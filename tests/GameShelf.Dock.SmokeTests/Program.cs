@@ -1,4 +1,7 @@
 using GameShelf.App.Presentation;
+using GameShelf.App.Presentation.LaunchAnimations;
+using GameShelf.App.Launching;
+using GameShelf.Core.Settings;
 
 // Pure Dock geometry/motion checks. Source-linked into this net10.0 project so they run
 // without WPF, a window or a desktop session.
@@ -248,6 +251,424 @@ Throws<ArgumentOutOfRangeException>(() => motion.Step(TimeSpan.FromMilliseconds(
 
 motion.Reset();
 Require(motion.Count == 0 && motion.IsSettled && motion.Snapshot().Count == 0, "Reset must drop all motion state.");
+
+// Launch animations: metadata completeness/order, spec normalization, envelope bounds, timeouts.
+DockLaunchAnimationCatalog.ValidateComplete();
+checks++;
+var expectedMeta = new[]
+{
+    ("Spring Bounce", false, false, true, true, false, false),
+    ("Pulse", false, false, true, true, false, false),
+    ("Ripple", true, false, true, true, false, false),
+    ("Lift & Glow", true, false, true, true, false, false),
+    ("Energy Charge", true, true, true, true, false, false),
+    ("Ignition", true, false, true, true, false, false),
+    ("Spotlight", true, false, true, true, false, false),
+    ("Ghost Trail", true, false, true, true, false, false),
+    ("Elastic Pop", false, false, true, true, false, false),
+    ("Progress Orbit", true, true, true, true, false, false),
+    ("Shimmer", true, false, true, true, false, false),
+    ("None", false, false, false, false, false, false),
+    ("Aurora — Liquid Morph", false, true, true, false, true, true),
+    ("Aurora — Dissolve", false, true, true, false, true, false)
+};
+Require(DockLaunchAnimationCatalog.All.Count == 14, "Catalog must cover all 14 kinds.");
+for (var i = 0; i < expectedMeta.Length; i++)
+{
+    var meta = DockLaunchAnimationCatalog.All[i];
+    var kind = Enum.GetValues<DockLaunchAnimationKind>()[i];
+    Require(meta.Kind == kind && meta.DisplayName == expectedMeta[i].Item1
+        && meta.SupportsColor == expectedMeta[i].Item2 && meta.LoadingDependent == expectedMeta[i].Item3
+        && meta.SupportsSpeed == expectedMeta[i].Item4 && meta.SupportsIntensity == expectedMeta[i].Item5
+        && meta.SupportsAuroraLighting == expectedMeta[i].Item6 && meta.SupportsMorphIntensity == expectedMeta[i].Item7
+        && !string.IsNullOrWhiteSpace(meta.Description),
+        $"Catalog entry {i} must be {kind} '{expectedMeta[i].Item1}' with correct flags.");
+}
+Require(DockLaunchAnimationCatalog.Get(DockLaunchAnimationKind.None).DisplayName == "None", "None must be registered.");
+
+foreach (var (speed, intensity) in new[] { (0.5, 0.5), (2.0, 1.5), (1.0, 1.0) })
+{
+    var spec = DockLaunchAnimationSpec.Normalize(new DockLaunchAnimationSpec { Speed = speed, Intensity = intensity });
+    Require(spec.Speed == speed && spec.Intensity == intensity, "In-range spec values must survive normalization.");
+}
+var normalizedSpec = DockLaunchAnimationSpec.Normalize(new DockLaunchAnimationSpec
+    { Kind = (DockLaunchAnimationKind)99, Speed = 99, Intensity = -3, ColorHex = "red" });
+Require(normalizedSpec.Kind == DockLaunchAnimationKind.SpringBounce && normalizedSpec.Speed == 2.0 && normalizedSpec.Intensity == 0.5
+    && normalizedSpec.ColorHex == UserSettings.DefaultDockLaunchAnimationColor,
+    "Normalization must clamp speed/intensity and replace bad kind/color with defaults.");
+var nanSpec = DockLaunchAnimationSpec.Normalize(new DockLaunchAnimationSpec { Speed = double.NaN, Intensity = double.PositiveInfinity });
+Require(nanSpec.Speed == 1.0 && nanSpec.Intensity == 1.0, "Non-finite spec values must normalize to defaults.");
+Require((int)DockLaunchAnimationKind.SpringBounce == 0 && (int)DockLaunchAnimationKind.None == 11
+    && (int)DockLaunchAnimationKind.AuroraLiquidMorph == 12 && (int)DockLaunchAnimationKind.AuroraDissolve == 13
+    && Enum.GetValues<DockLaunchAnimationKind>().Length == 14, "Launch animation enum values must stay stable 0..13.");
+foreach (var kind in Enum.GetValues<DockLaunchAnimationKind>())
+{
+    var fromSettings = DockLaunchAnimationSpec.From(new UserSettings
+    {
+        DockLaunchAnimation = kind, DockLaunchAnimationSpeed = 1.25, DockLaunchAnimationIntensity = 1.25,
+        DockLaunchAnimationColor = "#aabbcc",
+        DockAuroraColorMode = DockAuroraColorMode.SystemAccent, DockAuroraBrightness = 1.15,
+        DockAuroraGlowHeight = 92, DockAuroraColorMovement = DockAuroraColorMovement.Breathing,
+        DockAuroraCustomColor1 = "#112233", DockAuroraCustomColor2 = "#445566", DockAuroraCustomColor3 = "#778899",
+        DockAuroraMorphIntensity = 1.3
+    });
+    Require(fromSettings.Kind == kind && fromSettings.Speed == 1.25 && fromSettings.Intensity == 1.25
+        && fromSettings.ColorHex == "#AABBCC" && fromSettings.Color == new DockLaunchRgba(255, 170, 187, 204)
+        && fromSettings.AuroraColorMode == DockAuroraColorMode.SystemAccent
+        && fromSettings.AuroraBrightness == 1.15 && fromSettings.AuroraGlowHeight == 92
+        && fromSettings.AuroraColorMovement == DockAuroraColorMovement.Breathing
+        && fromSettings.AuroraCustomColor1Hex == "#112233" && fromSettings.AuroraCustomColor2Hex == "#445566"
+        && fromSettings.AuroraCustomColor3Hex == "#778899" && fromSettings.AuroraMorphIntensity == 1.3,
+        $"Spec.From must round-trip {kind} settings including shared Aurora fields.");
+}
+var normalizedAuroraSpec = DockLaunchAnimationSpec.Normalize(new DockLaunchAnimationSpec
+{
+    Kind = DockLaunchAnimationKind.AuroraLiquidMorph,
+    AuroraColorMode = (DockAuroraColorMode)99,
+    AuroraColorMovement = (DockAuroraColorMovement)99,
+    AuroraBrightness = 99, AuroraGlowHeight = -5, AuroraMorphIntensity = double.NaN,
+    AuroraCustomColor1Hex = "bad", AuroraCustomColor2Hex = null!, AuroraCustomColor3Hex = "#aabbcc"
+});
+Require(normalizedAuroraSpec.AuroraColorMode == DockAuroraColorMode.Rgb
+    && normalizedAuroraSpec.AuroraColorMovement == DockAuroraColorMovement.Flowing
+    && normalizedAuroraSpec.AuroraBrightness == UserSettings.MaximumDockAuroraBrightness
+    && normalizedAuroraSpec.AuroraGlowHeight == UserSettings.MinimumDockAuroraGlowHeight
+    && normalizedAuroraSpec.AuroraMorphIntensity == UserSettings.DefaultDockAuroraMorphIntensity
+    && normalizedAuroraSpec.AuroraCustomColor1Hex == UserSettings.DefaultDockAuroraCustomColor1
+    && normalizedAuroraSpec.AuroraCustomColor2Hex == UserSettings.DefaultDockAuroraCustomColor2
+    && normalizedAuroraSpec.AuroraCustomColor3Hex == "#AABBCC"
+    && normalizedAuroraSpec.IsAurora && !normalizedAuroraSpec.IsNone,
+    $"Aurora spec normalization must clamp ranges and replace invalid enums/colors (got {normalizedAuroraSpec.AuroraColorMode}/{normalizedAuroraSpec.AuroraColorMovement}/{normalizedAuroraSpec.AuroraBrightness}/{normalizedAuroraSpec.AuroraGlowHeight}/{normalizedAuroraSpec.AuroraMorphIntensity}/{normalizedAuroraSpec.AuroraCustomColor1Hex}/{normalizedAuroraSpec.AuroraCustomColor2Hex}/{normalizedAuroraSpec.AuroraCustomColor3Hex}).");
+Require(DockLaunchAnimationSpec.Default.IsAurora == false
+    && !DockLaunchAnimationCatalog.Get(DockLaunchAnimationKind.AuroraLiquidMorph).SupportsColor
+    && DockLaunchAnimationCatalog.Get(DockLaunchAnimationKind.AuroraDissolve).SupportsAuroraLighting,
+    "Aurora metadata must use shared Aurora controls rather than the generic effect color.");
+Require(DockLaunchAnimationSpec.Normalize(new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.None }).IsNone,
+    "None spec must report IsNone (strict no-op).");
+
+foreach (var baseSize in new[] { 32.0, 40.0, 64.0 })
+{
+    foreach (var intensity in new[] { 0.5, 1.0, 1.5 })
+    {
+        Require(DockLaunchAnimationBounds.FitsHeadroom(baseSize, intensity),
+            $"Lift {baseSize}/{intensity} must stay in the 34 DIP headroom at 2.25x.");
+        Require(DockLaunchAnimationBounds.LiftDip(baseSize, intensity) <= DockLaunchAnimationBounds.MaximumLiftDip,
+            "Lift must be absolutely capped at 10 base DIP.");
+        Require(DockLaunchAnimationBounds.MagnifiedLiftDip(baseSize, intensity) <= 22.5 + 1e-9,
+            "Magnified lift must never exceed 22.5 DIP.");
+        Require(DockLaunchAnimationBounds.ScaleExcess(0.10, intensity) <= DockLaunchAnimationBounds.MaximumScaleExcess
+            && DockLaunchAnimationBounds.RippleRadiusDip(baseSize, intensity) <= DockLaunchAnimationBounds.MaximumRippleRadiusDip
+            && DockLaunchAnimationBounds.ParticleTravelDip(baseSize, intensity) <= DockLaunchAnimationBounds.MaximumParticleTravelDip,
+            "Effect amplitudes must stay capped at max intensity.");
+    }
+}
+Require(DockLaunchAnimationBounds.NormalizeBaseSize(double.NaN) == 40 && DockLaunchAnimationBounds.NormalizeBaseSize(10) == 32
+    && DockLaunchAnimationBounds.NormalizeBaseSize(500) == 64, "Base sizes must normalize into 32..64 with a 40 fallback.");
+
+Require(DockLaunchAnimationBounds.LoadingTimeout(new DockLaunchAnimationSpec { Speed = 0.5 }) == TimeSpan.FromSeconds(12)
+    && DockLaunchAnimationBounds.LoadingTimeout(new DockLaunchAnimationSpec { Speed = 1 }) == TimeSpan.FromSeconds(12)
+    && DockLaunchAnimationBounds.LoadingTimeout(new DockLaunchAnimationSpec { Speed = 2 }) == TimeSpan.FromSeconds(6),
+    "Loading timeout must be bounded 6..12 s, scaled by speed.");
+// Finite nominal durations must fit the Dock's 2.4 s terminal-feedback clear even at speed 0.5
+// (the WPF definitions now cap every finite kind at 1.20 s nominal; loading/preview unchanged).
+Require(new DockLaunchAnimationSpec { Speed = 0.5 }.Duration(TimeSpan.FromSeconds(1.2)) == TimeSpan.FromSeconds(2.4),
+    "A 1.20 s nominal finite animation must finish within 2.4 s at minimum speed.");
+var preview = DockLaunchAnimationBounds.PreviewDuration(new DockLaunchAnimationSpec { Speed = 1 });
+Require(preview >= TimeSpan.FromSeconds(2.5) && preview <= TimeSpan.FromSeconds(3),
+    "Preview duration at speed 1 must be ~2.5-3 s.");
+Require(DockLaunchAnimationBounds.PreviewDuration(new DockLaunchAnimationSpec { Speed = 2 })
+        < DockLaunchAnimationBounds.PreviewDuration(new DockLaunchAnimationSpec { Speed = 0.5 }),
+    "Faster speed must shorten the preview.");
+
+var (springFrames, springOvershoot) = DockLaunchAnimationBounds.SimulateSpringSettle();
+Require(springFrames > 0 && springFrames < 600, "Spring simulation must settle within bounded frames.");
+Require(double.IsFinite(springOvershoot) && springOvershoot < 0.5, "Spring overshoot must be bounded.");
+var (popFrames, popOvershoot) = DockLaunchAnimationBounds.SimulateSpringSettle(new DockSpringSettings { Stiffness = 180, Damping = 4 });
+Require(popFrames > 0 && popFrames < 600 && popOvershoot > 0.05 && popOvershoot < 0.6,
+    "Elastic-style spring must overshoot observably but boundedly and settle.");
+
+foreach (var terminal in new[] { CaseLaunchState.Requested, CaseLaunchState.Failed, CaseLaunchState.Demo, CaseLaunchState.Cancelled, CaseLaunchState.Suppressed })
+{
+    Require(DockLaunchAnimationBounds.IsTerminal(terminal), $"{terminal} must be terminal.");
+    Require(DockLaunchAnimationBounds.ShouldStopImmediately(DockLaunchAnimationKind.EnergyCharge, terminal)
+        && DockLaunchAnimationBounds.ShouldStopImmediately(DockLaunchAnimationKind.ProgressOrbit, terminal),
+        "Loading-dependent kinds must stop immediately on terminal states.");
+    Require(!DockLaunchAnimationBounds.ShouldStopImmediately(DockLaunchAnimationKind.SpringBounce, terminal),
+        "Finite kinds may settle on terminal states.");
+}
+Require(!DockLaunchAnimationBounds.ShouldStopImmediately(DockLaunchAnimationKind.AuroraLiquidMorph, CaseLaunchState.Requested)
+    && !DockLaunchAnimationBounds.ShouldStopImmediately(DockLaunchAnimationKind.AuroraDissolve, CaseLaunchState.Requested),
+    "Aurora must keep flowing after Windows accepts the launch until the game window is visible.");
+foreach (var stop in new[] { CaseLaunchState.Failed, CaseLaunchState.Cancelled, CaseLaunchState.Demo, CaseLaunchState.Suppressed })
+    Require(DockLaunchAnimationBounds.ShouldStopImmediately(DockLaunchAnimationKind.AuroraLiquidMorph, stop)
+        && DockLaunchAnimationBounds.ShouldStopImmediately(DockLaunchAnimationKind.AuroraDissolve, stop),
+        $"Aurora must stop immediately on {stop}.");
+foreach (var kind in new[] { DockLaunchAnimationKind.AuroraLiquidMorph, DockLaunchAnimationKind.AuroraDissolve })
+    Require(DockLaunchAnimationBounds.LayersForKind(kind).Count == 0,
+        "Aurora must not add per-icon overlay children; its transition is scene-level.");
+Require(!DockLaunchAnimationBounds.IsTerminal(CaseLaunchState.Launching) && !DockLaunchAnimationBounds.IsTerminal(CaseLaunchState.None),
+    "Launching/None must not be terminal.");
+foreach (var kind in Enum.GetValues<DockLaunchAnimationKind>())
+    Require(DockLaunchAnimationBounds.ShouldStopImmediately(kind, CaseLaunchState.None),
+        $"None state must stop {kind} immediately.");
+
+// Window-envelope sweep at peak magnification: top 34 DIP headroom, Connected bottom <= 8 DIP,
+// sides <= 2 base DIP beyond the stage, for every size/intensity. Content scaling uses a
+// bottom-center origin, so scaled content can only extend upward, never below the baseline.
+foreach (var baseSize in new[] { 32.0, 40.0, 64.0 })
+{
+    foreach (var intensity in new[] { 0.5, 1.0, 1.5 })
+    {
+        var label = $"base {baseSize}, intensity {intensity}";
+        // Behind-layer halos: path diameter base+2; per-side extent incl. stroke must be <= 2 base DIP.
+        foreach (var (haloName, extent) in new[]
+        {
+            ("Ripple", DockLaunchAnimationBounds.CenteredExtentBeyondStageDip(baseSize,
+                DockLaunchAnimationBounds.RippleDiameterDip(baseSize, intensity), 2)),
+            ("Spotlight", DockLaunchAnimationBounds.CenteredExtentBeyondStageDip(baseSize,
+                DockLaunchAnimationBounds.SpotlightRingDiameterDip(baseSize, intensity), 2)),
+            ("ProgressOrbit", DockLaunchAnimationBounds.CenteredExtentBeyondStageDip(baseSize,
+                DockLaunchAnimationBounds.OrbitDiameterDip(baseSize, intensity), 1.5))
+        })
+        {
+            Require(extent <= DockLaunchAnimationBounds.MaximumExtentBeyondStageDip,
+                $"{haloName} behind-layer halo incl. stroke must extend <= 2 base DIP ({label}).");
+            Require(DockLaunchAnimationBounds.WithinWindowEnvelope(extent, extent, extent),
+                $"{haloName} behind-layer halo must fit the peak-magnification window envelope ({label}).");
+        }
+        Require(DockLaunchAnimationBounds.GlowWidthDip(baseSize, intensity) <= baseSize
+            && DockLaunchAnimationBounds.GlowHeightDip(DockLaunchAnimationBounds.GlowWidthDip(baseSize, intensity)) <= baseSize,
+            $"Glow must fit inside the stage horizontally ({label}).");
+        Require(DockLaunchAnimationBounds.WithinWindowEnvelope(
+                -1, DockLaunchAnimationBounds.GlowBottomBeyondStageDip, -1),
+            $"Glow bottom peek (2 base DIP) must fit the 8 DIP Connected padding at peak ({label}).");
+        Require(DockLaunchAnimationBounds.WithinWindowEnvelope(0, 0, DockLaunchAnimationBounds.ShimmerExtentBeyondStageDip),
+            $"Clipped shimmer must never escape the stage ({label}).");
+
+        var travel = DockLaunchAnimationBounds.ParticleTravelDip(baseSize, intensity);
+        Require(baseSize / 2 - 2 - travel >= 0 && baseSize / 2 - 2 + travel + 4 <= baseSize,
+            $"Ignition particles must stay on-stage horizontally ({label}).");
+        Require(travel <= baseSize, $"Ignition particles must stay on-stage vertically ({label}).");
+
+        var lift = DockLaunchAnimationBounds.LiftDip(baseSize, intensity);
+        var contentCases = new[]
+        {
+            ("Pulse", DockLaunchAnimationBounds.ScaleExcess(0.10, intensity), 0.0),
+            ("LiftAndGlow", DockLaunchAnimationBounds.ScaleExcess(0.04, intensity), lift * 0.6),
+            ("Ignition", DockLaunchAnimationBounds.ScaleExcess(0.10, intensity), 0.0),
+            ("Spotlight", DockLaunchAnimationBounds.ScaleExcess(0.06, intensity), 0.0),
+            ("SpringBounce", 0.0, lift),
+            ("GhostTrail", 0.0, lift)
+        };
+        foreach (var (name, excess, caseLift) in contentCases)
+            Require(DockLaunchAnimationBounds.ContentTopExtentMagnifiedDip(baseSize, excess, caseLift)
+                    <= DockLaunchAnimationBounds.HeadroomDip,
+                $"{name} content top must stay within the 34 DIP headroom ({label}).");
+        var elasticPeakExcess = DockLaunchAnimationBounds.ScaleExcess(0.18, intensity) * popOvershoot;
+        Require(DockLaunchAnimationBounds.ContentTopExtentMagnifiedDip(baseSize, elasticPeakExcess, 0)
+                <= DockLaunchAnimationBounds.HeadroomDip,
+            $"ElasticPop overshoot must stay within the headroom ({label}).");
+
+        var ghostSize = DockLaunchAnimationBounds.GhostSizeDip(baseSize);
+        var ghostInset = (baseSize - ghostSize) / 2;
+        var ghostBottomBeyond = DockLaunchAnimationBounds.GhostStartOffsetDip(lift, 2) - ghostInset;
+        var ghostTopBeyond = DockLaunchAnimationBounds.LiftDip(baseSize, intensity) * 0.4 - ghostInset;
+        Require(DockLaunchAnimationBounds.WithinWindowEnvelope(ghostTopBeyond, ghostBottomBeyond, ghostSize / 2 - baseSize / 2),
+            $"Ghost trail extents must fit the window envelope ({label}).");
+        Require(DockLaunchAnimationBounds.WithinWindowEnvelope(0, ghostBottomBeyond, 0),
+            $"Ghost bottom must stay within the 8 DIP Connected padding at peak ({label}).");
+    }
+}
+
+// Layer assignment (pure mirror of the WPF definitions' behind/front choices; the WPF layering
+// itself is Windows-only): Ripple/LiftAndGlow/Spotlight/GhostTrail behind-only, ProgressOrbit
+// ring behind + dot front, everything else front-only.
+foreach (var kind in new[]
+{
+    DockLaunchAnimationKind.Ripple, DockLaunchAnimationKind.LiftAndGlow,
+    DockLaunchAnimationKind.Spotlight, DockLaunchAnimationKind.GhostTrail
+})
+    Require(DockLaunchAnimationBounds.LayersForKind(kind).SetEquals([DockLaunchOverlayLayer.Behind]),
+        $"{kind} must draw only in the behind layer.");
+Require(DockLaunchAnimationBounds.LayersForKind(DockLaunchAnimationKind.ProgressOrbit)
+        .SetEquals([DockLaunchOverlayLayer.Behind, DockLaunchOverlayLayer.Front]),
+    "ProgressOrbit must draw its ring behind and its orbiting dot in front.");
+foreach (var kind in new[]
+{
+    DockLaunchAnimationKind.SpringBounce, DockLaunchAnimationKind.Pulse, DockLaunchAnimationKind.EnergyCharge,
+    DockLaunchAnimationKind.Ignition, DockLaunchAnimationKind.ElasticPop, DockLaunchAnimationKind.Shimmer,
+    DockLaunchAnimationKind.None
+})
+    Require(DockLaunchAnimationBounds.LayersForKind(kind).SetEquals([DockLaunchOverlayLayer.Front]),
+        $"{kind} must draw only in the front layer (or not at all).");
+
+// Spotlight tracker: ref-counted dimming, overlap, exact restore (pure; host bookkeeping without WPF).
+var tracker = new DockLaunchSpotlightTracker();
+Require(!tracker.IsDimmed && tracker.CurrentKey is null && tracker.Count == 0, "Tracker must start at rest.");
+var firstDim = tracker.Add("game-a");
+Require(firstDim is { Changed: true, Dimmed: true, Key: "game-a" } && tracker.IsDimmed, "First spotlight must dim for its key.");
+var overlap = tracker.Add("game-b");
+Require(!overlap.Changed && tracker.Count == 2 && tracker.CurrentKey == "game-a",
+    "An overlapping spotlight must not re-dim or switch the highlight.");
+Require(tracker.Add("game-a") is { Changed: false } && tracker.Count == 2, "Duplicate adds must be ignored.");
+var removeB = tracker.Remove("game-b");
+Require(!removeB.Changed && tracker.IsDimmed && tracker.CurrentKey == "game-a",
+    "Removing a non-highlighted spotlight must keep the scene dimmed.");
+Require(tracker.Remove("game-b") is { Changed: false } && tracker.Count == 1, "Removing an absent key must be a no-op.");
+var restore = tracker.Remove("game-a");
+Require(restore is { Changed: true, Dimmed: false, Key: null } && !tracker.IsDimmed,
+    "Removing the last spotlight must restore exactly once.");
+Require(tracker.Clear() is { Changed: false }, "Clear at rest must not emit a restore.");
+tracker.Add("game-a");
+tracker.Add("game-b");
+var switched = tracker.Remove("game-a");
+Require(switched is { Changed: true, Dimmed: true, Key: "game-b" } && tracker.CurrentKey == "game-b",
+    "Removing the highlighted key must switch the highlight to the next key.");
+var cleared = tracker.Clear();
+Require(cleared is { Changed: true, Dimmed: false, Key: null } && tracker.Count == 0 && !tracker.IsDimmed,
+    "Clear (CancelAll path) must restore exactly once and empty the tracker.");
+Require(tracker.Clear() is { Changed: false }, "A second Clear must be a no-op.");
+
+// Shared Aurora timing, ignition physics, palette, placement, Liquid Morph math and fallback.
+var auroraSpec = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.AuroraLiquidMorph, Speed = 1 };
+var liquidPhases = AuroraLaunchMath.Phases(auroraSpec, DockLaunchAnimationKind.AuroraLiquidMorph);
+Require(liquidPhases.Ignition >= TimeSpan.FromMilliseconds(250) && liquidPhases.Ignition <= TimeSpan.FromMilliseconds(350),
+    "Aurora ignition nominal duration must be 250-350 ms.");
+Require(liquidPhases.Transition >= TimeSpan.FromMilliseconds(500) && liquidPhases.Transition <= TimeSpan.FromMilliseconds(900),
+    "Liquid Morph transition nominal duration must be 500-900 ms.");
+Require(liquidPhases.Emergence >= TimeSpan.FromMilliseconds(500) && liquidPhases.Emergence <= TimeSpan.FromMilliseconds(800),
+    "Aurora emergence nominal duration must be 500-800 ms.");
+Require(liquidPhases.CompletionFade >= TimeSpan.FromMilliseconds(400) && liquidPhases.CompletionFade <= TimeSpan.FromMilliseconds(600),
+    "Aurora completion fade nominal duration must be 400-600 ms.");
+Require(liquidPhases.EmergenceDelay < liquidPhases.TransitionDelay + liquidPhases.Transition,
+    "Aurora emergence must overlap the dock transition instead of sequencing after it.");
+var dissolvePhases = AuroraLaunchMath.Phases(auroraSpec with { Kind = DockLaunchAnimationKind.AuroraDissolve }, DockLaunchAnimationKind.AuroraDissolve);
+Require(dissolvePhases.Transition >= TimeSpan.FromMilliseconds(400) && dissolvePhases.Transition <= TimeSpan.FromMilliseconds(600),
+    "Dissolve transition nominal duration must be 400-600 ms.");
+Require(dissolvePhases.EmergenceDelay < dissolvePhases.TransitionDelay + dissolvePhases.Transition,
+    "Dissolve aurora emergence must overlap the downward fade.");
+Require(liquidPhases.Transition > dissolvePhases.Transition,
+    "Liquid Morph must be a distinct, longer morph than the lightweight Dissolve.");
+var fastAurora = AuroraLaunchMath.Phases(auroraSpec with { Speed = 2 }, DockLaunchAnimationKind.AuroraLiquidMorph);
+var slowAurora = AuroraLaunchMath.Phases(auroraSpec with { Speed = 0.5 }, DockLaunchAnimationKind.AuroraLiquidMorph);
+Require(fastAurora.Transition < liquidPhases.Transition && slowAurora.Transition > liquidPhases.Transition,
+    "Aurora animation speed must scale phase durations.");
+var auroraPreview = DockLaunchAnimationBounds.PreviewDuration(auroraSpec);
+Require(auroraPreview > liquidPhases.PreviewTotal && auroraPreview <= TimeSpan.FromSeconds(6),
+    "Aurora preview deadline must cover ignition, transition, emergence, hold and fade.");
+Require(DockLaunchAnimationBounds.PreviewDuration(auroraSpec with { Speed = 2 }) < auroraPreview,
+    "Faster Aurora preview must finish sooner.");
+Require(AuroraLaunchMath.LiveDeadline(auroraSpec, DockLaunchAnimationKind.AuroraLiquidMorph) > AuroraLaunchMath.MaximumWindowWait,
+    "Live Aurora deadline must cover the bounded game-window wait plus completion fade.");
+
+var (ignitionFrames, ignitionPeak, ignitionSettle) = AuroraIgnition.Simulate();
+Require(ignitionFrames > 0 && ignitionPeak < -3 && ignitionPeak > -12,
+    "Shared Aurora ignition spring must jump upward once within the bounded headroom.");
+Require(ignitionSettle > 0.15 && ignitionSettle <= 0.35,
+    "Aurora ignition spring must settle within the 250-350 ms ignition phase.");
+Require(AuroraIgnition.CompressExcess(1.5) > AuroraIgnition.CompressExcess(0.5)
+    && AuroraIgnition.LiftDip(64, 1) <= 9,
+    "Ignition compression/lift must respect intensity and absolute bounds.");
+Throws<ArgumentOutOfRangeException>(() => new DockSpring(0, AuroraIgnition.SpringSettings, double.NaN),
+    "Non-finite spring initial velocity must be rejected.");
+
+var rgbPalette = AuroraPaletteResolver.Resolve(new DockLaunchAnimationSpec { AuroraColorMode = DockAuroraColorMode.Rgb });
+Require(rgbPalette.Count == 5 && rgbPalette.Select(color => color.ToHex()).Distinct().Count() == 5,
+    "RGB mode must provide five soft overlapping RGB-family colors.");
+var iconPalette = AuroraPaletteResolver.Resolve(
+    new DockLaunchAnimationSpec { AuroraColorMode = DockAuroraColorMode.GameIconColors },
+    new DockLaunchRgba(255, 0x38, 0x4F, 0x63));
+Require(iconPalette.Count == 4 && iconPalette.All(color => color.Alpha == 255)
+    && iconPalette.Select(color => color.ToHex()).Distinct().Count() == 4,
+    "Game Icon Colors mode must derive vivid hue variants from the selected game tint.");
+var accentPalette = AuroraPaletteResolver.Resolve(
+    new DockLaunchAnimationSpec { AuroraColorMode = DockAuroraColorMode.SystemAccent },
+    systemAccent: new DockLaunchRgba(255, 0x10, 0x80, 0xE0));
+Require(accentPalette.Count == 4 && accentPalette.Any(color => color.ToHex() == "#1080E0"
+        || color.ToHex() != iconPalette[0].ToHex()),
+    "System Accent mode must derive variants from the supplied system accent.");
+var customSpec = new DockLaunchAnimationSpec
+{
+    AuroraColorMode = DockAuroraColorMode.CustomColors,
+    AuroraCustomColor1Hex = "#112233", AuroraCustomColor2Hex = "#445566", AuroraCustomColor3Hex = "#778899"
+};
+var customPalette = AuroraPaletteResolver.Resolve(customSpec);
+Require(customPalette.Count == 3 && customPalette[0].ToHex() == "#112233"
+    && customPalette[1].ToHex() == "#445566" && customPalette[2].ToHex() == "#778899",
+    "Custom Colors mode must use the three persisted colors.");
+Require(AuroraPaletteResolver.Resolve(new DockLaunchAnimationSpec
+        { AuroraColorMode = DockAuroraColorMode.CustomColors, AuroraCustomColor1Hex = "bad" }).Count == 3,
+    "Invalid stored custom colors must normalize to the safe palette.");
+
+var bottomPlacement = AuroraGlowPlacement.Calculate(
+    0, 0, 1920, 1080, 0, 0, 1920, 1040, 1.5, 80, 0.25);
+Require(bottomPlacement.Edge == AuroraGlowEdge.Bottom
+    && Near(bottomPlacement.Rect.Left, 0) && Near(bottomPlacement.Rect.Width, 1920)
+    && Near(bottomPlacement.Rect.Height, 120) && Near(bottomPlacement.Rect.Bottom, 1040)
+    && Near(bottomPlacement.OriginFraction, 0.25) && Near(bottomPlacement.DpiScale, 1.5)
+    && Near(bottomPlacement.EffectiveDpiScale, 1.5),
+    "Bottom-taskbar placement must sit above the work-area edge with DPI-scaled glow height and carry the target-monitor DPI scale.");
+var negativePlacement = AuroraGlowPlacement.Calculate(
+    -1920, -100, 0, 980, -1920, -100, 0, 940, 1.0, 80, 0.5);
+Require(negativePlacement.Edge == AuroraGlowEdge.Bottom && Near(negativePlacement.Rect.Left, -1920)
+    && Near(negativePlacement.Rect.Bottom, 940),
+    "Negative monitor origins must place the ambient band on the correct monitor.");
+var topPlacement = AuroraGlowPlacement.Calculate(0, 0, 1920, 1080, 0, 40, 1920, 1080, 1.0, 80, 0.5);
+Require(topPlacement.Edge == AuroraGlowEdge.Top && Near(topPlacement.Rect.Top, 40) && Near(topPlacement.Rect.Height, 80),
+    "Top-taskbar placement must stay adjacent to the taskbar edge.");
+var leftPlacement = AuroraGlowPlacement.Calculate(0, 0, 1920, 1080, 60, 0, 1920, 1080, 1.0, 80, 0.5);
+Require(leftPlacement.Edge == AuroraGlowEdge.Left && Near(leftPlacement.Rect.Width, 80) && Near(leftPlacement.Rect.Left, 60),
+    "Left-taskbar placement must use a side band in the work area.");
+var rightPlacement = AuroraGlowPlacement.Calculate(0, 0, 1920, 1080, 0, 0, 1860, 1080, 1.0, 80, 0.5);
+Require(rightPlacement.Edge == AuroraGlowEdge.Right && Near(rightPlacement.Rect.Right, 1860) && Near(rightPlacement.Rect.Width, 80),
+    "Right-taskbar placement must sit adjacent to the right taskbar.");
+var autoHidePlacement = AuroraGlowPlacement.Calculate(0, 0, 1920, 1080, 0, 0, 1920, 1080, 1.0, 80, 0.5);
+Require(autoHidePlacement.Edge == AuroraGlowEdge.Bottom && Near(autoHidePlacement.Rect.Bottom, 1080),
+    "Auto-hide/no-inset work areas must fall back to the bottom edge.");
+
+Require(AuroraMorphMath.MeltScaleX(1.5) > AuroraMorphMath.MeltScaleX(0.5)
+    && AuroraMorphMath.MeltScaleY(1.5) < AuroraMorphMath.MeltScaleY(0.5)
+    && Math.Abs(AuroraMorphMath.MeltSkewDegrees(1.5)) > Math.Abs(AuroraMorphMath.MeltSkewDegrees(0.5))
+    && AuroraMorphMath.MeltTranslateDip(160, 1.5) > AuroraMorphMath.MeltTranslateDip(160, 0.5),
+    "Morph intensity must increase deformation within bounded targets.");
+foreach (var intensity in new[] { 0.5, 1.0, 1.5 })
+{
+    Require(AuroraMorphMath.MeltScaleX(intensity) is >= 1.08 and <= 1.24
+        && AuroraMorphMath.MeltScaleY(intensity) is >= 0.30 and <= 0.56
+        && Math.Abs(AuroraMorphMath.MeltSkewDegrees(intensity)) <= 8
+        && AuroraMorphMath.MeltTranslateDip(160, intensity) <= 28
+        && AuroraMorphMath.DissolveTranslateDip(160) <= 22,
+        $"Morph/Dissolve deformation must stay subtle at intensity {intensity}.");
+}
+foreach (var count in new[] { 1, 4, 6, 20 })
+{
+    var blobs = AuroraMorphMath.LiquidBlobs(count);
+    Require(blobs.Count == Math.Clamp(count, 3, 9)
+        && blobs.All(blob => blob.CenterXFraction is >= 0 and <= 1 && blob.DelayFraction is >= 0 and <= 1),
+        "Liquid blob layout must be deterministic and bounded.");
+}
+Require(AuroraLaunchMath.EffectiveKind(DockLaunchAnimationKind.AuroraLiquidMorph, true) == DockLaunchAnimationKind.AuroraLiquidMorph
+    && AuroraLaunchMath.EffectiveKind(DockLaunchAnimationKind.AuroraLiquidMorph, false) == DockLaunchAnimationKind.AuroraDissolve
+    && AuroraLaunchMath.EffectiveKind(DockLaunchAnimationKind.AuroraDissolve, true) == DockLaunchAnimationKind.AuroraDissolve,
+    "Liquid Morph may fall back to Dissolve only when GPU rendering is unavailable.");
+Require(AuroraLaunchMath.SupportsLiquidMorphTier(2) && !AuroraLaunchMath.SupportsLiquidMorphTier(1)
+    && !AuroraLaunchMath.SupportsLiquidMorphTier(0),
+    "Only full WPF hardware acceleration should claim reliable Liquid Morph rendering.");
+
+Require(GameWindowDetection.IsCandidate(true, false, false, "UnityWndClass")
+    && !GameWindowDetection.IsCandidate(false, false, false, "UnityWndClass")
+    && !GameWindowDetection.IsCandidate(true, false, true, "UnityWndClass")
+    && !GameWindowDetection.IsCandidate(true, true, false, "UnityWndClass")
+    && !GameWindowDetection.IsCandidate(true, false, false, "Shell_TrayWnd")
+    && !GameWindowDetection.IsCandidate(true, false, false, "GameShelfAurora"),
+    "Only fullscreen application windows can end Aurora early.");
+var baselineFingerprint = new GameWindowFingerprint(4242, 0, 0, 1920, 1080);
+Require(!GameWindowDetection.IsNewFromBaseline(baselineFingerprint, baselineFingerprint)
+    && GameWindowDetection.IsNewFromBaseline(null, baselineFingerprint)
+    && GameWindowDetection.IsNewFromBaseline(baselineFingerprint, baselineFingerprint with { ProcessId = 7777 })
+    && GameWindowDetection.IsNewFromBaseline(baselineFingerprint, baselineFingerprint with { Left = 1920 })
+    && GameWindowDetection.IsNewFromBaseline(baselineFingerprint, baselineFingerprint with { Width = 1280 }),
+    "A baseline handle counts as new when its process or rounded bounds differ (HWND reuse), and identical otherwise.");
 
 Console.WriteLine($"Dock smoke checks passed: {checks} assertions.");
 

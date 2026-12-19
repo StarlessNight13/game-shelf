@@ -2,11 +2,14 @@ using System.IO;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using GameShelf.App.Background;
 using GameShelf.App.Hosting;
 using GameShelf.App.Presentation;
+using GameShelf.App.Presentation.LaunchAnimations;
 using GameShelf.App.Settings;
 using GameShelf.App.Updates;
 using GameShelf.Core.Catalog;
@@ -31,6 +34,7 @@ internal static class Program
                 await StorageAsync(root);
                 ProjectionAndPlacement();
                 DockPreviewLayoutContracts();
+                DockLaunchAnimationPreviewContracts();
                 DockBackgroundSwatchContracts();
                 await CoordinatorAsync(root);
                 await DockSettingsAsync(root);
@@ -211,6 +215,156 @@ internal static class Program
             "Dock illustration must clamp out-of-range values to the supported settings bounds.");
     }
 
+    private static void DockLaunchAnimationPreviewContracts()
+    {
+        var preview = new DockSettingsPreview();
+        preview.ReducedMotionOverrideForTesting = false;
+        var ripple = new DockLaunchAnimationSpec
+        {
+            Kind = DockLaunchAnimationKind.Ripple, Speed = 1.5, Intensity = 1.2, ColorHex = "#112233"
+        };
+        Check(preview.PlayLaunchAnimationPreview(ripple)
+            && preview.LaunchAnimationPlayCount == 1 && preview.ActiveLaunchAnimationCount == 1
+            && preview.ActiveLaunchAnimationKind == DockLaunchAnimationKind.Ripple
+            && preview.LaunchAnimationSpec == DockLaunchAnimationSpec.Normalize(ripple),
+            "The highlighted preview icon did not play the shared Ripple preview spec.");
+        // Behind-layer support: stage order is back overlay, content, front
+        // overlay, and the engine's behind effects target the back overlay.
+        Check(preview.StageForTesting.Children.Count == 3
+            && ReferenceEquals(preview.StageForTesting.Children[0], preview.BehindOverlayForTesting)
+            && preview.BehindOverlayForTesting.IsHitTestVisible == false,
+            "The preview stage must start with the behind-icon overlay layer (before content and front overlay).");
+        Check(preview.ReplayLaunchAnimationPreview() && preview.LaunchAnimationPlayCount == 2
+            && preview.ActiveLaunchAnimationCount == 1,
+            "Replaying the preview did not restart exactly one animation.");
+        preview.CancelLaunchAnimationPreview();
+        Check(preview.ActiveLaunchAnimationCount == 0,
+            "Cancelling the preview left an animation active.");
+        Check(!preview.PlayLaunchAnimationPreview(new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.None })
+            && preview.LaunchAnimationPlayCount == 2 && preview.ActiveLaunchAnimationCount == 0,
+            "The None preview must be a no-op that still cancels any running preview.");
+        // Spotlight dims the other four icons and restores them on cancel.
+        Check(preview.PlayLaunchAnimationPreview(new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.Spotlight, ColorHex = "#445566" })
+            && preview.IsSpotlightDimmed && preview.SpotlightDimCount >= 1,
+            "A Spotlight preview did not dim the neighbouring preview icons.");
+        preview.CancelLaunchAnimationPreview();
+        Check(!preview.IsSpotlightDimmed && preview.ActiveLaunchAnimationCount == 0,
+            "Cancelling a Spotlight preview did not restore the neighbouring icons.");
+        // Reduced motion suppresses playback entirely.
+        preview.ReducedMotionOverrideForTesting = true;
+        var before = preview.LaunchAnimationPlayCount;
+        Check(!preview.PlayLaunchAnimationPreview(ripple) && preview.LaunchAnimationPlayCount == before
+            && preview.ActiveLaunchAnimationCount == 0,
+            "Reduced motion must suppress launch-animation preview playback.");
+        preview.ReducedMotionOverrideForTesting = false;
+        Check(preview.PlayLaunchAnimationPreview(ripple) && preview.ActiveLaunchAnimationCount == 1,
+            "Preview did not resume after reduced motion turned off.");
+        preview.CancelLaunchAnimationPreview();
+        // Aurora variants share the embedded ambient layer and clean up on cancel.
+        var auroraPreview = new DockLaunchAnimationSpec
+        {
+            Kind = DockLaunchAnimationKind.AuroraLiquidMorph,
+            AuroraColorMode = DockAuroraColorMode.CustomColors,
+            AuroraBrightness = 1.2, AuroraGlowHeight = 96,
+            AuroraColorMovement = DockAuroraColorMovement.Breathing,
+            AuroraCustomColor1Hex = "#112233", AuroraCustomColor2Hex = "#445566", AuroraCustomColor3Hex = "#778899",
+            AuroraMorphIntensity = 1.25
+        };
+        Check(preview.PlayLaunchAnimationPreview(auroraPreview)
+            && preview.ActiveLaunchAnimationKind == DockLaunchAnimationKind.AuroraLiquidMorph
+            && preview.LaunchAnimationSpec.AuroraMorphIntensity == 1.25
+            && preview.ActiveAmbientLayerCount == 1 && preview.IsAuroraAmbientActive
+            && preview.PreviewSceneForTesting.RenderTransform is TransformGroup { Children.Count: 3 }
+            && preview.PreviewEffectOverlayForTesting.Children.OfType<AuroraLiquidOverlay>().Count() == 1,
+            "Aurora Liquid Morph preview did not start the shared ambient layer, liquid overlay and scene transform.");
+        preview.CancelLaunchAnimationPreview();
+        Check(preview.ActiveLaunchAnimationCount == 0 && preview.ActiveAmbientLayerCount == 0
+            && !preview.IsAuroraAmbientActive && preview.IsPreviewSceneRestored
+            && preview.PreviewEffectOverlayForTesting.Children.OfType<AuroraLiquidOverlay>().Count() == 0,
+            "Cancelling an Aurora preview must remove ambient light, overlays, clocks and scene transforms.");
+        Check(preview.PlayLaunchAnimationPreview(preview.LaunchAnimationSpec with { Kind = DockLaunchAnimationKind.AuroraDissolve })
+            && preview.ActiveLaunchAnimationKind == DockLaunchAnimationKind.AuroraDissolve
+            && preview.ActiveAmbientLayerCount == 1 && preview.IsAuroraAmbientActive,
+            "Aurora Dissolve preview must share the same embedded ambient renderer.");
+        preview.CancelLaunchAnimationPreview();
+        Check(preview.ActiveAmbientLayerCount == 0 && preview.IsPreviewSceneRestored,
+            "Dissolve preview cancellation must restore the preview scene.");
+        // Game icon colors preview must derive its palette from the representative
+        // preview tint (the highlighted icon has no GameCasePresentation tint).
+        var previewTintParsed = DockLaunchRgba.TryParse(preview.PreviewAuroraTintHexForTesting!, out var previewTint);
+        Check(preview.PreviewAuroraTintHexForTesting == DockSettingsPreview.PreviewAuroraGameTintHex
+            && previewTintParsed,
+            "The preview environment must carry a representative Aurora game tint.");
+        var tintedSpec = auroraPreview with
+        {
+            Kind = DockLaunchAnimationKind.AuroraLiquidMorph,
+            AuroraColorMode = DockAuroraColorMode.GameIconColors,
+            AuroraBrightness = 1, AuroraGlowHeight = 80,
+            AuroraColorMovement = DockAuroraColorMovement.Static
+        };
+        Check(preview.PlayLaunchAnimationPreview(tintedSpec)
+            && preview.ActiveAmbientLayerCount == 1 && preview.IsAuroraAmbientActive,
+            "Game-icon-colors Aurora preview must start its ambient layer.");
+        var expectedPalette = AuroraPaletteResolver.HueVariants(previewTint);
+        Check(preview.LastAuroraGameTintHexForTesting == DockSettingsPreview.PreviewAuroraGameTintHex
+            && preview.LastAuroraPaletteForTesting is not null
+            && preview.LastAuroraPaletteForTesting!.SequenceEqual(expectedPalette)
+            && !preview.LastAuroraPaletteForTesting!.SequenceEqual(AuroraPaletteResolver.RgbDefault),
+            "Game-icon-colors preview palette must derive from the preview tint instead of the RGB default.");
+        preview.CancelLaunchAnimationPreview();
+        Check(preview.ActiveAmbientLayerCount == 0 && preview.IsPreviewSceneRestored,
+            "Cancelling the tinted Aurora preview must restore the scene.");
+        // Reduced motion mid-Aurora preview cancels the ambient layer and restores the scene.
+        Check(preview.PlayLaunchAnimationPreview(auroraPreview)
+            && preview.ActiveAmbientLayerCount == 1 && preview.IsAuroraAmbientActive,
+            "Aurora preview restart must restore its ambient layer before the reduced-motion check.");
+        preview.ReducedMotionOverrideForTesting = true;
+        Check(preview.ActiveLaunchAnimationCount == 0 && preview.ActiveAmbientLayerCount == 0
+            && !preview.IsAuroraAmbientActive && preview.IsPreviewSceneRestored
+            && preview.PreviewEffectOverlayForTesting.Children.OfType<AuroraLiquidOverlay>().Count() == 0,
+            "Reduced motion mid-Aurora preview must cancel the ambient layer and restore the scene.");
+        preview.ReducedMotionOverrideForTesting = false;
+        // Natural completion path: graceful fade, then deterministic fade finish.
+        Check(preview.PlayLaunchAnimationPreview(preview.LaunchAnimationSpec with { Kind = DockLaunchAnimationKind.AuroraDissolve })
+            && preview.ActiveAmbientLayerCount == 1,
+            "Dissolve preview must restart before the natural-completion check.");
+        Check(preview.CompleteLaunchAnimationPreviewForTesting() && preview.AuroraSceneForTesting.IsFading,
+            "Aurora preview completion must begin the shared fade rather than snapping off.");
+        preview.AuroraSceneForTesting.ForceFinishFadeForTesting();
+        Check(preview.ActiveLaunchAnimationCount == 0 && preview.ActiveAmbientLayerCount == 0
+            && !preview.IsAuroraAmbientActive && preview.IsPreviewSceneRestored
+            && preview.PreviewEffectOverlayForTesting.Children.OfType<AuroraLiquidOverlay>().Count() == 0,
+            "Natural Aurora preview completion must remove ambient light, overlays and scene transforms.");
+        // Unload mid-Aurora cleans up ambient layer, overlays and scene.
+        Check(preview.PlayLaunchAnimationPreview(auroraPreview)
+            && preview.ActiveAmbientLayerCount == 1 && preview.IsAuroraAmbientActive,
+            "Aurora preview must restart before the unload check.");
+        preview.HandlePreviewUnloaded();
+        Check(preview.ActiveLaunchAnimationCount == 0 && preview.ActiveAmbientLayerCount == 0
+            && !preview.IsAuroraAmbientActive && preview.IsPreviewSceneRestored
+            && preview.PreviewEffectOverlayForTesting.Children.OfType<AuroraLiquidOverlay>().Count() == 0,
+            "Unloading mid-Aurora preview must cancel ambient light, overlays and scene transforms.");
+        preview.DockSettingsPreview_Loaded(preview, new RoutedEventArgs());
+        // Unload cancels and unregisters.
+        preview.HandlePreviewUnloaded();
+        Check(preview.ActiveLaunchAnimationCount == 0 && !preview.IsLaunchAnimationActive,
+            "Unloading the preview did not cancel its animation.");
+        preview.DockSettingsPreview_Loaded(preview, new RoutedEventArgs());
+        Check(preview.PlayLaunchAnimationPreview(ripple),
+            "Preview did not play again after being reloaded.");
+        preview.CancelLaunchAnimationPreview();
+        // Connected/Separated and data updates keep working, and the engine
+        // always receives a clamped base size (never the magnified size).
+        preview.Connected = true;
+        preview.Update(new UserSettings { DockStyle = DockStyle.Connected, DockIconSize = 64 });
+        Check(preview.Connected && preview.LaunchAnimationBaseSize == 64,
+            "The Connected preview update lost its style or base size.");
+        preview.Update(new UserSettings { DockStyle = DockStyle.Separate, DockIconSize = 999 });
+        Check(!preview.Connected && preview.LaunchAnimationBaseSize == 64,
+            "The Separated preview update must clamp the base size to the engine range.");
+        preview.CancelLaunchAnimationPreview();
+    }
+
     private static void DockBackgroundSwatchContracts()
     {
         // Tag-based selection must not depend on item order matching the enum.
@@ -240,8 +394,9 @@ internal static class Program
             && DockAppearance.ResolveBackground(new DockBackgroundSpec(
                 DockBackgroundKind.CustomAcrylic, "#101214", 0.72, "#80112233", 0.5, 0.5)) is not null,
             "Core validation and the resolver must keep accepting #AARRGGBB from external/legacy JSON.");
-        // The Settings read path drops typed alpha so the sliders are the sole
-        // transparency control; invalid text still falls back for validation.
+        // NormalizeHexColor normalizes color text to #RRGGBB (dropping alpha);
+        // the Settings window preserves untouched externally stored #AARRGGBB
+        // and normalizes edited fields via the same helper.
         Check(DockBackgroundSettingsHelper.NormalizeHexColor("#80112233", "#101214") == "#112233"
             && DockBackgroundSettingsHelper.NormalizeHexColor("  #aabbcc ", "#101214") == "#AABBCC"
             && DockBackgroundSettingsHelper.NormalizeHexColor("not-a-color", "#80112233") == "#112233"
@@ -329,7 +484,19 @@ internal static class Program
             DockBackgroundCustomTintOpacity = 0.44,
             DockBackgroundCustomLuminosity = 0.37,
             DockShadow = true,
-            DockShadowOpacity = 0.35
+            DockShadowOpacity = 0.35,
+            DockLaunchAnimation = DockLaunchAnimationKind.Ripple,
+            DockLaunchAnimationSpeed = 1.25,
+            DockLaunchAnimationIntensity = 1.1,
+            DockLaunchAnimationColor = "#224466",
+            DockAuroraColorMode = DockAuroraColorMode.GameIconColors,
+            DockAuroraBrightness = 1.15,
+            DockAuroraGlowHeight = 92,
+            DockAuroraColorMovement = DockAuroraColorMovement.Breathing,
+            DockAuroraCustomColor1 = "#102030",
+            DockAuroraCustomColor2 = "#405060",
+            DockAuroraCustomColor3 = "#708090",
+            DockAuroraMorphIntensity = 1.25
         };
         await session.SaveAsync(original, updateStartup: false);
         var reloaded = (await new JsonSettingsStore(path).LoadAsync()).Settings;
@@ -338,8 +505,20 @@ internal static class Program
             && reloaded.DockBackgroundCustomColor == "#203040" && Math.Abs(reloaded.DockBackgroundCustomOpacity - 0.66) < 0.0001
             && reloaded.DockBackgroundCustomTintColor == "#A0B0C0" && Math.Abs(reloaded.DockBackgroundCustomTintOpacity - 0.44) < 0.0001
             && Math.Abs(reloaded.DockBackgroundCustomLuminosity - 0.37) < 0.0001
-            && reloaded.DockShadow && Math.Abs(reloaded.DockShadowOpacity - 0.35) < 0.0001,
-            "Restart lost independent Dock preferences.");
+            && reloaded.DockShadow && Math.Abs(reloaded.DockShadowOpacity - 0.35) < 0.0001
+            && reloaded.DockLaunchAnimation == DockLaunchAnimationKind.Ripple
+            && Math.Abs(reloaded.DockLaunchAnimationSpeed - 1.25) < 0.0001
+            && Math.Abs(reloaded.DockLaunchAnimationIntensity - 1.1) < 0.0001
+            && reloaded.DockLaunchAnimationColor == "#224466"
+            && reloaded.DockAuroraColorMode == DockAuroraColorMode.GameIconColors
+            && reloaded.DockAuroraColorMovement == DockAuroraColorMovement.Breathing
+            && Math.Abs(reloaded.DockAuroraBrightness - 1.15) < 0.0001
+            && Math.Abs(reloaded.DockAuroraGlowHeight - 92) < 0.0001
+            && Math.Abs(reloaded.DockAuroraMorphIntensity - 1.25) < 0.0001
+            && reloaded.DockAuroraCustomColor1 == "#102030"
+            && reloaded.DockAuroraCustomColor2 == "#405060"
+            && reloaded.DockAuroraCustomColor3 == "#708090",
+            "Restart lost independent Dock/Aurora preferences.");
         Check(reloaded.HorizontalPosition == 0.3 && reloaded.BottomOffset == 40
             && reloaded.BubbleHorizontalPosition == 0.2 && reloaded.BubbleVerticalPosition == 0.8,
             "Dock preferences disturbed Shelf or Bubble placement.");
@@ -351,7 +530,14 @@ internal static class Program
             DockBackground = DockBackgroundKind.MicaAlt, DockBackgroundCustomColor = "#334455",
             DockBackgroundCustomOpacity = 0.55, DockBackgroundCustomTintColor = "#667788",
             DockBackgroundCustomTintOpacity = 0.81, DockBackgroundCustomLuminosity = 0.25,
-            DockShadow = false, DockShadowOpacity = 0.8
+            DockShadow = false, DockShadowOpacity = 0.8,
+            DockLaunchAnimation = DockLaunchAnimationKind.AuroraDissolve, DockLaunchAnimationSpeed = 0.75,
+            DockLaunchAnimationIntensity = 1.4, DockLaunchAnimationColor = "#778899",
+            DockAuroraColorMode = DockAuroraColorMode.CustomColors,
+            DockAuroraBrightness = 0.8, DockAuroraGlowHeight = 120,
+            DockAuroraColorMovement = DockAuroraColorMovement.Flowing,
+            DockAuroraCustomColor1 = "#112233", DockAuroraCustomColor2 = "#445566", DockAuroraCustomColor3 = "#778899",
+            DockAuroraMorphIntensity = 0.9
         };
         session.Preview(draft);
         Check(session.Current.DockIconSize == 64 && session.Current.DockHorizontalPosition == 1
@@ -361,10 +547,23 @@ internal static class Program
             && session.Current.DockBackgroundCustomTintColor == "#667788" && Math.Abs(session.Current.DockBackgroundCustomTintOpacity - 0.81) < 0.0001
             && Math.Abs(session.Current.DockBackgroundCustomLuminosity - 0.25) < 0.0001
             && !session.Current.DockShadow && Math.Abs(session.Current.DockShadowOpacity - 0.8) < 0.0001
+            && session.Current.DockLaunchAnimation == DockLaunchAnimationKind.AuroraDissolve
+            && Math.Abs(session.Current.DockLaunchAnimationSpeed - 0.75) < 0.0001
+            && Math.Abs(session.Current.DockLaunchAnimationIntensity - 1.4) < 0.0001
+            && session.Current.DockLaunchAnimationColor == "#778899"
+            && session.Current.DockAuroraColorMode == DockAuroraColorMode.CustomColors
+            && session.Current.DockAuroraColorMovement == DockAuroraColorMovement.Flowing
+            && Math.Abs(session.Current.DockAuroraBrightness - 0.8) < 0.0001
+            && Math.Abs(session.Current.DockAuroraGlowHeight - 120) < 0.0001
+            && Math.Abs(session.Current.DockAuroraMorphIntensity - 0.9) < 0.0001
+            && session.Current.DockAuroraCustomColor1 == "#112233"
+            && session.Current.DockAuroraCustomColor2 == "#445566"
+            && session.Current.DockAuroraCustomColor3 == "#778899"
             && session.Current.HorizontalPosition == 0.3 && session.Current.BottomOffset == 40
             && session.Current.BubbleHorizontalPosition == 0.2 && session.Current.BubbleVerticalPosition == 0.8,
-            "A Dock draft changed Shelf or Bubble placement.");
-        Check((await new JsonSettingsStore(path).LoadAsync()).Settings.DockIconSize == 48,
+            "A Dock draft changed Shelf or Bubble placement or lost Aurora fields.");
+        Check((await new JsonSettingsStore(path).LoadAsync()).Settings.DockIconSize == 48
+            && (await new JsonSettingsStore(path).LoadAsync()).Settings.DockLaunchAnimationColor == "#224466",
             "Apply leaked Dock preferences to the settings file.");
         session.RollbackPreview();
         Check(!session.IsPreviewing && session.Current.DockIconSize == 48
@@ -373,7 +572,17 @@ internal static class Program
             && session.Current.DockBackgroundCustomColor == "#203040" && session.Current.DockBackgroundCustomTintColor == "#A0B0C0"
             && Math.Abs(session.Current.DockBackgroundCustomLuminosity - 0.37) < 0.0001
             && session.Current.DockShadow
-            && Math.Abs(session.Current.DockShadowOpacity - 0.35) < 0.0001,
+            && Math.Abs(session.Current.DockShadowOpacity - 0.35) < 0.0001
+            && session.Current.DockLaunchAnimation == DockLaunchAnimationKind.Ripple
+            && Math.Abs(session.Current.DockLaunchAnimationSpeed - 1.25) < 0.0001
+            && Math.Abs(session.Current.DockLaunchAnimationIntensity - 1.1) < 0.0001
+            && session.Current.DockLaunchAnimationColor == "#224466"
+            && session.Current.DockAuroraColorMode == DockAuroraColorMode.GameIconColors
+            && Math.Abs(session.Current.DockAuroraBrightness - 1.15) < 0.0001
+            && Math.Abs(session.Current.DockAuroraGlowHeight - 92) < 0.0001
+            && session.Current.DockAuroraColorMovement == DockAuroraColorMovement.Breathing
+            && Math.Abs(session.Current.DockAuroraMorphIntensity - 1.25) < 0.0001
+            && session.Current.DockAuroraCustomColor1 == "#102030",
             "Cancel lost the saved Dock preferences.");
 
         await CheckDockEditorAsync(session, original);
@@ -389,6 +598,16 @@ internal static class Program
             && Math.Abs(afterEditor.DockBackgroundCustomLuminosity - original.DockBackgroundCustomLuminosity) < 0.0001
             && afterEditor.DockShadow == original.DockShadow
             && Math.Abs(afterEditor.DockShadowOpacity - original.DockShadowOpacity) < 0.0001
+            && afterEditor.DockLaunchAnimation == original.DockLaunchAnimation
+            && Math.Abs(afterEditor.DockLaunchAnimationSpeed - original.DockLaunchAnimationSpeed) < 0.0001
+            && Math.Abs(afterEditor.DockLaunchAnimationIntensity - original.DockLaunchAnimationIntensity) < 0.0001
+            && afterEditor.DockLaunchAnimationColor == original.DockLaunchAnimationColor
+            && afterEditor.DockAuroraColorMode == original.DockAuroraColorMode
+            && Math.Abs(afterEditor.DockAuroraBrightness - original.DockAuroraBrightness) < 0.0001
+            && Math.Abs(afterEditor.DockAuroraGlowHeight - original.DockAuroraGlowHeight) < 0.0001
+            && afterEditor.DockAuroraColorMovement == original.DockAuroraColorMovement
+            && afterEditor.DockAuroraCustomColor1 == original.DockAuroraCustomColor1
+            && Math.Abs(afterEditor.DockAuroraMorphIntensity - original.DockAuroraMorphIntensity) < 0.0001
             && afterEditor.HorizontalPosition == original.HorizontalPosition
             && afterEditor.BottomOffset == original.BottomOffset,
             "The Dock editor's Apply and close changed persisted preferences.");
@@ -400,7 +619,14 @@ internal static class Program
             DockBackground = DockBackgroundKind.Transparent, DockBackgroundCustomColor = "#445566",
             DockBackgroundCustomOpacity = 0.55, DockBackgroundCustomTintColor = "#778899",
             DockBackgroundCustomTintOpacity = 0.33, DockBackgroundCustomLuminosity = 0.9,
-            DockShadow = true, DockShadowOpacity = 0.65
+            DockShadow = true, DockShadowOpacity = 0.65,
+            DockLaunchAnimation = DockLaunchAnimationKind.AuroraDissolve, DockLaunchAnimationSpeed = 1.8,
+            DockLaunchAnimationIntensity = 0.6, DockLaunchAnimationColor = "#AABBCC",
+            DockAuroraColorMode = DockAuroraColorMode.CustomColors,
+            DockAuroraBrightness = 1.35, DockAuroraGlowHeight = 108,
+            DockAuroraColorMovement = DockAuroraColorMovement.Static,
+            DockAuroraCustomColor1 = "#123456", DockAuroraCustomColor2 = "#234567", DockAuroraCustomColor3 = "#345678",
+            DockAuroraMorphIntensity = 1.4
         };
         session.Preview(savedDraft);
         await session.SavePreviewAsync(savedDraft, updateStartup: false);
@@ -410,15 +636,123 @@ internal static class Program
             && Math.Abs(saved.DockBackgroundCustomOpacity - 0.55) < 0.0001 && saved.DockBackgroundCustomTintColor == "#778899"
             && Math.Abs(saved.DockBackgroundCustomTintOpacity - 0.33) < 0.0001 && Math.Abs(saved.DockBackgroundCustomLuminosity - 0.9) < 0.0001
             && saved.DockShadow && Math.Abs(saved.DockShadowOpacity - 0.65) < 0.0001
+            && saved.DockLaunchAnimation == DockLaunchAnimationKind.AuroraDissolve
+            && Math.Abs(saved.DockLaunchAnimationSpeed - 1.8) < 0.0001
+            && Math.Abs(saved.DockLaunchAnimationIntensity - 0.6) < 0.0001
+            && saved.DockLaunchAnimationColor == "#AABBCC"
+            && saved.DockAuroraColorMode == DockAuroraColorMode.CustomColors
+            && saved.DockAuroraColorMovement == DockAuroraColorMovement.Static
+            && Math.Abs(saved.DockAuroraBrightness - 1.35) < 0.0001
+            && Math.Abs(saved.DockAuroraGlowHeight - 108) < 0.0001
+            && Math.Abs(saved.DockAuroraMorphIntensity - 1.4) < 0.0001
+            && saved.DockAuroraCustomColor1 == "#123456"
+            && saved.DockAuroraCustomColor2 == "#234567"
+            && saved.DockAuroraCustomColor3 == "#345678"
             && saved.Layout == LayoutMode.Dock && saved.HorizontalPosition == 0.3 && saved.BottomOffset == 40,
             "Save and restart lost the Dock layout/preferences or changed Shelf placement.");
         Check(startup.Writes == 0, "Dock preferences changed Windows startup.");
+        await CheckDockColorAlphaPreservationAsync(root);
+    }
+
+    private static async Task CheckDockColorAlphaPreservationAsync(string root)
+    {
+        var path = Path.Combine(root, "dock-alpha.json");
+        var startup = new FixtureStartup();
+        var session = new SettingsSession(new JsonSettingsStore(path), startup);
+        await session.LoadAsync();
+        var saved = session.Current with
+        {
+            Layout = LayoutMode.Dock,
+            DockBackground = DockBackgroundKind.CustomColor,
+            DockBackgroundCustomColor = "#80203040",
+            DockBackgroundCustomOpacity = 0.61,
+            DockBackgroundCustomTintColor = "#40A0B0C0",
+            DockBackgroundCustomTintOpacity = 0.42,
+            DockBackgroundCustomLuminosity = 0.37,
+            DockLaunchAnimation = DockLaunchAnimationKind.Ripple,
+            DockLaunchAnimationColor = "#80224466",
+            DockAuroraColorMode = DockAuroraColorMode.CustomColors,
+            DockAuroraCustomColor1 = "#80102030",
+            DockAuroraCustomColor2 = "#40405060",
+            DockAuroraCustomColor3 = "#C0708090"
+        };
+        await session.SaveAsync(saved, updateStartup: false);
+        var reloaded = (await new JsonSettingsStore(path).LoadAsync()).Settings;
+        Check(reloaded.DockBackgroundCustomColor == "#80203040"
+            && reloaded.DockBackgroundCustomTintColor == "#40A0B0C0"
+            && reloaded.DockLaunchAnimationColor == "#80224466"
+            && reloaded.DockAuroraCustomColor1 == "#80102030"
+            && reloaded.DockAuroraCustomColor2 == "#40405060"
+            && reloaded.DockAuroraCustomColor3 == "#C0708090",
+            "External #AARRGGBB Dock colors were not preserved by storage.");
+
+        var applications = 0;
+        var editor = new SettingsWindow(session, [],
+            [new("fixture-monitor", new Rect(0, 0, 1920, 1080), new Rect(0, 0, 1920, 1040), true)],
+            () => { applications++; return Task.CompletedTask; });
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        editor.Closed += (_, _) => closed.TrySetResult();
+        try
+        {
+            var customColor = (TextBox)editor.FindName("DockBackgroundCustomColor");
+            var tintColor = (TextBox)editor.FindName("DockBackgroundCustomTintColor");
+            var launchColor = (TextBox)editor.FindName("DockLaunchAnimationColor");
+            var auroraColor1 = (TextBox)editor.FindName("DockAuroraCustomColor1");
+            var auroraColor2 = (TextBox)editor.FindName("DockAuroraCustomColor2");
+            var auroraColor3 = (TextBox)editor.FindName("DockAuroraCustomColor3");
+            Check(customColor.Text == saved.DockBackgroundCustomColor
+                && tintColor.Text == saved.DockBackgroundCustomTintColor
+                && launchColor.Text == saved.DockLaunchAnimationColor
+                && auroraColor1.Text == saved.DockAuroraCustomColor1
+                && auroraColor2.Text == saved.DockAuroraCustomColor2
+                && auroraColor3.Text == saved.DockAuroraCustomColor3,
+                "Untouched externally stored Dock colors must keep their alpha in the settings fields.");
+            ((Slider)editor.FindName("DockIconSizeSlider")).Value = 52;
+            ((Button)editor.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var untouched = session.Current;
+            Check(applications == 1 && untouched.DockIconSize == 52
+                && untouched.DockBackgroundCustomColor == saved.DockBackgroundCustomColor
+                && untouched.DockBackgroundCustomTintColor == saved.DockBackgroundCustomTintColor
+                && untouched.DockLaunchAnimationColor == saved.DockLaunchAnimationColor
+                && untouched.DockAuroraCustomColor1 == saved.DockAuroraCustomColor1
+                && untouched.DockAuroraCustomColor2 == saved.DockAuroraCustomColor2
+                && untouched.DockAuroraCustomColor3 == saved.DockAuroraCustomColor3,
+                "Ordinary Apply changed untouched externally stored Dock color alpha values.");
+            customColor.Text = "#80AABBCC";
+            launchColor.Text = "#40112233";
+            auroraColor1.Text = "#30DDEEFF";
+            ((Slider)editor.FindName("DockBottomOffsetSlider")).Value = 21;
+            ((Button)editor.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var edited = session.Current;
+            Check(applications == 2 && edited.DockIconSize == 52 && edited.DockBottomOffset == 21
+                && edited.DockBackgroundCustomColor == "#AABBCC"
+                && edited.DockLaunchAnimationColor == "#112233"
+                && edited.DockAuroraCustomColor1 == "#DDEEFF"
+                && edited.DockBackgroundCustomTintColor == saved.DockBackgroundCustomTintColor
+                && edited.DockAuroraCustomColor2 == saved.DockAuroraCustomColor2
+                && edited.DockAuroraCustomColor3 == saved.DockAuroraCustomColor3,
+                "Edited Dock colors must normalize to #RRGGBB while untouched fields keep external alpha.");
+            Check((await new JsonSettingsStore(path).LoadAsync()).Settings.DockBackgroundCustomColor == "#80203040",
+                "Apply wrote preview Dock colors to the settings file.");
+        }
+        finally
+        {
+            editor.Close();
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        Check(applications == 3 && !session.IsPreviewing
+            && session.Current.DockBackgroundCustomColor == saved.DockBackgroundCustomColor
+            && session.Current.DockIconSize == saved.DockIconSize,
+            "Closing the Dock color fixture did not restore the externally stored alpha settings.");
+        Check(startup.Writes == 0, "Dock color preservation checks changed Windows startup.");
     }
 
     private static async Task CheckDockEditorAsync(SettingsSession session, UserSettings saved)
     {
         var applications = 0;
-        var editor = new SettingsWindow(session, [], [], () => { applications++; return Task.CompletedTask; });
+        var editor = new SettingsWindow(session, [],
+            [new("fixture-monitor", new Rect(0, 0, 1920, 1080), new Rect(0, 0, 1920, 1040), true)],
+            () => { applications++; return Task.CompletedTask; });
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         editor.Closed += (_, _) => closed.TrySetResult();
         try
@@ -431,9 +765,41 @@ internal static class Program
             Check(((ListBoxItem)editor.FindName("DockOptionsCategory")).Visibility == Visibility.Visible
                 && ((ListBoxItem)editor.FindName("ShelfOptionsCategory")).Visibility == Visibility.Collapsed,
                 "Dock layout did not reveal Dock options and hide Shelf options.");
+            var shelfMonitors = (ComboBox)editor.FindName("Monitors");
+            var dockMonitors = (ComboBox)editor.FindName("DockMonitors");
+            Check(shelfMonitors.Items.Count == 2 && dockMonitors.Items.Count == 2
+                && shelfMonitors.Items[0].ToString() == "Follow primary display"
+                && dockMonitors.Items[0].ToString() == "Follow primary display"
+                && shelfMonitors.SelectedIndex == 0 && dockMonitors.SelectedIndex == 0,
+                "Dock settings must start with a synced Follow primary display option.");
+            dockMonitors.SelectedIndex = 1;
+            Check(shelfMonitors.SelectedIndex == 1,
+                "A Dock display choice must sync to the Shelf display selector.");
+            shelfMonitors.SelectedIndex = 0;
+            Check(dockMonitors.SelectedIndex == 0,
+                "A Shelf display choice must sync to the Dock display selector.");
+            dockMonitors.SelectedIndex = 1;
+            // Deterministic reduced-motion state before the entry auto-play asserts.
+            editor.SetDockLaunchAnimationReducedMotionForTesting(false);
+            var dockPreviewEarly = (DockSettingsPreview)editor.FindName("DockPreview");
+            var playsBeforeEnter = dockPreviewEarly.LaunchAnimationPlayCount;
             editor.ShowCategory(SettingsCategory.DockOptions);
             Check(((SettingsPage)editor.FindName("DockOptionsPage")).Visibility == Visibility.Visible,
                 "Dock options is not available as its own settings page.");
+            Check(dockPreviewEarly.LaunchAnimationPlayCount == playsBeforeEnter + 1
+                && dockPreviewEarly.IsLaunchAnimationActive
+                && dockPreviewEarly.ActiveLaunchAnimationKind == saved.DockLaunchAnimation,
+                "Entering Dock options must auto-play the selected preview once (saved kind).");
+            editor.ShowCategory(SettingsCategory.DockOptions);
+            Check(dockPreviewEarly.LaunchAnimationPlayCount == playsBeforeEnter + 1,
+                "Re-selecting the already-current Dock options page must not replay the preview.");
+            editor.ShowCategory(SettingsCategory.General);
+            Check(!dockPreviewEarly.IsLaunchAnimationActive && dockPreviewEarly.ActiveLaunchAnimationCount == 0,
+                "Leaving Dock options must cancel the launch animation preview.");
+            editor.ShowCategory(SettingsCategory.DockOptions);
+            Check(dockPreviewEarly.LaunchAnimationPlayCount == playsBeforeEnter + 2
+                && dockPreviewEarly.IsLaunchAnimationActive,
+                "Re-entering Dock options must auto-play the preview exactly once again.");
             var size = (Slider)editor.FindName("DockIconSizeSlider");
             var position = (Slider)editor.FindName("DockHorizontalPositionSlider");
             var offset = (Slider)editor.FindName("DockBottomOffsetSlider");
@@ -449,6 +815,27 @@ internal static class Program
             var shadowSlider = (Slider)editor.FindName("DockShadowSlider");
             var shadowOptions = (StackPanel)editor.FindName("DockShadowOptions");
             var preview = (DockSettingsPreview)editor.FindName("DockPreview");
+            var launchSelector = (ComboBox)editor.FindName("DockLaunchAnimationSelector");
+            var launchDescription = (TextBlock)editor.FindName("DockLaunchAnimationDescription");
+            var launchSpeedOptions = (StackPanel)editor.FindName("DockLaunchAnimationSpeedOptions");
+            var launchIntensityOptions = (StackPanel)editor.FindName("DockLaunchAnimationIntensityOptions");
+            var launchColorOptions = (StackPanel)editor.FindName("DockLaunchAnimationColorOptions");
+            var launchSpeed = (Slider)editor.FindName("DockLaunchAnimationSpeedSlider");
+            var launchIntensity = (Slider)editor.FindName("DockLaunchAnimationIntensitySlider");
+            var launchColor = (TextBox)editor.FindName("DockLaunchAnimationColor");
+            var launchReplay = (Button)editor.FindName("DockLaunchAnimationReplay");
+            var launchReducedNote = (TextBlock)editor.FindName("DockLaunchAnimationReducedMotionNote");
+            var auroraOptions = (StackPanel)editor.FindName("DockLaunchAnimationAuroraOptions");
+            var morphOptions = (StackPanel)editor.FindName("DockLaunchAnimationMorphOptions");
+            var auroraColorMode = (ComboBox)editor.FindName("DockAuroraColorModeSelector");
+            var auroraCustomColors = (StackPanel)editor.FindName("DockAuroraCustomColorsOptions");
+            var auroraColorMovement = (ComboBox)editor.FindName("DockAuroraColorMovementSelector");
+            var auroraBrightness = (Slider)editor.FindName("DockAuroraBrightnessSlider");
+            var auroraGlowHeight = (Slider)editor.FindName("DockAuroraGlowHeightSlider");
+            var auroraMorph = (Slider)editor.FindName("DockAuroraMorphIntensitySlider");
+            var auroraColor1 = (TextBox)editor.FindName("DockAuroraCustomColor1");
+            var auroraColor2 = (TextBox)editor.FindName("DockAuroraCustomColor2");
+            var auroraColor3 = (TextBox)editor.FindName("DockAuroraCustomColor3");
             Check(editor.FindName("DockFrostedGlass") is null,
                 "The retired Dock frosted-glass checkbox must not be offered.");
             Check(backgroundSelector.Items.Count == 8
@@ -494,6 +881,180 @@ internal static class Program
                 && preview.ShadowEnabled == saved.DockShadow
                 && Math.Abs(preview.ShadowOpacity - saved.DockShadowOpacity) < 0.0001,
                 "The Dock illustration did not follow saved preferences.");
+            // Launch Animation selector: populated from the shared catalog in enum order.
+            DockLaunchAnimationCatalog.ValidateComplete();
+            var launchItems = launchSelector.Items.OfType<ComboBoxItem>().ToArray();
+            Check(launchSelector.MinHeight == 32
+                && AutomationProperties.GetName(launchSelector) == "Launch animation"
+                && AutomationProperties.GetName(launchReplay) == "Replay launch animation"
+                && launchItems.Length == DockLaunchAnimationCatalog.All.Count
+                && launchItems.Length == Enum.GetValues<DockLaunchAnimationKind>().Length
+                && launchItems.Select(item => item.Tag).SequenceEqual(Enum.GetNames<DockLaunchAnimationKind>())
+                && launchItems.Select(item => item.Content).SequenceEqual(DockLaunchAnimationCatalog.All.Select(metadata => metadata.DisplayName))
+                && launchItems.Select(item => AutomationProperties.GetName(item)).SequenceEqual(DockLaunchAnimationCatalog.All.Select(metadata => metadata.DisplayName)),
+                "The Launch Animation selector must list every catalog animation in enum order with matching names.");
+            Check(launchSelector.SelectedIndex == (int)saved.DockLaunchAnimation
+                && Math.Abs(launchSpeed.Value - saved.DockLaunchAnimationSpeed) < 0.0001
+                && Math.Abs(launchIntensity.Value - saved.DockLaunchAnimationIntensity) < 0.0001
+                && launchColor.Text == saved.DockLaunchAnimationColor
+                && launchSpeed.Minimum == 0.5 && launchSpeed.Maximum == 2 && Math.Abs(launchSpeed.TickFrequency - 0.05) < 0.0001
+                && launchIntensity.Minimum == 0.5 && launchIntensity.Maximum == 1.5 && Math.Abs(launchIntensity.TickFrequency - 0.05) < 0.0001
+                && AutomationProperties.GetName(launchSpeed) == "Launch animation speed"
+                && AutomationProperties.GetName(launchIntensity) == "Launch animation intensity"
+                && AutomationProperties.GetName(launchColor) == "Launch animation effect color"
+                && auroraColorMode.Items.OfType<ComboBoxItem>().Select(item => item.Content).SequenceEqual(["RGB", "Game icon colors", "System accent", "Custom colors"])
+                && auroraColorMovement.Items.OfType<ComboBoxItem>().Select(item => item.Content).SequenceEqual(["Static", "Flowing", "Breathing"])
+                && (auroraColorMode.SelectedItem as ComboBoxItem)?.Tag as string == saved.DockAuroraColorMode.ToString()
+                && (auroraColorMovement.SelectedItem as ComboBoxItem)?.Tag as string == saved.DockAuroraColorMovement.ToString()
+                && Math.Abs(auroraBrightness.Value - saved.DockAuroraBrightness) < 0.0001
+                && Math.Abs(auroraGlowHeight.Value - saved.DockAuroraGlowHeight) < 0.0001
+                && Math.Abs(auroraMorph.Value - saved.DockAuroraMorphIntensity) < 0.0001
+                && auroraColor1.Text == saved.DockAuroraCustomColor1
+                && auroraColor2.Text == saved.DockAuroraCustomColor2
+                && auroraColor3.Text == saved.DockAuroraCustomColor3
+                && auroraBrightness.Minimum == 0.5 && auroraBrightness.Maximum == 1.5
+                && auroraGlowHeight.Minimum == 40 && auroraGlowHeight.Maximum == 140
+                && auroraMorph.Minimum == 0.5 && auroraMorph.Maximum == 1.5,
+                "The Dock editor did not load saved launch animation preferences and shared Aurora controls.");
+            var savedLaunchMetadata = DockLaunchAnimationCatalog.Get(saved.DockLaunchAnimation);
+            Check(launchDescription.Text == savedLaunchMetadata.Description
+                && launchSpeedOptions.Visibility == (savedLaunchMetadata.SupportsSpeed ? Visibility.Visible : Visibility.Collapsed)
+                && launchIntensityOptions.Visibility == (savedLaunchMetadata.SupportsIntensity ? Visibility.Visible : Visibility.Collapsed)
+                && launchColorOptions.Visibility == (savedLaunchMetadata.SupportsColor ? Visibility.Visible : Visibility.Collapsed)
+                && auroraOptions.Visibility == (savedLaunchMetadata.SupportsAuroraLighting ? Visibility.Visible : Visibility.Collapsed)
+                && morphOptions.Visibility == (savedLaunchMetadata.SupportsMorphIntensity ? Visibility.Visible : Visibility.Collapsed)
+                && auroraCustomColors.Visibility == Visibility.Collapsed
+                && preview.LaunchAnimationSpec.Kind == saved.DockLaunchAnimation
+                && Math.Abs(preview.LaunchAnimationSpec.Speed - saved.DockLaunchAnimationSpeed) < 0.0001
+                && Math.Abs(preview.LaunchAnimationSpec.Intensity - saved.DockLaunchAnimationIntensity) < 0.0001
+                && preview.LaunchAnimationSpec.ColorHex == saved.DockLaunchAnimationColor
+                && preview.LaunchAnimationSpec.AuroraColorMode == saved.DockAuroraColorMode
+                && preview.LaunchAnimationSpec.AuroraColorMovement == saved.DockAuroraColorMovement
+                && Math.Abs(preview.LaunchAnimationSpec.AuroraBrightness - saved.DockAuroraBrightness) < 0.0001
+                && Math.Abs(preview.LaunchAnimationSpec.AuroraGlowHeight - saved.DockAuroraGlowHeight) < 0.0001
+                && Math.Abs(preview.LaunchAnimationSpec.AuroraMorphIntensity - saved.DockAuroraMorphIntensity) < 0.0001
+                && preview.LaunchAnimationSpec.AuroraCustomColor1Hex == saved.DockAuroraCustomColor1,
+                "Launch animation customization visibility, description or preview spec did not follow the saved kind.");
+            // Conditional visibility + immediate replay for every kind.
+            editor.SetDockLaunchAnimationReducedMotionForTesting(false);
+            foreach (var kind in Enum.GetValues<DockLaunchAnimationKind>())
+            {
+                var metadata = DockLaunchAnimationCatalog.Get(kind);
+                var playsBefore = preview.LaunchAnimationPlayCount;
+                launchSelector.SelectedIndex = (int)kind;
+                Check(launchSpeedOptions.Visibility == (metadata.SupportsSpeed ? Visibility.Visible : Visibility.Collapsed)
+                    && launchIntensityOptions.Visibility == (metadata.SupportsIntensity ? Visibility.Visible : Visibility.Collapsed)
+                    && launchColorOptions.Visibility == (metadata.SupportsColor ? Visibility.Visible : Visibility.Collapsed)
+                    && auroraOptions.Visibility == (metadata.SupportsAuroraLighting ? Visibility.Visible : Visibility.Collapsed)
+                    && morphOptions.Visibility == (metadata.SupportsMorphIntensity ? Visibility.Visible : Visibility.Collapsed)
+                    && auroraCustomColors.Visibility == (metadata.SupportsAuroraLighting
+                        && (auroraColorMode.SelectedItem as ComboBoxItem)?.Tag as string == nameof(DockAuroraColorMode.CustomColors)
+                        ? Visibility.Visible : Visibility.Collapsed)
+                    && launchDescription.Text == metadata.Description
+                    && launchReplay.IsEnabled == (kind != DockLaunchAnimationKind.None)
+                    && preview.LaunchAnimationSpec.Kind == kind,
+                    "Launch animation customization visibility did not follow the selected kind.");
+                Check(kind == DockLaunchAnimationKind.None
+                    ? preview.LaunchAnimationPlayCount == playsBefore && preview.ActiveLaunchAnimationCount == 0
+                    : preview.LaunchAnimationPlayCount == playsBefore + 1 && preview.ActiveLaunchAnimationKind == kind,
+                    "Selecting a launch animation must immediately replay its preview (None must not play).");
+            }
+            launchSelector.SelectedIndex = (int)saved.DockLaunchAnimation;
+            Check(preview.ActiveLaunchAnimationKind == saved.DockLaunchAnimation,
+                "Restoring the saved launch animation did not replay its preview.");
+
+            // Aurora shared controls, conditional custom colors/validation, live preview and apply.
+            launchSelector.SelectedIndex = (int)DockLaunchAnimationKind.AuroraLiquidMorph;
+            Check(auroraOptions.Visibility == Visibility.Visible && morphOptions.Visibility == Visibility.Visible
+                && launchSpeedOptions.Visibility == Visibility.Visible
+                && launchIntensityOptions.Visibility == Visibility.Collapsed
+                && launchColorOptions.Visibility == Visibility.Collapsed
+                && auroraCustomColors.Visibility == Visibility.Collapsed
+                && preview.ActiveLaunchAnimationKind == DockLaunchAnimationKind.AuroraLiquidMorph
+                && preview.ActiveAmbientLayerCount == 1 && preview.IsAuroraAmbientActive,
+                "Aurora Liquid Morph must show shared Aurora + Morph controls and play the animated ambient preview.");
+            auroraColorMode.SelectedIndex = (int)DockAuroraColorMode.CustomColors;
+            Check(auroraCustomColors.Visibility == Visibility.Visible
+                && preview.LaunchAnimationSpec.AuroraColorMode == DockAuroraColorMode.CustomColors
+                && preview.ActiveLaunchAnimationKind == DockLaunchAnimationKind.AuroraLiquidMorph
+                && preview.IsAuroraAmbientActive,
+                "Selecting Custom Colors must reveal custom color fields and replay the Aurora preview.");
+            auroraColor1.Text = "not-a-color";
+            ((Button)editor.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(applications == 0
+                && ((TextBlock)editor.FindName("Status")).Text.Contains("valid", StringComparison.OrdinalIgnoreCase)
+                && ((TextBlock)editor.FindName("Status")).Text.Contains("aurora custom color 1", StringComparison.OrdinalIgnoreCase),
+                "Apply must reject an invalid Aurora custom color with guidance.");
+            auroraColor1.Text = "#80445566";
+            auroraColor2.Text = "#667788";
+            auroraColor3.Text = "#8899AA";
+            auroraBrightness.Value = 1.3;
+            auroraGlowHeight.Value = 110;
+            auroraColorMovement.SelectedIndex = (int)DockAuroraColorMovement.Static;
+            auroraMorph.Value = 1.3;
+            Check(preview.LaunchAnimationSpec.AuroraColorMode == DockAuroraColorMode.CustomColors
+                && preview.LaunchAnimationSpec.AuroraCustomColor1Hex == "#445566"
+                && preview.LaunchAnimationSpec.AuroraCustomColor2Hex == "#667788"
+                && preview.LaunchAnimationSpec.AuroraCustomColor3Hex == "#8899AA"
+                && Math.Abs(preview.LaunchAnimationSpec.AuroraBrightness - 1.3) < 0.0001
+                && Math.Abs(preview.LaunchAnimationSpec.AuroraGlowHeight - 110) < 0.0001
+                && preview.LaunchAnimationSpec.AuroraColorMovement == DockAuroraColorMovement.Static
+                && Math.Abs(preview.LaunchAnimationSpec.AuroraMorphIntensity - 1.3) < 0.0001,
+                "Aurora brightness/glow/movement/morph/custom color edits must sync to the preview spec.");
+            Check(editor.FlushPendingDockLaunchAnimationPreview()
+                && preview.ActiveLaunchAnimationKind == DockLaunchAnimationKind.AuroraLiquidMorph
+                && preview.IsAuroraAmbientActive,
+                "Aurora control edits must replay the complete animated preview after debounce.");
+            launchSelector.SelectedIndex = (int)DockLaunchAnimationKind.AuroraDissolve;
+            Check(morphOptions.Visibility == Visibility.Collapsed && auroraOptions.Visibility == Visibility.Visible
+                && auroraCustomColors.Visibility == Visibility.Visible
+                && preview.ActiveLaunchAnimationKind == DockLaunchAnimationKind.AuroraDissolve
+                && preview.ActiveAmbientLayerCount == 1 && preview.IsAuroraAmbientActive,
+                "Aurora Dissolve must share Aurora controls/colors/lighting but hide Morph Intensity.");
+            launchSelector.SelectedIndex = (int)DockLaunchAnimationKind.None;
+            Check(!preview.IsLaunchAnimationActive && preview.ActiveAmbientLayerCount == 0
+                && !preview.IsAuroraAmbientActive && preview.IsPreviewSceneRestored,
+                "Selecting None must cancel Aurora light and restore the preview scene.");
+            launchSelector.SelectedIndex = (int)saved.DockLaunchAnimation;
+            Check(preview.ActiveLaunchAnimationKind == saved.DockLaunchAnimation && !preview.IsAuroraAmbientActive
+                && preview.ActiveAmbientLayerCount == 0,
+                "Leaving Aurora must remove its embedded ambient layer and restore playback of the selected kind.");
+            // Geometry edits while a preview is active restart it once
+            // (debounced/coalesced, flushed here); non-geometry edits do not.
+            Check(preview.IsLaunchAnimationActive,
+                "The geometry-restart test needs a running preview.");
+            var geometryPlays = preview.LaunchAnimationPlayCount;
+            size.Value = 56;
+            Check(preview.LaunchAnimationPlayCount == geometryPlays && preview.IconSize == 56,
+                "An icon-size change must debounce (not yet replay) the active preview against the new stage.");
+            Check(editor.FlushPendingDockLaunchAnimationPreview()
+                && preview.LaunchAnimationPlayCount == geometryPlays + 1 && preview.IsLaunchAnimationActive,
+                "Flushing after an icon-size change must restart the active preview exactly once.");
+            Check(!editor.FlushPendingDockLaunchAnimationPreview()
+                && preview.LaunchAnimationPlayCount == geometryPlays + 1,
+                "No pending geometry restart may remain after the flush.");
+            var nonGeometryPlays = preview.LaunchAnimationPlayCount;
+            backgroundSelector.SelectedIndex = (int)DockBackgroundKind.Solid;
+            Check(preview.LaunchAnimationPlayCount == nonGeometryPlays && preview.IsLaunchAnimationActive
+                && !editor.FlushPendingDockLaunchAnimationPreview(),
+                "A background (non-geometry) edit must leave the running preview untouched.");
+            var stylePlays = preview.LaunchAnimationPlayCount;
+            styleSelector.SelectedIndex = 1;
+            Check(preview.LaunchAnimationPlayCount == stylePlays,
+                "A Connected/Separated change must debounce the active preview restart.");
+            Check(editor.FlushPendingDockLaunchAnimationPreview()
+                && preview.LaunchAnimationPlayCount == stylePlays + 1 && preview.Connected
+                && preview.IsLaunchAnimationActive,
+                "Flushing after a Connected change must restart the preview exactly once on the new geometry.");
+            styleSelector.SelectedIndex = 0;
+            Check(editor.FlushPendingDockLaunchAnimationPreview()
+                && preview.LaunchAnimationPlayCount == stylePlays + 2 && !preview.Connected,
+                "Returning to Separated must restart the active preview exactly once again.");
+            // Reduced motion still cancels everything, with no timers left.
+            editor.SetDockLaunchAnimationReducedMotionForTesting(true);
+            Check(!preview.IsLaunchAnimationActive && !editor.FlushPendingDockLaunchAnimationPreview(),
+                "Reduced motion must cancel the geometry-restarted preview and leave no pending restart.");
+            editor.SetDockLaunchAnimationReducedMotionForTesting(false);
             // Built-in kinds hide every customization panel; the custom kinds show only theirs.
             foreach (var kind in Enum.GetValues<DockBackgroundKind>())
             {
@@ -523,10 +1084,13 @@ internal static class Program
                 "An opacity change must update only the Custom Color swatch.");
             Check(!editor.IsSystemParametersSubscribed,
                 "Settings must not subscribe to system-parameter changes before it is loaded.");
+            var playsBeforeLoaded = preview.LaunchAnimationPlayCount;
             editor.SettingsWindow_Loaded(editor, new RoutedEventArgs());
             editor.SettingsWindow_Loaded(editor, new RoutedEventArgs());
             Check(editor.IsSystemParametersSubscribed,
                 "Loaded must subscribe to system-parameter changes exactly once.");
+            Check(preview.LaunchAnimationPlayCount == playsBeforeLoaded,
+                "Loaded while already on Dock options (already auto-played on entry) must not replay the preview.");
             editor.SystemParameters_StaticPropertyChanged(editor,
                 new System.ComponentModel.PropertyChangedEventArgs(nameof(SystemParameters.HighContrast)));
             Check(swatches.All(swatch => swatch!.AppliedHighContrast == SystemParameters.HighContrast),
@@ -538,6 +1102,33 @@ internal static class Program
                 new System.ComponentModel.PropertyChangedEventArgs("UnrelatedProperty"));
             Check(swatches.Select(swatch => swatch!.AppliedSpecCount).SequenceEqual(afterHighContrast),
                 "Repeated or unrelated system-parameter events must not re-apply unchanged swatches.");
+            // Reduced motion (via the internal override hook) cancels/suppresses previews.
+            editor.SetDockLaunchAnimationReducedMotionForTesting(false);
+            launchSelector.SelectedIndex = (int)DockLaunchAnimationKind.Ripple;
+            launchReplay.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(preview.IsLaunchAnimationActive && launchReplay.IsEnabled
+                && launchReducedNote.Visibility == Visibility.Collapsed,
+                "The launch preview must be replayable while reduced motion is off.");
+            editor.SetDockLaunchAnimationReducedMotionForTesting(true);
+            var reducedPlays = preview.LaunchAnimationPlayCount;
+            Check(!preview.IsLaunchAnimationActive && !launchReplay.IsEnabled
+                && launchReducedNote.Visibility == Visibility.Visible,
+                "Reduced motion must cancel the preview, disable Replay and show its note.");
+            launchReplay.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(preview.LaunchAnimationPlayCount == reducedPlays && !preview.IsLaunchAnimationActive,
+                "Reduced motion must suppress Replay clicks.");
+            editor.SystemParameters_StaticPropertyChanged(editor,
+                new System.ComponentModel.PropertyChangedEventArgs(nameof(SystemParameters.ClientAreaAnimation)));
+            Check(!launchReplay.IsEnabled && launchReducedNote.Visibility == Visibility.Visible,
+                "A client-area-animation change must keep the reduced-motion state applied.");
+            editor.SetDockLaunchAnimationReducedMotionForTesting(false);
+            editor.SystemParameters_StaticPropertyChanged(editor,
+                new System.ComponentModel.PropertyChangedEventArgs(nameof(SystemParameters.ClientAreaAnimation)));
+            Check(launchReplay.IsEnabled && launchReducedNote.Visibility == Visibility.Collapsed,
+                "Turning reduced motion off live must re-enable Replay and hide its note.");
+            launchReplay.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(preview.LaunchAnimationPlayCount == reducedPlays + 1,
+                "Replay must work again after reduced motion turns off.");
             editor.SettingsWindow_Unloaded(editor, new RoutedEventArgs());
             Check(!editor.IsSystemParametersSubscribed,
                 "Unloaded must unsubscribe from system-parameter changes.");
@@ -555,6 +1146,34 @@ internal static class Program
                 && customAcrylicOptions.Visibility == Visibility.Visible
                 && customColorOptions.Visibility == Visibility.Collapsed,
                 "The Dock illustration and swatches did not follow the edited custom acrylic values.");
+            // Launch animation replay, debounced slider edits and color validation.
+            launchSelector.SelectedIndex = (int)DockLaunchAnimationKind.Ripple;
+            var replayBefore = preview.LaunchAnimationPlayCount;
+            launchReplay.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(preview.LaunchAnimationPlayCount == replayBefore + 1
+                && preview.ActiveLaunchAnimationKind == DockLaunchAnimationKind.Ripple,
+                "The Replay preview button did not restart the in-dialog launch animation.");
+            var speedBefore = preview.LaunchAnimationPlayCount;
+            launchSpeed.Value = 1.5;
+            Check(preview.LaunchAnimationPlayCount == speedBefore
+                && Math.Abs(preview.LaunchAnimationSpec.Speed - 1.5) < 0.0001,
+                "A speed slider tick must debounce preview restarts while syncing the spec immediately.");
+            Check(editor.FlushPendingDockLaunchAnimationPreview()
+                && preview.LaunchAnimationPlayCount == speedBefore + 1,
+                "The debounced speed preview did not play after the debounce window.");
+            launchIntensity.Value = 1.25;
+            Check(Math.Abs(preview.LaunchAnimationSpec.Intensity - 1.25) < 0.0001
+                && editor.FlushPendingDockLaunchAnimationPreview(),
+                "An intensity slider edit did not sync and replay the preview spec.");
+            launchColor.Text = "not-a-color";
+            ((Button)editor.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(applications == 0
+                && ((TextBlock)editor.FindName("Status")).Text.Contains("valid", StringComparison.OrdinalIgnoreCase)
+                && ((TextBlock)editor.FindName("Status")).Text.Contains("effect color", StringComparison.OrdinalIgnoreCase),
+                "Apply must reject an invalid launch animation effect color with guidance.");
+            launchColor.Text = "#80112233";
+            Check(preview.LaunchAnimationSpec.ColorHex == "#112233",
+                "A typed launch animation color must normalize to #RRGGBB (alpha ignored) in the preview.");
             backgroundSelector.SelectedIndex = (int)DockBackgroundKind.CustomColor;
             customColor.Text = "not-a-color";
             Check(preview.BackgroundSpec.CustomColor == saved.DockBackgroundCustomColor,
@@ -590,7 +1209,7 @@ internal static class Program
             Check(shadow.IsEnabled && shadowSlider.IsEnabled && preview.ShadowEnabled,
                 "Returning to the Separate Dock style must restore the shadow controls.");
             ((Button)editor.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(applications == 1 && session.Current.DockIconSize == 56
+            Check(applications == 1 && session.Current.DockIconSize == 56 && session.Current.MonitorDevice == "fixture-monitor"
                 && session.Current.DockHorizontalPosition == 0.75 && session.Current.DockBottomOffset == 24
                 && session.Current.DockBackground == DockBackgroundKind.CustomColor
                 && session.Current.DockBackgroundCustomColor == "#445566"
@@ -599,16 +1218,55 @@ internal static class Program
                 && Math.Abs(session.Current.DockBackgroundCustomTintOpacity - 0.81) < 0.0001
                 && Math.Abs(session.Current.DockBackgroundCustomLuminosity - 0.25) < 0.0001
                 && session.Current.DockShadow
-                && Math.Abs(session.Current.DockShadowOpacity - 0.65) < 0.0001,
-                "Apply did not preview the Dock draft.");
-            Check(session.Current.Layout == LayoutMode.Dock,
-                "Apply did not preserve Dock as the selected layout.");
+                && Math.Abs(session.Current.DockShadowOpacity - 0.65) < 0.0001
+                && session.Current.DockLaunchAnimation == DockLaunchAnimationKind.Ripple
+                && Math.Abs(session.Current.DockLaunchAnimationSpeed - 1.5) < 0.0001
+                && Math.Abs(session.Current.DockLaunchAnimationIntensity - 1.25) < 0.0001
+                && session.Current.DockLaunchAnimationColor == "#112233"
+                && session.Current.DockAuroraColorMode == DockAuroraColorMode.CustomColors
+                && Math.Abs(session.Current.DockAuroraBrightness - 1.3) < 0.0001
+                && Math.Abs(session.Current.DockAuroraGlowHeight - 110) < 0.0001
+                && session.Current.DockAuroraColorMovement == DockAuroraColorMovement.Static
+                && session.Current.DockAuroraCustomColor1 == "#445566"
+                && session.Current.DockAuroraCustomColor2 == "#667788"
+                && session.Current.DockAuroraCustomColor3 == "#8899AA"
+                && Math.Abs(session.Current.DockAuroraMorphIntensity - 1.3) < 0.0001,
+                "Apply did not preview the Dock/Aurora draft.");
+            Check(session.Current.Layout == LayoutMode.Dock && session.Current.MonitorDevice == "fixture-monitor",
+                "Apply did not preserve Dock as the selected layout and chosen display.");
             Check(session.Current.Layout == saved.Layout
                 && session.Current.HorizontalPosition == saved.HorizontalPosition
                 && session.Current.BottomOffset == saved.BottomOffset
                 && session.Current.BubbleHorizontalPosition == saved.BubbleHorizontalPosition
                 && session.Current.BubbleVerticalPosition == saved.BubbleVerticalPosition,
                 "Editing Dock preferences changed the saved layout or Shelf/Bubble placement.");
+            // Reset restores launch-animation defaults and replays the preview;
+            // unloading then cancels it with nothing left running.
+            editor.SetDockLaunchAnimationReducedMotionForTesting(false);
+            var resetPlays = preview.LaunchAnimationPlayCount;
+            ((Button)editor.FindName("ResetDockOptionsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var defaultsMeta = DockLaunchAnimationCatalog.Get(new UserSettings().DockLaunchAnimation);
+            Check(launchSelector.SelectedIndex == (int)new UserSettings().DockLaunchAnimation
+                && Math.Abs(launchSpeed.Value - UserSettings.DefaultDockLaunchAnimationSpeed) < 0.0001
+                && Math.Abs(launchIntensity.Value - UserSettings.DefaultDockLaunchAnimationIntensity) < 0.0001
+                && launchColor.Text == UserSettings.DefaultDockLaunchAnimationColor
+                && (auroraColorMode.SelectedItem as ComboBoxItem)?.Tag as string == nameof(DockAuroraColorMode.Rgb)
+                && (auroraColorMovement.SelectedItem as ComboBoxItem)?.Tag as string == nameof(DockAuroraColorMovement.Flowing)
+                && Math.Abs(auroraBrightness.Value - UserSettings.DefaultDockAuroraBrightness) < 0.0001
+                && Math.Abs(auroraGlowHeight.Value - UserSettings.DefaultDockAuroraGlowHeight) < 0.0001
+                && Math.Abs(auroraMorph.Value - UserSettings.DefaultDockAuroraMorphIntensity) < 0.0001
+                && auroraColor1.Text == UserSettings.DefaultDockAuroraCustomColor1
+                && auroraColor2.Text == UserSettings.DefaultDockAuroraCustomColor2
+                && auroraColor3.Text == UserSettings.DefaultDockAuroraCustomColor3
+                && auroraOptions.Visibility == Visibility.Collapsed && morphOptions.Visibility == Visibility.Collapsed
+                && launchDescription.Text == defaultsMeta.Description
+                && ((TextBlock)editor.FindName("Status")).Text.Contains(defaultsMeta.DisplayName, StringComparison.Ordinal)
+                && preview.LaunchAnimationSpec.Kind == new UserSettings().DockLaunchAnimation
+                && preview.LaunchAnimationPlayCount == resetPlays + 1 && preview.IsLaunchAnimationActive,
+                "Reset Dock options did not restore and replay the default launch animation.");
+            editor.SettingsWindow_Unloaded(editor, new RoutedEventArgs());
+            Check(!preview.IsLaunchAnimationActive && preview.ActiveLaunchAnimationCount == 0,
+                "Unloading Settings did not cancel the launch animation preview.");
         }
         finally
         {
@@ -624,7 +1282,8 @@ internal static class Program
             && session.Current.DockBackgroundCustomColor == saved.DockBackgroundCustomColor
             && session.Current.DockBackgroundCustomTintColor == saved.DockBackgroundCustomTintColor
             && session.Current.DockShadow == saved.DockShadow
-            && Math.Abs(session.Current.DockShadowOpacity - saved.DockShadowOpacity) < 0.0001,
+            && Math.Abs(session.Current.DockShadowOpacity - saved.DockShadowOpacity) < 0.0001
+            && session.Current.MonitorDevice is null,
             "Closing the Dock editor did not restore saved Dock preferences.");
     }
 
@@ -717,6 +1376,19 @@ internal static class Program
         var defaults = session.Current.BoardWidgets;
         var original = session.Current with
         {
+            MonitorDevice = "fixture-monitor",
+            EnableShelfDragging = true,
+            BoardHeight = 46,
+            BoardWidth = 760,
+            BoardColor = "#14273A",
+            BoardImagePath = Path.Combine(root, "owned-board.png"),
+            BoardText = "Legacy fixture",
+            BoardTextColor = "#F1E2D3",
+            BoardRadiusTopLeft = 3,
+            BoardRadiusTopRight = 4,
+            BoardRadiusBottomRight = 5,
+            BoardRadiusBottomLeft = 6,
+            DropdownFontSize = 19,
             BoardWidgets = defaults with
             {
                 Appearance = new BoardAppearance { Material = BoardMaterial.DarkMetal, FontSize = 18 },
@@ -832,40 +1504,88 @@ internal static class Program
             "Closing an unapplied editor invoked a runtime callback or left preview active.");
 
         var applications = 0;
-        var editor = new SettingsWindow(session, [], [], () => { applications++; return Task.CompletedTask; });
+        var editor = new SettingsWindow(session, [],
+            [
+                new DesktopMonitor("fixture-monitor", new Rect(0, 0, 1920, 1080), new Rect(0, 0, 1920, 1040), true),
+                new DesktopMonitor("fixture-second", new Rect(1920, 0, 1920, 1080), new Rect(1920, 0, 1920, 1040), false)
+            ],
+            () => { applications++; return Task.CompletedTask; });
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         editor.Closed += (_, _) => closed.TrySetResult();
         try
         {
-            var crop = (ComboBox)editor.FindName("BoardImageCrop");
-            var opacity = (Slider)editor.FindName("SurfaceOpacity");
-            Check(Equals(crop.SelectedItem, ImageCropMode.Stretch) && opacity.Value == 0.7,
-                "The board editor did not load saved image fit and opacity.");
-            crop.SelectedItem = ImageCropMode.Fill;
-            opacity.Value = 0.45;
+            foreach (var removed in new[]
+            {
+                "BoardPreview", "StyleLibraryControls", "SavedStyles", "StyleName", "StyleIncludeImage",
+                "BoardWidgets", "BoardText", "BoardTextColor", "BoardHeight", "BoardFit", "BoardWidth",
+                "BoardRadiusTopLeft", "BoardRadiusTopRight", "BoardRadiusBottomRight", "BoardRadiusBottomLeft",
+                "BoardColor", "BoardImageName", "BoardMaterial", "SurfaceOpacity", "BorderColor",
+                "BorderThicknessSlider", "BoardShadow", "BoardHighlight", "BoardFontFamily", "BoardFontWeightPicker",
+                "BoardFontSize", "WidgetSpacing", "BoardImageCrop", "BoardImagePosition", "DropdownFontSize",
+                "LinkMenuColors", "MenuBackground", "MenuTextColor", "MenuSpacing", "Dragging"
+            })
+                Check(editor.FindName(removed) is null, $"Removed legacy control {removed} must not be offered.");
+            Check(editor.FindName("ShelfPreviewBorder") is Border && editor.FindName("ShelfPreview") is not null,
+                "The Shelf preview must remain available without the removed board controls.");
+            var shelfMonitors = (ComboBox)editor.FindName("Monitors");
+            var dockMonitors = (ComboBox)editor.FindName("DockMonitors");
+            Check(shelfMonitors.Items.Count == 3 && dockMonitors.Items.Count == 3
+                && shelfMonitors.Items[0].ToString() == "Follow primary display"
+                && dockMonitors.Items[0].ToString() == "Follow primary display"
+                && shelfMonitors.SelectedIndex == 1 && dockMonitors.SelectedIndex == 1,
+                "The display selectors must lead with Follow primary display and load the saved monitor.");
+            shelfMonitors.SelectedIndex = 2;
+            Check(dockMonitors.SelectedIndex == 2, "A Shelf display choice must sync to Dock.");
+            dockMonitors.SelectedIndex = 0;
+            Check(shelfMonitors.SelectedIndex == 0, "A Dock display choice must sync to Shelf.");
+            Check(Math.Abs(((Slider)editor.FindName("ItemSize")).Value - saved.ShelfItemScale * 100) < 0.0001
+                && ((Slider)editor.FindName("Bottom")).Value == saved.BottomOffset,
+                "The background editor did not load supported Shelf preferences.");
+            ((Slider)editor.FindName("ItemSize")).Value = 80;
+            ((Slider)editor.FindName("Bottom")).Value = 48;
+            shelfMonitors.SelectedIndex = 2;
+            Check(dockMonitors.SelectedIndex == 2, "The selected non-primary display must sync before Apply.");
             ((Button)editor.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            var applied = session.Current.BoardWidgets;
-            Check(PresentationSource.FromVisual(editor) is null && applications == 1
-                && applied.Appearance.ImageCrop == ImageCropMode.Fill && applied.Appearance.Opacity == 0.45
-                && applied.FavoriteIds.SequenceEqual(saved.BoardWidgets.FavoriteIds),
-                "The board editor did not apply the changed controls off-screen while keeping favorites.");
-            Check(applied.Widgets.OrderBy(widget => widget.Order).Select(widget => (widget.Kind, widget.Enabled, widget.Zone))
-                .SequenceEqual(saved.BoardWidgets.Widgets.OrderBy(widget => widget.Order).Select(widget => (widget.Kind, widget.Enabled, widget.Zone))),
-                "A board appearance edit changed widget order, enabled state or zones.");
+            var applied = session.Current;
+            Check(applications == 1 && Math.Abs(applied.ShelfItemScale - 0.8) < 0.0001
+                && applied.BottomOffset == 48 && applied.MonitorDevice == "fixture-second"
+                && applied.Layout == saved.Layout,
+                "The background editor did not apply supported preferences or the selected monitor.");
+            CheckBoardSettings(applied, saved,
+                "Ordinary Apply changed or lost legacy stored board, widget or dragging values.");
+            ((RadioButton)editor.FindName("LayoutDock")).IsChecked = true;
+            dockMonitors.SelectedIndex = 0;
+            Check(shelfMonitors.SelectedIndex == 0, "Follow primary display must sync while Dock is selected.");
+            ((Slider)editor.FindName("Bottom")).Value = 49;
+            ((Button)editor.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(applications == 2 && session.Current.Layout == LayoutMode.Dock
+                && session.Current.MonitorDevice is null && session.Current.BottomOffset == 49,
+                "Selecting Follow primary display in Dock mode must apply a null monitor preference.");
+            CheckBoardSettings(session.Current, saved,
+                "Dock Apply changed or lost legacy stored board, widget or dragging values.");
         }
         finally
         {
             editor.Close();
             await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         }
-        Check(applications == 2 && !session.IsPreviewing, "Closing the unshown editor did not apply rollback once.");
+        Check(applications == 3 && !session.IsPreviewing, "Closing the unshown editor did not apply rollback once.");
         CheckBoardSettings(session.Current, saved, "Closing the board editor did not restore the saved preferences.");
+        Check(session.Current.MonitorDevice == saved.MonitorDevice && session.Current.Layout == saved.Layout,
+            "Closing the background editor did not restore the saved display or layout.");
     }
 
     private static void CheckBoardSettings(UserSettings actual, UserSettings expected, string message)
     {
         Check(actual.BoardHeight == expected.BoardHeight && actual.BoardWidth == expected.BoardWidth
+            && actual.BoardColor == expected.BoardColor && actual.BoardImagePath == expected.BoardImagePath
+            && actual.BoardText == expected.BoardText && actual.BoardTextColor == expected.BoardTextColor
+            && actual.BoardRadiusTopLeft == expected.BoardRadiusTopLeft
+            && actual.BoardRadiusTopRight == expected.BoardRadiusTopRight
+            && actual.BoardRadiusBottomRight == expected.BoardRadiusBottomRight
+            && actual.BoardRadiusBottomLeft == expected.BoardRadiusBottomLeft
             && actual.DropdownFontSize == expected.DropdownFontSize
+            && actual.EnableShelfDragging == expected.EnableShelfDragging
             && actual.BoardWidgets.Appearance == expected.BoardWidgets.Appearance
             && actual.BoardWidgets.Widgets.SequenceEqual(expected.BoardWidgets.Widgets)
             && actual.BoardWidgets.FavoriteIds.SequenceEqual(expected.BoardWidgets.FavoriteIds), message);
@@ -961,15 +1681,33 @@ internal static class Program
 
     private static async Task DialogAsync(string root)
     {
-        var session = new SettingsSession(new JsonSettingsStore(Path.Combine(root, "dialog.json")), new FixtureStartup());
+        var path = Path.Combine(root, "dialog.json");
+        var session = new SettingsSession(new JsonSettingsStore(path), new FixtureStartup());
         await session.LoadAsync();
+        var legacy = session.Current with
+        {
+            EnableShelfDragging = true,
+            BoardHeight = 40,
+            BoardWidth = 1200,
+            BoardColor = "#112233",
+            BoardText = "Ownedboard",
+            BoardTextColor = "#FFEEDD",
+            BoardRadiusTopLeft = 0,
+            BoardRadiusTopRight = 10,
+            BoardRadiusBottomRight = 20,
+            BoardRadiusBottomLeft = 30,
+            DropdownFontSize = 20
+        };
+        await session.SaveAsync(legacy, updateStartup: false);
         var applied = false;
         var dialog = new SettingsWindow(session, [new("demo-01", "Owned fixture", "Demo", "#000000", IsDemo: true)],
             [new("fixture-monitor", new(0, 0, 1920, 1080), new(0, 0, 1920, 1040), true)], () => { applied = true; return Task.CompletedTask; });
         dialog.Loaded += (_, _) =>
         {
-            Check(((CheckBox)dialog.FindName("Dragging")).IsChecked == false, "Settings enabled dragging by default.");
-            ((CheckBox)dialog.FindName("Dragging")).IsChecked = true;
+            Check(dialog.FindName("Dragging") is null && dialog.FindName("BoardText") is null
+                && dialog.FindName("StyleLibraryControls") is null && dialog.FindName("BoardWidgets") is null
+                && dialog.FindName("BoardImageCrop") is null && dialog.FindName("BoardPreview") is null,
+                "Removed legacy settings controls must not be offered.");
             Check(((CheckBox)dialog.FindName("AutomaticArtwork")).IsChecked == true, "Automatic artwork must default to enabled.");
             ((CheckBox)dialog.FindName("AutomaticArtwork")).IsChecked = false;
             Check(((RadioButton)dialog.FindName("LayoutShelf")).IsChecked == true, "Shelf must remain the default layout choice.");
@@ -979,32 +1717,32 @@ internal static class Program
             Check(((ListBoxItem)dialog.FindName("ShelfOptionsCategory")).Visibility == Visibility.Visible
                 && ((ListBoxItem)dialog.FindName("DockOptionsCategory")).Visibility == Visibility.Collapsed,
                 "Shelf mode must show Shelf options and hide Dock options.");
+            var shelfMonitors = (ComboBox)dialog.FindName("Monitors");
+            var dockMonitors = (ComboBox)dialog.FindName("DockMonitors");
+            Check(shelfMonitors.Items.Count == 2 && dockMonitors.Items.Count == 2
+                && shelfMonitors.Items[0].ToString() == "Follow primary display"
+                && dockMonitors.Items[0].ToString() == "Follow primary display"
+                && shelfMonitors.SelectedIndex == 0 && dockMonitors.SelectedIndex == 0,
+                "Settings must start with Follow primary display selected in both monitor selectors.");
+            shelfMonitors.SelectedIndex = 1;
+            Check(dockMonitors.SelectedIndex == 1, "Shelf display choice did not sync to Dock.");
+            dockMonitors.SelectedIndex = 0;
+            Check(shelfMonitors.SelectedIndex == 0, "Dock display choice did not sync to Shelf.");
             ((RadioButton)dialog.FindName("LayoutDock")).IsChecked = true;
             Check(((ListBoxItem)dialog.FindName("ShelfOptionsCategory")).Visibility == Visibility.Collapsed
                 && ((ListBoxItem)dialog.FindName("DockOptionsCategory")).Visibility == Visibility.Visible,
                 "Dock mode must hide Shelf options and reveal Dock options.");
             ((Slider)dialog.FindName("Bottom")).Value = 55;
             ((Slider)dialog.FindName("ItemSize")).Value = 75;
-            Check(((TextBox)dialog.FindName("BoardText")).Text == "GAME SHELF" && ((CheckBox)dialog.FindName("BoardFit")).IsChecked == true
-                && !((Slider)dialog.FindName("BoardWidth")).IsEnabled, "Shelf board settings did not start at their defaults.");
-            ((TextBox)dialog.FindName("BoardText")).Text = "Owned\tboard";
-            ((TextBox)dialog.FindName("BoardColor")).Text = "#112233";
-            ((TextBox)dialog.FindName("BoardTextColor")).Text = "#FFEEDD";
-            ((Slider)dialog.FindName("BoardHeight")).Value = 40;
-            ((CheckBox)dialog.FindName("BoardFit")).IsChecked = false;
-            Check(((Slider)dialog.FindName("BoardWidth")).IsEnabled, "Unchecking Fit did not enable the board width.");
-            ((Slider)dialog.FindName("BoardWidth")).Value = 1200;
-            ((Slider)dialog.FindName("BoardRadiusTopLeft")).Value = 0;
-            ((Slider)dialog.FindName("BoardRadiusTopRight")).Value = 10;
-            ((Slider)dialog.FindName("BoardRadiusBottomRight")).Value = 20;
-            ((Slider)dialog.FindName("BoardRadiusBottomLeft")).Value = 30;
-            Check(((Slider)dialog.FindName("DropdownFontSize")).Value == 14, "Dropdown text size did not default to 14.");
-            ((Slider)dialog.FindName("DropdownFontSize")).Value = 20;
-            Check(((Border)dialog.FindName("BoardPreview")).CornerRadius == new CornerRadius(0, 10, 20, 30),
-                "The board preview did not follow the corner radii.");
+            Check(dialog.FindName("ShelfPreviewBorder") is Border && dialog.FindName("ShelfPreview") is not null,
+                "The Shelf preview must remain available without the removed board controls.");
             ((Button)dialog.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(dialog.IsVisible && session.Current.BottomOffset == 55 && !File.Exists(Path.Combine(root, "dialog.json")),
+            Check(dialog.IsVisible && session.Current.BottomOffset == 55 && !File.Exists(path),
                 "Apply did not preview in memory while keeping the dialog open.");
+            CheckBoardSettings(session.Current, legacy,
+                "Apply changed or lost legacy stored board, widget or dragging values.");
+            Check(session.Current.Layout == LayoutMode.Dock && session.Current.MonitorDevice is null,
+                "Apply did not preview the Dock layout and Follow primary display choice.");
             ((Button)dialog.FindName("Save")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         };
         // A bounded fail-safe prevents a broken async save from leaving CI in a modal window.
@@ -1013,15 +1751,15 @@ internal static class Program
         timeout.Start();
         var saved = dialog.ShowDialog(); timeout.Stop();
         Check(saved == true && applied && session.Current.BottomOffset == 55 && session.Current.GameOrder.SequenceEqual(["demo-01"]), "Actual settings dialog failed to persist/apply.");
-        Check((await new JsonSettingsStore(Path.Combine(root, "dialog.json")).LoadAsync()).Settings.EnableShelfDragging,
-            "Actual movement checkbox did not survive restart.");
+        var restarted = await new JsonSettingsStore(path).LoadAsync();
+        Check(restarted.CanSave && restarted.Settings.EnableShelfDragging,
+            "Legacy dragging preference did not survive Settings Save and restart.");
+        CheckBoardSettings(restarted.Settings, legacy,
+            "Settings Save changed or lost legacy stored board, widget or dragging values.");
         Check(!session.Current.AutomaticArtwork, "Automatic artwork preference was not saved.");
-        Check(session.Current is { BoardText: "Ownedboard", BoardColor: "#112233", BoardTextColor: "#FFEEDD", BoardHeight: 40, BoardWidth: 1200, BoardImagePath: null,
-            BoardRadiusTopLeft: 0, BoardRadiusTopRight: 10, BoardRadiusBottomRight: 20, BoardRadiusBottomLeft: 30, DropdownFontSize: 20 },
-            "Shelf board choices were not saved (control characters must be removed from the text).");
-        Check(session.Current.Layout == LayoutMode.Dock
-            && (await new JsonSettingsStore(Path.Combine(root, "dialog.json")).LoadAsync()).Settings.Layout == LayoutMode.Dock,
-            "Dock layout choice did not survive saving and restart.");
+        Check(session.Current.Layout == LayoutMode.Dock && restarted.Settings.Layout == LayoutMode.Dock
+            && session.Current.MonitorDevice is null && restarted.Settings.MonitorDevice is null,
+            "Dock layout and Follow primary display choice did not survive saving and restart.");
         var cancelSession = new SettingsSession(new JsonSettingsStore(Path.Combine(root, "cancel-preview.json")), new FixtureStartup());
         await cancelSession.LoadAsync();
         var cancelDialog = new SettingsWindow(cancelSession, [], [], () => Task.CompletedTask);
@@ -1039,7 +1777,7 @@ internal static class Program
         Check(cancelSession.Current.ShelfItemScale == 1 && !cancelSession.IsPreviewing
             && !File.Exists(Path.Combine(root, "cancel-preview.json")),
             "Closing Settings did not roll back the applied preview.");
-        var reloaded = new SettingsSession(new JsonSettingsStore(Path.Combine(root, "dialog.json")), new FixtureStartup());
+        var reloaded = new SettingsSession(new JsonSettingsStore(path), new FixtureStartup());
         await reloaded.LoadAsync();
         var reopened = new SettingsWindow(reloaded, [], [], () => Task.CompletedTask);
         Check(((RadioButton)reopened.FindName("LayoutDock")).IsChecked == true,
@@ -1047,6 +1785,10 @@ internal static class Program
         Check(((ListBoxItem)reopened.FindName("DockOptionsCategory")).Visibility == Visibility.Visible
             && ((ListBoxItem)reopened.FindName("ShelfOptionsCategory")).Visibility == Visibility.Collapsed,
             "Reopened settings did not keep the mode-specific navigation.");
+        Check(((ComboBox)reopened.FindName("Monitors")).Items.Count == 1
+            && ((ComboBox)reopened.FindName("Monitors")).Items[0].ToString() == "Follow primary display"
+            && ((ComboBox)reopened.FindName("DockMonitors")).SelectedIndex == 0,
+            "Reopened settings must offer Follow primary display when no monitors are enumerated.");
         reopened.Close();
     }
 

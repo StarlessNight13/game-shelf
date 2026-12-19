@@ -21,6 +21,7 @@ internal static partial class Program
             try
             {
                 DockChecks.Run();
+                DockLaunchAnimationChecks.Run();
                 Console.WriteLine("PASS: focused background Dock view contracts. SKIP: visible input, focus, menu popup and desktop acceptance.");
                 result = 0;
             }
@@ -43,6 +44,7 @@ internal static partial class Program
                 CheckArtwork();
                 await CheckArtworkRefreshControllerAsync();
                 DockChecks.Run();
+                DockLaunchAnimationChecks.Run();
                 Console.WriteLine("PASS: background library/artwork/Dock contracts. SKIP: visible controller, focus, keyboard, popup and physical interaction checks.");
                 result = 0;
             }
@@ -151,5 +153,6 @@ internal static partial class Program
         => owner.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(owner);
     private static void SetField(object owner, string name, object? value)
         => owner.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(owner, value);
-    private static bool FeedbackTimer(ShelfView shelf) => ((DispatcherTimer)GetField(shelf, "_feedbackClear")!).IsEnabled;
+    private static bool FeedbackTimer(ShelfView shelf) =>
+        ((Dictionary<string, DispatcherTimer>)GetField(shelf, "_feedbackTimers")!).Values.Any(timer => timer.IsEnabled);
 }

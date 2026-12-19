@@ -342,6 +342,111 @@ try
             "Invalid dock background values must preserve data read-only with safe defaults.");
     }
 
+    // Dock launch animation: defaults, stable enum values, round-trips, legacy defaults, rejection.
+    Require(defaults.DockLaunchAnimation == DockLaunchAnimationKind.SpringBounce
+        && defaults.DockLaunchAnimationSpeed == 1.0 && defaults.DockLaunchAnimationIntensity == 1.0
+        && defaults.DockLaunchAnimationColor == "#E11421"
+        && defaults.DockAuroraColorMode == DockAuroraColorMode.Rgb
+        && defaults.DockAuroraColorMovement == DockAuroraColorMovement.Flowing
+        && defaults.DockAuroraBrightness == 1.0
+        && defaults.DockAuroraGlowHeight is >= 60 and <= 100
+        && defaults.DockAuroraMorphIntensity == 1.0
+        && defaults.DockAuroraCustomColor1 == UserSettings.DefaultDockAuroraCustomColor1
+        && defaults.DockAuroraCustomColor2 == UserSettings.DefaultDockAuroraCustomColor2
+        && defaults.DockAuroraCustomColor3 == UserSettings.DefaultDockAuroraCustomColor3
+        && defaults.Version == 1,
+        "Launch/Aurora animation defaults must match the documented settings at schema version 1.");
+    Require((int)DockLaunchAnimationKind.SpringBounce == 0 && (int)DockLaunchAnimationKind.Pulse == 1
+        && (int)DockLaunchAnimationKind.Ripple == 2 && (int)DockLaunchAnimationKind.LiftAndGlow == 3
+        && (int)DockLaunchAnimationKind.EnergyCharge == 4 && (int)DockLaunchAnimationKind.Ignition == 5
+        && (int)DockLaunchAnimationKind.Spotlight == 6 && (int)DockLaunchAnimationKind.GhostTrail == 7
+        && (int)DockLaunchAnimationKind.ElasticPop == 8 && (int)DockLaunchAnimationKind.ProgressOrbit == 9
+        && (int)DockLaunchAnimationKind.Shimmer == 10 && (int)DockLaunchAnimationKind.None == 11
+        && (int)DockLaunchAnimationKind.AuroraLiquidMorph == 12 && (int)DockLaunchAnimationKind.AuroraDissolve == 13
+        && Enum.GetValues<DockLaunchAnimationKind>().Length == 14,
+        "Launch animation persistence values/order changed.");
+    var launchAnimStore = new JsonSettingsStore(Path.Combine(settingsRoot, "launch-animation.json"));
+    await launchAnimStore.LoadAsync();
+    foreach (var kind in Enum.GetValues<DockLaunchAnimationKind>())
+    {
+        await launchAnimStore.SaveAsync(new UserSettings
+        {
+            DockLaunchAnimation = kind, DockLaunchAnimationSpeed = 1.75,
+            DockLaunchAnimationIntensity = 0.6, DockLaunchAnimationColor = "#80112233",
+            DockAuroraColorMode = DockAuroraColorMode.CustomColors,
+            DockAuroraColorMovement = DockAuroraColorMovement.Breathing,
+            DockAuroraBrightness = 1.25, DockAuroraGlowHeight = 96, DockAuroraMorphIntensity = 1.35,
+            DockAuroraCustomColor1 = "#112233", DockAuroraCustomColor2 = "#445566", DockAuroraCustomColor3 = "#778899"
+        });
+        var loadedAnim = (await launchAnimStore.LoadAsync()).Settings;
+        Require(loadedAnim.DockLaunchAnimation == kind && loadedAnim.DockLaunchAnimationSpeed == 1.75
+            && loadedAnim.DockLaunchAnimationIntensity == 0.6 && loadedAnim.DockLaunchAnimationColor == "#80112233"
+            && loadedAnim.DockAuroraColorMode == DockAuroraColorMode.CustomColors
+            && loadedAnim.DockAuroraColorMovement == DockAuroraColorMovement.Breathing
+            && loadedAnim.DockAuroraBrightness == 1.25 && loadedAnim.DockAuroraGlowHeight == 96
+            && loadedAnim.DockAuroraMorphIntensity == 1.35
+            && loadedAnim.DockAuroraCustomColor1 == "#112233"
+            && loadedAnim.DockAuroraCustomColor2 == "#445566"
+            && loadedAnim.DockAuroraCustomColor3 == "#778899",
+            $"Launch/Aurora animation {kind} settings must round-trip.");
+    }
+    var legacyAnimPath = Path.Combine(settingsRoot, "legacy-launch-animation.json");
+    await File.WriteAllTextAsync(legacyAnimPath, "{\"version\":1,\"layout\":2}");
+    var legacyAnim = await new JsonSettingsStore(legacyAnimPath).LoadAsync();
+    Require(legacyAnim.CanSave && legacyAnim.Settings.DockLaunchAnimation == DockLaunchAnimationKind.SpringBounce
+        && legacyAnim.Settings.DockLaunchAnimationSpeed == 1.0 && legacyAnim.Settings.DockLaunchAnimationIntensity == 1.0
+        && legacyAnim.Settings.DockLaunchAnimationColor == "#E11421",
+        "Settings without launch-animation fields must receive defaults.");
+    foreach (var badAnim in new UserSettings[]
+    {
+        new() { DockLaunchAnimation = (DockLaunchAnimationKind)(-1) }, new() { DockLaunchAnimation = (DockLaunchAnimationKind)14 },
+        new() { DockLaunchAnimationSpeed = 0.49 }, new() { DockLaunchAnimationSpeed = 2.01 },
+        new() { DockLaunchAnimationSpeed = double.NaN }, new() { DockLaunchAnimationSpeed = double.PositiveInfinity },
+        new() { DockLaunchAnimationIntensity = 0.49 }, new() { DockLaunchAnimationIntensity = 1.51 },
+        new() { DockLaunchAnimationIntensity = double.NaN }, new() { DockLaunchAnimationIntensity = double.NegativeInfinity },
+        new() { DockLaunchAnimationColor = null! }, new() { DockLaunchAnimationColor = "" },
+        new() { DockLaunchAnimationColor = "red" }, new() { DockLaunchAnimationColor = "#12345" },
+        new() { DockLaunchAnimationColor = "#GGGGGG" }, new() { DockLaunchAnimationColor = "E11421" },
+        new() { DockAuroraColorMode = (DockAuroraColorMode)99 }, new() { DockAuroraColorMovement = (DockAuroraColorMovement)(-1) },
+        new() { DockAuroraBrightness = 0.49 }, new() { DockAuroraBrightness = 1.51 }, new() { DockAuroraBrightness = double.NaN },
+        new() { DockAuroraGlowHeight = 39 }, new() { DockAuroraGlowHeight = 141 }, new() { DockAuroraGlowHeight = double.PositiveInfinity },
+        new() { DockAuroraMorphIntensity = 0.49 }, new() { DockAuroraMorphIntensity = 1.51 }, new() { DockAuroraMorphIntensity = double.NaN },
+        new() { DockAuroraCustomColor1 = "red" }, new() { DockAuroraCustomColor2 = "" }, new() { DockAuroraCustomColor3 = "#GGGGGG" }
+    })
+    {
+        try { badAnim.Validate(); throw new Exception("Expected launch animation validation failure."); }
+        catch (InvalidDataException) { }
+    }
+    foreach (var goodAnim in new UserSettings[]
+    {
+        new() { DockLaunchAnimationSpeed = 0.5, DockLaunchAnimationIntensity = 1.5 },
+        new() { DockLaunchAnimationSpeed = 2.0, DockLaunchAnimationIntensity = 0.5 },
+        new() { DockLaunchAnimationColor = "#80112233" }, new() { DockLaunchAnimationColor = "#e11421" },
+        new() { DockAuroraBrightness = 0.5, DockAuroraGlowHeight = 40, DockAuroraMorphIntensity = 0.5 },
+        new() { DockAuroraBrightness = 1.5, DockAuroraGlowHeight = 140, DockAuroraMorphIntensity = 1.5,
+            DockAuroraColorMode = DockAuroraColorMode.CustomColors, DockAuroraColorMovement = DockAuroraColorMovement.Static,
+            DockAuroraCustomColor1 = "#80112233" }
+    })
+        goodAnim.Validate();
+    foreach (var badAnimJson in new[]
+    {
+        "{\"version\":1,\"dockLaunchAnimation\":14}", "{\"version\":1,\"dockLaunchAnimation\":-1}",
+        "{\"version\":1,\"dockLaunchAnimationSpeed\":0.4}", "{\"version\":1,\"dockLaunchAnimationIntensity\":1.6}",
+        "{\"version\":1,\"dockLaunchAnimationColor\":\"red\"}",
+        "{\"version\":1,\"dockAuroraColorMode\":99}", "{\"version\":1,\"dockAuroraColorMovement\":99}",
+        "{\"version\":1,\"dockAuroraBrightness\":0.1}", "{\"version\":1,\"dockAuroraGlowHeight\":10}",
+        "{\"version\":1,\"dockAuroraMorphIntensity\":2}", "{\"version\":1,\"dockAuroraCustomColor1\":\"bad\"}"
+    })
+    {
+        var badAnimPath = Path.Combine(settingsRoot, "invalid-launch-animation-" + Guid.NewGuid().ToString("N") + ".json");
+        await File.WriteAllTextAsync(badAnimPath, badAnimJson);
+        var invalidAnim = await new JsonSettingsStore(badAnimPath).LoadAsync();
+        Require(!invalidAnim.CanSave && invalidAnim.Settings.DockLaunchAnimation == DockLaunchAnimationKind.SpringBounce
+            && invalidAnim.Settings.DockLaunchAnimationColor == "#E11421"
+            && await File.ReadAllTextAsync(badAnimPath) == badAnimJson,
+            "Invalid launch animation values must preserve data read-only with safe defaults.");
+    }
+
     // Shelf board: defaults validate, saved choices round-trip, and out-of-range/unsafe values are rejected.
     new UserSettings().Validate();
     var board = new UserSettings

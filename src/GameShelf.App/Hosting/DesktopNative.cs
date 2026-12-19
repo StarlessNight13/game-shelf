@@ -8,10 +8,16 @@ namespace GameShelf.App.Hosting;
 internal static class DesktopNative
 {
     internal const int GwlStyle = -16;
+    internal const int GwlExStyle = -20;
     internal const int WsExToolWindow = 0x00000080;
+    internal const int WsExTransparent = 0x00000020;
+    internal const int WsExLayered = 0x00080000;
+    internal const int WsExNoActivate = 0x08000000;
     internal const long WsChild = 0x40000000, WsPopup = 0x80000000;
     internal const uint PositionFlags = 0x0010 | 0x0020; // NOACTIVATE | FRAMECHANGED
+    internal const uint NoActivateNoZOrderShowFlags = 0x0010 | 0x0004 | 0x0040; // NOACTIVATE | NOZORDER | SHOWWINDOW
     internal const uint EventObjectCreate = 0x8000, EventObjectLocationChange = 0x800B;
+    internal const uint MonitorDefaultToNearest = 2;
     internal delegate bool WindowCallback(nint window, nint parameter);
     internal delegate bool MonitorCallback(nint monitor, nint dc, ref NativeRect rect, nint parameter);
     internal delegate void WinEventCallback(nint hook, uint eventId, nint window, int objectId, int childId, uint thread, uint time);
@@ -56,6 +62,8 @@ internal static class DesktopNative
     [DllImport("user32.dll")] internal static extern bool AreDpiAwarenessContextsEqual(nint first, nint second);
     [DllImport("user32.dll", SetLastError = true)] internal static extern nint SetThreadDpiAwarenessContext(nint context);
     [DllImport("user32.dll")] internal static extern uint GetDpiForWindow(nint window);
+    [DllImport("shcore.dll")] internal static extern int GetDpiForMonitor(nint monitor, int dpiType, out uint dpiX, out uint dpiY);
+    [DllImport("user32.dll")] internal static extern nint MonitorFromRect(ref NativeRect rect, uint flags);
     [DllImport("user32.dll", SetLastError = true)] internal static extern nint SetParent(nint child, nint parent);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)] private static extern nint GetWindowLongPtr64(nint window, int index);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)] private static extern int GetWindowLong32(nint window, int index);
@@ -78,6 +86,7 @@ internal static class DesktopNative
     [DllImport("user32.dll", SetLastError = true)] internal static extern int SetWindowRgn(nint window, nint region, bool redraw);
 
     internal static long GetStyle(nint window) => nint.Size == 8 ? GetWindowLongPtr64(window, GwlStyle).ToInt64() : (uint)GetWindowLong32(window, GwlStyle);
+    internal static long GetExStyle(nint window) => nint.Size == 8 ? GetWindowLongPtr64(window, GwlExStyle).ToInt64() : (uint)GetWindowLong32(window, GwlExStyle);
 
     internal static void SetStyle(nint window, long style)
     {
@@ -86,11 +95,41 @@ internal static class DesktopNative
         if (previous == 0 && Marshal.GetLastPInvokeError() != 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
     }
 
+    internal static void SetExStyle(nint window, long style)
+    {
+        Marshal.SetLastPInvokeError(0);
+        var previous = nint.Size == 8 ? SetWindowLongPtr64(window, GwlExStyle, (nint)style) : (nint)SetWindowLong32(window, GwlExStyle, unchecked((int)style));
+        if (previous == 0 && Marshal.GetLastPInvokeError() != 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+    }
+
     internal static string ClassName(nint window)
     {
         var name = new StringBuilder(256);
         GetClassName(window, name, name.Capacity);
         return name.ToString();
+    }
+
+    /// <summary>Effective DPI scale (DIP to physical) of the monitor nearest a physical-pixel rect, or null when unavailable.</summary>
+    internal static double? GetDpiScaleForPhysicalRect(Rect physicalRect)
+    {
+        if (physicalRect.IsEmpty || !double.IsFinite(physicalRect.Left) || !double.IsFinite(physicalRect.Top)
+            || !double.IsFinite(physicalRect.Width) || !double.IsFinite(physicalRect.Height)) return null;
+        try
+        {
+            var native = new NativeRect
+            {
+                Left = (int)Math.Round(physicalRect.Left),
+                Top = (int)Math.Round(physicalRect.Top),
+                Right = (int)Math.Round(physicalRect.Right),
+                Bottom = (int)Math.Round(physicalRect.Bottom)
+            };
+            var monitor = MonitorFromRect(ref native, MonitorDefaultToNearest);
+            if (monitor == 0) return null;
+            // shcore GetDpiForMonitor returns an HRESULT; MDT_EFFECTIVE_DPI = 0.
+            if (GetDpiForMonitor(monitor, 0, out var dpiX, out _) != 0) return null;
+            return dpiX > 0 ? dpiX / 96.0 : null;
+        }
+        catch { return null; }
     }
 
     internal static IReadOnlyList<DesktopMonitor> GetMonitors()

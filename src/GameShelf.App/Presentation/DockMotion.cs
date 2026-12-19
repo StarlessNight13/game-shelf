@@ -42,15 +42,18 @@ public sealed record DockSpringSettings
 /// </summary>
 public sealed class DockSpring
 {
-    public DockSpring(double initialPosition = 0, DockSpringSettings? settings = null)
+    public DockSpring(double initialPosition = 0, DockSpringSettings? settings = null, double initialVelocity = 0)
     {
         Settings = settings ?? DockSpringSettings.Default;
         Settings.Validate();
         if (!double.IsFinite(initialPosition))
             throw new ArgumentOutOfRangeException(nameof(initialPosition), initialPosition, "Spring position must be finite.");
+        if (!double.IsFinite(initialVelocity))
+            throw new ArgumentOutOfRangeException(nameof(initialVelocity), initialVelocity, "Spring velocity must be finite.");
         Position = initialPosition;
+        Velocity = initialVelocity;
         Target = initialPosition;
-        IsSettled = true;
+        IsSettled = Velocity == 0;
     }
 
     private long pendingTicks;

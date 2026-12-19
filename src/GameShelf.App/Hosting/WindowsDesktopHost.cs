@@ -27,6 +27,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
     private FullscreenActivityMonitor? _activity;
     private ExplorerDesktopSurface? _surface;
     private string? _monitorDevice;
+    private string? _preferredMonitorDevice;
     private int _generation;
     private double _lastDpiScale = 1.0;
     private bool _requestedDesktop, _disposed, _rebuild, _refreshing, _pendingRefresh;
@@ -90,7 +91,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
         ObjectDisposedException.ThrowIf(_disposed, this);
         var generation = ++_generation;
         _requestedDesktop = mode == DesktopHostMode.Desktop;
-        _monitorDevice = monitorDevice ?? _monitorDevice;
+        _preferredMonitorDevice = monitorDevice;
         _refresh.Stop();
         _rebuild = false;
         _pendingRefresh = false;
@@ -112,7 +113,8 @@ public sealed class WindowsDesktopHost : IDesktopHost
     private async Task AttachAsync(int generation)
     {
         Monitors = DesktopNative.GetMonitors();
-        var monitor = Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice) ?? Monitors.FirstOrDefault();
+        var monitor = Monitors.FirstOrDefault(m => m.DeviceName == _preferredMonitorDevice)
+            ?? Monitors.FirstOrDefault(m => m.IsPrimary) ?? Monitors.FirstOrDefault();
         if (monitor is null) throw new InvalidOperationException("No usable monitor was found.");
         _monitorDevice = monitor.DeviceName;
         var surface = _findSurface() ?? throw new InvalidOperationException("Explorer's interactive desktop surface is unavailable.");
@@ -188,6 +190,16 @@ public sealed class WindowsDesktopHost : IDesktopHost
             child = null; // Host now owns it.
         }
         finally { child?.Release(); }
+    }
+
+    internal void Reposition()
+    {
+        if (_desktop is not { } child || _surface is not { IsAlive: true } surface) return;
+        var monitor = Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice);
+        if (monitor is null) return;
+        try { Position(child, surface, monitor); }
+        catch (Exception exception) when (exception is Win32Exception or InvalidOperationException)
+        { FallBack(exception.Message); }
     }
 
     private void Position(DesktopShelfWindow child, ExplorerDesktopSurface surface, DesktopMonitor monitor)
@@ -431,7 +443,9 @@ public sealed class WindowsDesktopHost : IDesktopHost
 
     public Rect GetActiveWorkArea()
     {
-        var monitor = Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice) ?? Monitors.FirstOrDefault();
+        var device = Mode == DesktopHostMode.Desktop ? _monitorDevice : _preferredMonitorDevice;
+        var monitor = Monitors.FirstOrDefault(m => m.DeviceName == device)
+            ?? Monitors.FirstOrDefault(m => m.IsPrimary) ?? Monitors.FirstOrDefault();
         return monitor?.WorkArea ?? Rect.Empty;
     }
 
