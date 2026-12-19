@@ -142,6 +142,19 @@ public sealed class JsonSettingsStore(string path)
         }
         else if (boardWidgetsElement.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Invalid board widget settings.");
+        // Legacy dockFrostedGlass maps to a dock background only when the new property is absent;
+        // an explicit dockBackground always takes precedence.
+        if (!root.TryGetProperty("dockBackground", out _)
+            && root.TryGetProperty("dockFrostedGlass", out var dockFrostedGlass))
+        {
+            var migratedBackground = dockFrostedGlass.ValueKind switch
+            {
+                JsonValueKind.True => DockBackgroundKind.Mica,
+                JsonValueKind.False => DockBackgroundKind.Solid,
+                _ => throw new InvalidDataException("Invalid dock background settings.")
+            };
+            settings = settings with { DockBackground = migratedBackground };
+        }
         // Version 0 is the same preference shape; version 1 formalizes bounds and backup behavior.
         // Retired Action Bubble selections fall back without losing other preferences.
         settings = settings with { Version = 1, Layout = (int)settings.Layout == 1 ? LayoutMode.Shelf : settings.Layout };

@@ -49,6 +49,10 @@
       <Setter Property="Margin" Value="0,0,0,8"/>
       <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
     </Style>
+    <Style x:Key="DockBackgroundItemStyle" TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
+      <Setter Property="Padding" Value="8,3"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
   </Window.Resources>
   <Grid Margin="20">
     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -308,17 +312,100 @@
         <settings:SettingsPage x:Name="DockOptionsPage" Header="Dock options" Visibility="Collapsed">
           <StackPanel>
             <TextBlock Text="Display" Margin="0,0,0,6"/>
-            <ComboBox x:Name="DockMonitors" AutomationProperties.Name="Preferred monitor" SelectionChanged="Monitors_Changed" Margin="0,0,0,20"/>
+            <ComboBox x:Name="DockMonitors" MinHeight="32" AutomationProperties.Name="Preferred monitor" SelectionChanged="Monitors_Changed" Margin="0,0,0,20"/>
             <TextBlock Text="Adjust the Dock size and position on your selected monitor." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
             <TextBlock Text="Dock Style"/>
-            <ComboBox x:Name="DockStyleSelector" SelectedIndex="0" SelectionChanged="DockStyle_Changed" AutomationProperties.Name="Dock Style" Margin="0,6,0,8">
+            <ComboBox x:Name="DockStyleSelector" SelectedIndex="0" MinHeight="32" SelectionChanged="DockStyle_Changed" AutomationProperties.Name="Dock Style" Margin="0,6,0,8">
               <ComboBoxItem Content="Separate"/>
               <ComboBoxItem Content="Connected"/>
             </ComboBox>
-            <TextBlock Text="Connected removes the gap and bottom corners at the bottom work-area edge. Uses an approximate system-theme surface; exact taskbar blur, borders and third-party customizations are unavailable in this host." TextWrapping="Wrap" Margin="0,0,0,12"/>
-            <CheckBox x:Name="DockFrostedGlass" Content="Translucent background"
-                      Checked="Dock_Toggled" Unchecked="Dock_Toggled"/>
-            <TextBlock Text="Turn this off for a solid obsidian background with no blur. Desktop backdrop blur is not available yet." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
+            <TextBlock Text="Connected removes the gap and bottom corners at the bottom work-area edge. The Dock Background below applies in both styles; exact taskbar blur, borders and third-party customizations are unavailable in this host." TextWrapping="Wrap" Margin="0,0,0,12"/>
+            <TextBlock Text="Dock Background" Margin="0,0,0,6"/>
+            <ComboBox x:Name="DockBackgroundSelector" MinHeight="32" ItemContainerStyle="{StaticResource DockBackgroundItemStyle}" AutomationProperties.Name="Dock background" SelectionChanged="DockBackground_Changed" Margin="0,0,0,8">
+              <ComboBoxItem Tag="Transparent" AutomationProperties.Name="Transparent">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <settings:DockBackgroundSwatch Kind="Transparent" Width="36" Height="18" Margin="0,0,8,0"/>
+                  <TextBlock Text="Transparent" VerticalAlignment="Center"/>
+                </StackPanel>
+              </ComboBoxItem>
+              <ComboBoxItem Tag="Solid" AutomationProperties.Name="Solid">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <settings:DockBackgroundSwatch Kind="Solid" Width="36" Height="18" Margin="0,0,8,0"/>
+                  <TextBlock Text="Solid" VerticalAlignment="Center"/>
+                </StackPanel>
+              </ComboBoxItem>
+              <ComboBoxItem Tag="Mica" AutomationProperties.Name="Mica">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <settings:DockBackgroundSwatch Kind="Mica" Width="36" Height="18" Margin="0,0,8,0"/>
+                  <TextBlock Text="Mica" VerticalAlignment="Center"/>
+                </StackPanel>
+              </ComboBoxItem>
+              <ComboBoxItem Tag="MicaAlt" AutomationProperties.Name="Mica Alt">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <settings:DockBackgroundSwatch Kind="MicaAlt" Width="36" Height="18" Margin="0,0,8,0"/>
+                  <TextBlock Text="Mica Alt" VerticalAlignment="Center"/>
+                </StackPanel>
+              </ComboBoxItem>
+              <ComboBoxItem Tag="Acrylic" AutomationProperties.Name="Acrylic">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <settings:DockBackgroundSwatch Kind="Acrylic" Width="36" Height="18" Margin="0,0,8,0"/>
+                  <TextBlock Text="Acrylic" VerticalAlignment="Center"/>
+                </StackPanel>
+              </ComboBoxItem>
+              <ComboBoxItem Tag="AcrylicThin" AutomationProperties.Name="Acrylic Thin">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <settings:DockBackgroundSwatch Kind="AcrylicThin" Width="36" Height="18" Margin="0,0,8,0"/>
+                  <TextBlock Text="Acrylic Thin" VerticalAlignment="Center"/>
+                </StackPanel>
+              </ComboBoxItem>
+              <ComboBoxItem Tag="CustomColor" AutomationProperties.Name="Custom color">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <settings:DockBackgroundSwatch Kind="CustomColor" Width="36" Height="18" Margin="0,0,8,0"/>
+                  <TextBlock Text="Custom color" VerticalAlignment="Center"/>
+                </StackPanel>
+              </ComboBoxItem>
+              <ComboBoxItem Tag="CustomAcrylic" AutomationProperties.Name="Custom acrylic">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <settings:DockBackgroundSwatch Kind="CustomAcrylic" Width="36" Height="18" Margin="0,0,8,0"/>
+                  <TextBlock Text="Custom acrylic" VerticalAlignment="Center"/>
+                </StackPanel>
+              </ComboBoxItem>
+            </ComboBox>
+            <TextBlock Text="Transparent and translucent materials are previewed over an illustrative wallpaper; live desktop backdrop blur is unavailable to this host." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
+            <StackPanel x:Name="DockCustomColorOptions" Visibility="Collapsed" Margin="0,0,0,4">
+              <TextBlock Text="Custom color" Margin="0,0,0,6"/>
+              <DockPanel Margin="0,0,0,12">
+                <Button DockPanel.Dock="Right" Content="Choose…" Tag="{Binding ElementName=DockBackgroundCustomColor}" Click="ChooseColor_Click" AutomationProperties.Name="Choose dock background custom color" Margin="8,0,0,0"/>
+                <TextBox x:Name="DockBackgroundCustomColor" MaxLength="9" AutomationProperties.Name="Dock background custom color" TextChanged="DockBackground_TextChanged"/>
+              </DockPanel>
+              <TextBlock Text="The opacity slider controls transparency; color alpha is ignored." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
+              <DockPanel>
+                <TextBlock Text="Opacity" VerticalAlignment="Center"/>
+                <TextBlock Text="{Binding ElementName=DockBackgroundCustomOpacitySlider, Path=Value, StringFormat={}{0:P0}}" HorizontalAlignment="Right"/>
+              </DockPanel>
+              <Slider x:Name="DockBackgroundCustomOpacitySlider" Minimum="0" Maximum="1" TickFrequency="0.01" IsSnapToTickEnabled="True" Value="0.72"
+                      AutomationProperties.Name="Dock background custom opacity" ValueChanged="Dock_ValueChanged" Margin="0,6,0,12"/>
+            </StackPanel>
+            <StackPanel x:Name="DockCustomAcrylicOptions" Visibility="Collapsed" Margin="0,0,0,4">
+              <TextBlock Text="Tint color" Margin="0,0,0,6"/>
+              <DockPanel Margin="0,0,0,12">
+                <Button DockPanel.Dock="Right" Content="Choose…" Tag="{Binding ElementName=DockBackgroundCustomTintColor}" Click="ChooseColor_Click" AutomationProperties.Name="Choose dock background tint color" Margin="8,0,0,0"/>
+                <TextBox x:Name="DockBackgroundCustomTintColor" MaxLength="9" AutomationProperties.Name="Dock background tint color" TextChanged="DockBackground_TextChanged"/>
+              </DockPanel>
+              <TextBlock Text="The tint opacity slider controls transparency; color alpha is ignored." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
+              <DockPanel>
+                <TextBlock Text="Tint opacity" VerticalAlignment="Center"/>
+                <TextBlock Text="{Binding ElementName=DockBackgroundCustomTintOpacitySlider, Path=Value, StringFormat={}{0:P0}}" HorizontalAlignment="Right"/>
+              </DockPanel>
+              <Slider x:Name="DockBackgroundCustomTintOpacitySlider" Minimum="0" Maximum="1" TickFrequency="0.01" IsSnapToTickEnabled="True" Value="0.72"
+                      AutomationProperties.Name="Dock background tint opacity" ValueChanged="Dock_ValueChanged" Margin="0,6,0,12"/>
+              <DockPanel>
+                <TextBlock Text="Luminosity" VerticalAlignment="Center"/>
+                <TextBlock Text="{Binding ElementName=DockBackgroundCustomLuminositySlider, Path=Value, StringFormat={}{0:P0}}" HorizontalAlignment="Right"/>
+              </DockPanel>
+              <Slider x:Name="DockBackgroundCustomLuminositySlider" Minimum="0" Maximum="1" TickFrequency="0.01" IsSnapToTickEnabled="True" Value="0.5"
+                      AutomationProperties.Name="Dock background luminosity" ValueChanged="Dock_ValueChanged" Margin="0,6,0,12"/>
+            </StackPanel>
             <CheckBox x:Name="DockShadow" Content="Tray shadow" IsChecked="False"
                       Checked="DockShadow_Toggled" Unchecked="DockShadow_Toggled"/>
             <StackPanel x:Name="DockShadowOptions" Margin="0,-6,0,12">

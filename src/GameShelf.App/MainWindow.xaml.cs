@@ -517,11 +517,12 @@ public partial class MainWindow : Window
         _drag.IsEnabled = Preferences.EnableShelfDragging;
         ApplyBoardAppearance();
         EnsurePreviewContent();
+        var backgroundSpec = DockBackgroundSpec.From(Preferences);
         if (_previewDock is not null)
         {
             _previewDock.IconSize = Preferences.DockIconSize;
             _previewDock.TrayStyle = Preferences.DockStyle;
-            _previewDock.FrostedGlass = Preferences.DockFrostedGlass;
+            _previewDock.BackgroundSpec = backgroundSpec;
             _previewDock.ShadowEnabled = Preferences.DockShadow;
             _previewDock.ShadowOpacity = Preferences.DockShadowOpacity;
         }
@@ -529,7 +530,7 @@ public partial class MainWindow : Window
         {
             appearanceDock.IconSize = Preferences.DockIconSize;
             appearanceDock.TrayStyle = Preferences.DockStyle;
-            appearanceDock.FrostedGlass = Preferences.DockFrostedGlass;
+            appearanceDock.BackgroundSpec = backgroundSpec;
             appearanceDock.ShadowEnabled = Preferences.DockShadow;
             appearanceDock.ShadowOpacity = Preferences.DockShadowOpacity;
         }
@@ -891,7 +892,7 @@ public partial class MainWindow : Window
             CanEditGames = _settings?.Loaded.CanSave == true,
             IconSize = Preferences.DockIconSize,
             TrayStyle = Preferences.DockStyle,
-            FrostedGlass = Preferences.DockFrostedGlass,
+            BackgroundSpec = DockBackgroundSpec.From(Preferences),
             ShadowEnabled = Preferences.DockShadow,
             ShadowOpacity = Preferences.DockShadowOpacity,
             AvailableWidth = workArea.Width
@@ -925,7 +926,7 @@ public partial class MainWindow : Window
                     CanEditGames = _settings?.Loaded.CanSave == true,
                     IconSize = Preferences.DockIconSize,
                     TrayStyle = Preferences.DockStyle,
-                    FrostedGlass = Preferences.DockFrostedGlass,
+                    BackgroundSpec = DockBackgroundSpec.From(Preferences),
                     ShadowEnabled = Preferences.DockShadow,
                     ShadowOpacity = Preferences.DockShadowOpacity
                 };

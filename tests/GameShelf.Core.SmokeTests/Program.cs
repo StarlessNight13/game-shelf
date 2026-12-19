@@ -35,10 +35,19 @@ Require(defaults.BubbleHorizontalPosition == 1 && defaults.BubbleVerticalPositio
 Require((int)LayoutMode.Dock == 2, "Dock must keep layout value 2.");
 Require(defaults.DockIconSize == UserSettings.DefaultDockIconSize && defaults.DockIconSize == 40
     && defaults.DockHorizontalPosition == 0.5 && defaults.DockBottomOffset == 12
-    && defaults.DockFrostedGlass && UserSettings.DefaultDockFrostedGlass
     && !defaults.DockShadow && !UserSettings.DefaultDockShadow
     && defaults.DockShadowOpacity == UserSettings.DefaultDockShadowOpacity && defaults.DockShadowOpacity == 0.5,
-    "Default dock preferences must be 40 DIP icons, centered, 12 DIP above the work area with frosted glass and no tray shadow.");
+    "Default dock preferences must be 40 DIP icons, centered, 12 DIP above the work area with no tray shadow.");
+Require(defaults.DockBackground == DockBackgroundKind.Mica
+    && defaults.DockBackgroundCustomColor == "#101214" && defaults.DockBackgroundCustomOpacity == 0.72
+    && defaults.DockBackgroundCustomTintColor == "#101214" && defaults.DockBackgroundCustomTintOpacity == 0.72
+    && defaults.DockBackgroundCustomLuminosity == 0.5,
+    "Default dock background must be Mica with #101214 custom/tint colors at 0.72 opacity and 0.5 luminosity.");
+Require((int)DockBackgroundKind.Transparent == 0 && (int)DockBackgroundKind.Solid == 1
+    && (int)DockBackgroundKind.Mica == 2 && (int)DockBackgroundKind.MicaAlt == 3
+    && (int)DockBackgroundKind.Acrylic == 4 && (int)DockBackgroundKind.AcrylicThin == 5
+    && (int)DockBackgroundKind.CustomColor == 6 && (int)DockBackgroundKind.CustomAcrylic == 7,
+    "Dock background persistence values changed.");
 Require(defaults.BoardWidgets.Widgets.Single(w => w.Enabled).Kind == BoardWidgetKind.GameCount
     && defaults.BoardWidgets.Widgets.Single(w => w.Enabled).Zone == BoardWidgetZone.Center, "Fresh widget default must be centered GameCount only.");
 Require(defaults.BoardWidgets.Widgets.Length == Enum.GetValues<BoardWidgetKind>().Length, "Fresh widget defaults must include every widget kind.");
@@ -54,7 +63,7 @@ try
     {
         Layout = LayoutMode.Shelf, BubbleAppearance = BubbleAppearance.Hexagon,
         BubbleHorizontalPosition = 0.25, BubbleVerticalPosition = 0.75,
-        DockIconSize = 48, DockHorizontalPosition = 0.25, DockBottomOffset = 180, DockFrostedGlass = false,
+        DockIconSize = 48, DockHorizontalPosition = 0.25, DockBottomOffset = 180, DockBackground = DockBackgroundKind.Solid,
         DockShadow = true, DockShadowOpacity = 0.35
     };
     await store.SaveAsync(saved);
@@ -64,7 +73,7 @@ try
     Require(loaded.BubbleHorizontalPosition == 0.25, "Round trip lost horizontal bubble position.");
     Require(loaded.BubbleVerticalPosition == 0.75, "Round trip lost vertical bubble position.");
     Require(loaded.DockIconSize == 48 && loaded.DockHorizontalPosition == 0.25 && loaded.DockBottomOffset == 180
-        && !loaded.DockFrostedGlass && loaded.DockShadow && loaded.DockShadowOpacity == 0.35,
+        && loaded.DockBackground == DockBackgroundKind.Solid && loaded.DockShadow && loaded.DockShadowOpacity == 0.35,
         "Round trip lost dock preferences or changed them with saved bubble placement.");
     Require(loaded.BottomOffset == defaults.BottomOffset && loaded.HorizontalPosition == defaults.HorizontalPosition,
         "Dock preferences must stay independent of Shelf placement.");
@@ -93,7 +102,7 @@ try
     Require(legacy.Layout == LayoutMode.Shelf, "Legacy settings must default to Shelf.");
     Require(legacy.BubbleHorizontalPosition == 1 && legacy.BubbleVerticalPosition == 0, "Legacy settings must default bubble placement to (1,0).");
     Require(legacy.DockIconSize == 40 && legacy.DockHorizontalPosition == 0.5 && legacy.DockBottomOffset == 12
-        && legacy.DockFrostedGlass && !legacy.DockShadow && legacy.DockShadowOpacity == 0.5,
+        && legacy.DockBackground == DockBackgroundKind.Mica && !legacy.DockShadow && legacy.DockShadowOpacity == 0.5,
         "Legacy settings without dock fields must receive dock defaults.");
 
     Require(legacy.BubbleAppearance == BubbleAppearance.Circle, "Legacy settings must default to Circle.");
@@ -195,7 +204,7 @@ try
         && missingDock.Settings.HorizontalPosition == 0.3 && missingDock.Settings.BottomOffset == 40
         && missingDock.Settings.BubbleHorizontalPosition == 0.2 && missingDock.Settings.BubbleVerticalPosition == 0.8
         && missingDock.Settings.DockIconSize == 40 && missingDock.Settings.DockHorizontalPosition == 0.5
-        && missingDock.Settings.DockBottomOffset == 12 && missingDock.Settings.DockFrostedGlass
+        && missingDock.Settings.DockBottomOffset == 12 && missingDock.Settings.DockBackground == DockBackgroundKind.Mica
         && !missingDock.Settings.DockShadow && missingDock.Settings.DockShadowOpacity == 0.5,
         "Settings without Dock fields must default Dock preferences while preserving existing fields.");
     await missingDockStore.SaveAsync(missingDock.Settings);
@@ -204,7 +213,7 @@ try
         && missingDockReloaded.HorizontalPosition == 0.3 && missingDockReloaded.BottomOffset == 40
         && missingDockReloaded.BubbleHorizontalPosition == 0.2 && missingDockReloaded.BubbleVerticalPosition == 0.8
         && missingDockReloaded.DockIconSize == 40 && missingDockReloaded.DockHorizontalPosition == 0.5
-        && missingDockReloaded.DockBottomOffset == 12 && missingDockReloaded.DockFrostedGlass
+        && missingDockReloaded.DockBottomOffset == 12 && missingDockReloaded.DockBackground == DockBackgroundKind.Mica
         && !missingDockReloaded.DockShadow && missingDockReloaded.DockShadowOpacity == 0.5,
         "Saving migrated settings must preserve existing fields and store default Dock preferences.");
 
@@ -252,6 +261,85 @@ try
             && !invalidDock.Settings.DockShadow && invalidDock.Settings.DockShadowOpacity == 0.5
             && await File.ReadAllTextAsync(badDockPath) == badDockJson,
             "Malformed dock values must preserve data read-only with safe defaults.");
+    }
+
+    // Dock background: every kind and customization field round-trips; legacy frosted-glass migrates.
+    var backgroundStore = new JsonSettingsStore(Path.Combine(settingsRoot, "dock-background.json"));
+    await backgroundStore.LoadAsync();
+    foreach (var kind in Enum.GetValues<DockBackgroundKind>())
+    {
+        await backgroundStore.SaveAsync(new UserSettings { DockBackground = kind, DockBackgroundCustomColor = "#A1B2C3",
+            DockBackgroundCustomOpacity = 0.25, DockBackgroundCustomTintColor = "#FEDCBA",
+            DockBackgroundCustomTintOpacity = 0.33, DockBackgroundCustomLuminosity = 0.9 });
+        var backgroundLoaded = (await backgroundStore.LoadAsync()).Settings;
+        Require(backgroundLoaded.DockBackground == kind && backgroundLoaded.DockBackgroundCustomColor == "#A1B2C3"
+            && backgroundLoaded.DockBackgroundCustomOpacity == 0.25 && backgroundLoaded.DockBackgroundCustomTintColor == "#FEDCBA"
+            && backgroundLoaded.DockBackgroundCustomTintOpacity == 0.33 && backgroundLoaded.DockBackgroundCustomLuminosity == 0.9,
+            $"Dock background {kind} and its customization fields must round-trip.");
+    }
+    foreach (var (legacyFrosted, expected) in new[] { (true, DockBackgroundKind.Mica), (false, DockBackgroundKind.Solid) })
+    {
+        var legacyBackgroundPath = Path.Combine(settingsRoot, $"legacy-background-{legacyFrosted}.json");
+        await File.WriteAllTextAsync(legacyBackgroundPath, "{\"version\":1,\"dockFrostedGlass\":" + legacyFrosted.ToString().ToLowerInvariant() + "}");
+        var legacyBackground = (await new JsonSettingsStore(legacyBackgroundPath).LoadAsync()).Settings;
+        Require(legacyBackground.DockBackground == expected,
+            $"Legacy dockFrostedGlass={legacyFrosted} must migrate to {expected}.");
+    }
+    foreach (var (json, expected) in new[]
+    {
+        ("{\"version\":1,\"dockFrostedGlass\":true,\"dockBackground\":0}", DockBackgroundKind.Transparent),
+        ("{\"version\":1,\"dockFrostedGlass\":false,\"dockBackground\":2}", DockBackgroundKind.Mica)
+    })
+    {
+        var bothPath = Path.Combine(settingsRoot, "background-both-" + Guid.NewGuid().ToString("N") + ".json");
+        await File.WriteAllTextAsync(bothPath, json);
+        var both = (await new JsonSettingsStore(bothPath).LoadAsync()).Settings;
+        Require(both.DockBackground == expected, "An explicit dockBackground must take precedence over dockFrostedGlass.");
+    }
+    foreach (var badBackground in new UserSettings[]
+    {
+        new() { DockBackground = (DockBackgroundKind)(-1) }, new() { DockBackground = (DockBackgroundKind)8 },
+        new() { DockBackground = (DockBackgroundKind)99 },
+        new() { DockBackgroundCustomColor = null! }, new() { DockBackgroundCustomColor = "" },
+        new() { DockBackgroundCustomColor = "red" }, new() { DockBackgroundCustomColor = "#12345" },
+        new() { DockBackgroundCustomColor = "#GGGGGG" }, new() { DockBackgroundCustomColor = "101214" },
+        new() { DockBackgroundCustomTintColor = null! }, new() { DockBackgroundCustomTintColor = "" },
+        new() { DockBackgroundCustomTintColor = "red" }, new() { DockBackgroundCustomTintColor = "#12345" },
+        new() { DockBackgroundCustomTintColor = "#GGGGGG" }, new() { DockBackgroundCustomTintColor = "101214" },
+        new() { DockBackgroundCustomOpacity = -0.01 }, new() { DockBackgroundCustomOpacity = 1.01 },
+        new() { DockBackgroundCustomOpacity = double.NaN }, new() { DockBackgroundCustomOpacity = double.PositiveInfinity },
+        new() { DockBackgroundCustomOpacity = double.NegativeInfinity },
+        new() { DockBackgroundCustomTintOpacity = -0.01 }, new() { DockBackgroundCustomTintOpacity = 1.01 },
+        new() { DockBackgroundCustomTintOpacity = double.NaN }, new() { DockBackgroundCustomTintOpacity = double.PositiveInfinity },
+        new() { DockBackgroundCustomTintOpacity = double.NegativeInfinity },
+        new() { DockBackgroundCustomLuminosity = -0.01 }, new() { DockBackgroundCustomLuminosity = 1.01 },
+        new() { DockBackgroundCustomLuminosity = double.NaN }, new() { DockBackgroundCustomLuminosity = double.PositiveInfinity },
+        new() { DockBackgroundCustomLuminosity = double.NegativeInfinity }
+    })
+    {
+        try { badBackground.Validate(); throw new Exception("Expected dock background validation failure."); }
+        catch (InvalidDataException) { }
+    }
+    foreach (var goodBackground in new UserSettings[]
+    {
+        new() { DockBackgroundCustomOpacity = 0, DockBackgroundCustomTintOpacity = 1, DockBackgroundCustomLuminosity = 0 },
+        new() { DockBackgroundCustomOpacity = 1, DockBackgroundCustomTintOpacity = 0, DockBackgroundCustomLuminosity = 1 },
+        new() { DockBackgroundCustomColor = "#80112233", DockBackgroundCustomTintColor = "#abcdef" }
+    })
+        goodBackground.Validate();
+    foreach (var badBackgroundJson in new[]
+    {
+        "{\"version\":1,\"dockBackground\":99}", "{\"version\":1,\"dockBackground\":-1}",
+        "{\"version\":1,\"dockBackgroundCustomColor\":\"red\"}", "{\"version\":1,\"dockBackgroundCustomOpacity\":1.1}",
+        "{\"version\":1,\"dockBackgroundCustomLuminosity\":-0.1}"
+    })
+    {
+        var badBackgroundPath = Path.Combine(settingsRoot, "invalid-background-" + Guid.NewGuid().ToString("N") + ".json");
+        await File.WriteAllTextAsync(badBackgroundPath, badBackgroundJson);
+        var invalidBackground = await new JsonSettingsStore(badBackgroundPath).LoadAsync();
+        Require(!invalidBackground.CanSave && invalidBackground.Settings.DockBackground == DockBackgroundKind.Mica
+            && await File.ReadAllTextAsync(badBackgroundPath) == badBackgroundJson,
+            "Invalid dock background values must preserve data read-only with safe defaults.");
     }
 
     // Shelf board: defaults validate, saved choices round-trip, and out-of-range/unsafe values are rejected.

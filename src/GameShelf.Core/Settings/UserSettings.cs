@@ -21,7 +21,6 @@ public sealed record UserSettings
     public const double DefaultDockIconSize = 40;
     public const double DefaultDockHorizontalPosition = 0.5;
     public const double DefaultDockBottomOffset = 12;
-    public const bool DefaultDockFrostedGlass = true;
     public const bool DefaultDockShadow = false;
     public const double MinimumDockShadowOpacity = 0;
     public const double MaximumDockShadowOpacity = 1;
@@ -65,9 +64,14 @@ public sealed record UserSettings
     public double DockHorizontalPosition { get; init; } = DefaultDockHorizontalPosition;
     /// <summary>Distance in DIPs between the dock and the selected work area's bottom edge.</summary>
     public double DockBottomOffset { get; init; } = DefaultDockBottomOffset;
-    /// <summary>Applies the translucent frosted-glass finish to the Dock tray; appearance only, no live blur.</summary>
     public DockStyle DockStyle { get; init; } = DockStyle.Separate;
-    public bool DockFrostedGlass { get; init; } = DefaultDockFrostedGlass;
+    /// <summary>Dock tray background material; appearance only.</summary>
+    public DockBackgroundKind DockBackground { get; init; } = DockBackgroundKind.Mica;
+    public string DockBackgroundCustomColor { get; init; } = "#101214";
+    public double DockBackgroundCustomOpacity { get; init; } = 0.72;
+    public string DockBackgroundCustomTintColor { get; init; } = "#101214";
+    public double DockBackgroundCustomTintOpacity { get; init; } = 0.72;
+    public double DockBackgroundCustomLuminosity { get; init; } = 0.5;
     /// <summary>Shows the detached Dock tray shadow; the Connected style omits it.</summary>
     public bool DockShadow { get; init; } = DefaultDockShadow;
     /// <summary>Detached Dock shadow opacity, 0–1.</summary>
@@ -93,6 +97,11 @@ public sealed record UserSettings
             || !double.IsFinite(DockShadowOpacity) || DockShadowOpacity is < MinimumDockShadowOpacity or > MaximumDockShadowOpacity
             || MonitorDevice is { Length: > 128 } || MonitorDevice?.Any(char.IsControl) == true)
             throw new InvalidDataException("Unsupported settings values.");
+        if (!Enum.IsDefined(DockBackground) || !IsHexColor(DockBackgroundCustomColor) || !IsHexColor(DockBackgroundCustomTintColor)
+            || !double.IsFinite(DockBackgroundCustomOpacity) || DockBackgroundCustomOpacity is < 0 or > 1
+            || !double.IsFinite(DockBackgroundCustomTintOpacity) || DockBackgroundCustomTintOpacity is < 0 or > 1
+            || !double.IsFinite(DockBackgroundCustomLuminosity) || DockBackgroundCustomLuminosity is < 0 or > 1)
+            throw new InvalidDataException("Unsupported dock background values.");
         if (!double.IsFinite(BoardHeight) || BoardHeight is < MinimumBoardHeight or > MaximumBoardHeight
             || !double.IsFinite(BoardWidth) || (BoardWidth != 0 && BoardWidth is < MinimumBoardWidth or > MaximumBoardWidth)
             || !IsHexColor(BoardColor) || !IsHexColor(BoardTextColor)

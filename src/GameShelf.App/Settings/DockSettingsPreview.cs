@@ -82,8 +82,15 @@ public sealed class DockSettingsPreview : FrameworkElement
     ];
     private static readonly Pen HighlightPen = FrozenPen(HighlightStroke, 1.5);
     private static readonly Pen BaselinePen = FrozenPen(BaselineBrush, 1, dashed: true);
+    private static readonly Pen TrayBorderPen = FrozenPen(DockAppearance.TrayBorderBrush(), 1);
+    // Not frozen: the system brush itself tracks the high-contrast palette.
+    private static readonly Pen HighContrastTrayBorderPen = new(SystemColors.WindowTextBrush, 1);
+
+    /// <summary>Tray border brush matching the real tray, including the high-contrast override.</summary>
+    internal static Brush ResolveTrayBorderBrush(bool highContrast) =>
+        highContrast ? SystemColors.WindowTextBrush : DockAppearance.TrayBorderBrush();
     public bool Connected { get; set; }
-    private bool _frostedGlass = UserSettings.DefaultDockFrostedGlass;
+    private DockBackgroundSpec _backgroundSpec = DockBackgroundSpec.Default;
     private bool _shadowEnabled = UserSettings.DefaultDockShadow;
     private double _shadowOpacity = UserSettings.DefaultDockShadowOpacity;
     private double _iconSize = UserSettings.DefaultDockIconSize;
@@ -114,16 +121,19 @@ public sealed class DockSettingsPreview : FrameworkElement
         set => SetValue(ref _bottomOffset, value, UserSettings.DefaultDockBottomOffset);
     }
 
-    public bool FrostedGlass
+    /// <summary>Material drawn for the tray; resolved through the shared DockAppearance API.</summary>
+    public DockBackgroundSpec BackgroundSpec
     {
-        get => _frostedGlass;
+        get => _backgroundSpec;
         set
         {
-            if (_frostedGlass == value) return;
-            _frostedGlass = value;
+            if (_backgroundSpec.Equals(value)) return;
+            _backgroundSpec = value;
             InvalidateVisual();
         }
     }
+
+    public DockBackgroundKind BackgroundKind => _backgroundSpec.Kind;
 
     public bool ShadowEnabled
     {
@@ -148,27 +158,27 @@ public sealed class DockSettingsPreview : FrameworkElement
         }
     }
 
-    public void Update(double iconSize, double horizontalPosition, double bottomOffset, bool frostedGlass,
+    public void Update(double iconSize, double horizontalPosition, double bottomOffset, DockBackgroundSpec background,
         bool shadowEnabled, double shadowOpacity)
     {
         _iconSize = FiniteOr(iconSize, UserSettings.DefaultDockIconSize);
         _horizontalPosition = FiniteOr(horizontalPosition, UserSettings.DefaultDockHorizontalPosition);
         _bottomOffset = FiniteOr(bottomOffset, UserSettings.DefaultDockBottomOffset);
-        _frostedGlass = frostedGlass;
+        _backgroundSpec = background;
         _shadowEnabled = shadowEnabled && !Connected;
         _shadowOpacity = ClampOpacity(shadowOpacity);
         InvalidateVisual();
     }
 
-    public void Update(double iconSize, double horizontalPosition, double bottomOffset, bool frostedGlass) =>
-        Update(iconSize, horizontalPosition, bottomOffset, frostedGlass, _shadowEnabled, _shadowOpacity);
+    public void Update(double iconSize, double horizontalPosition, double bottomOffset, DockBackgroundSpec background) =>
+        Update(iconSize, horizontalPosition, bottomOffset, background, _shadowEnabled, _shadowOpacity);
 
     public void Update(UserSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
         Connected = settings.DockStyle == DockStyle.Connected;
-        Update(settings.DockIconSize, settings.DockHorizontalPosition, settings.DockBottomOffset, settings.DockFrostedGlass,
-            settings.DockShadow, settings.DockShadowOpacity);
+        Update(settings.DockIconSize, settings.DockHorizontalPosition, settings.DockBottomOffset,
+            DockBackgroundSpec.From(settings), settings.DockShadow, settings.DockShadowOpacity);
     }
 
     protected override Size MeasureOverride(Size availableSize) =>
@@ -178,12 +188,13 @@ public sealed class DockSettingsPreview : FrameworkElement
     {
         var result = DockPreviewLayout.Calculate(_iconSize, _horizontalPosition, Connected ? 0 : _bottomOffset);
         var baseline = DockPreviewLayout.ViewportHeight - DockPreviewLayout.BaselineInset;
-        var trayPen = new Pen(DockAppearance.TrayBorderBrush(_frostedGlass), 1);
-        trayPen.Freeze();
+        // Illustrative wallpaper behind the tray so translucent materials read clearly.
+        drawingContext.DrawRectangle(DockBackgroundSwatch.IllustrativeWallpaper, null,
+            new Rect(0, 0, DockPreviewLayout.ViewportWidth, DockPreviewLayout.ViewportHeight));
         drawingContext.DrawLine(BaselinePen, new Point(16, baseline), new Point(DockPreviewLayout.ViewportWidth - 16, baseline));
-        var trayBrush = _frostedGlass
-            ? DockAppearance.TrayBrush(true)
-            : DockAppearance.TrayBrush(false);
+        var highContrast = SystemParameters.HighContrast;
+        var trayPen = highContrast ? HighContrastTrayBorderPen : TrayBorderPen;
+        var trayBrush = DockAppearance.ResolveBackground(_backgroundSpec, highContrast);
         var trayRadius = result.Tray.Height / 2;
         var shadowVisible = !Connected && _shadowEnabled && _shadowOpacity > 0;
         if (shadowVisible)

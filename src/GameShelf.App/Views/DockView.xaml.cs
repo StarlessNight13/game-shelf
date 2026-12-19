@@ -55,7 +55,7 @@ public sealed partial class DockView : UserControl
     private long _lastFrameTimestamp;
     private bool _reducedMotion;
     private bool _highContrast;
-    private bool _frostedGlass = UserSettings.DefaultDockFrostedGlass;
+    private DockBackgroundSpec _backgroundSpec = DockBackgroundSpec.Default;
     private bool _shadowEnabled = UserSettings.DefaultDockShadow;
     private double _shadowOpacity = UserSettings.DefaultDockShadowOpacity;
     // Keep the shadow within the 8-DIP bottom gutter so it is not clipped at the host edge.
@@ -163,14 +163,18 @@ public sealed partial class DockView : UserControl
         }
     }
 
-    /// <summary>Applies the translucent frosted-glass tray finish; high contrast uses system colors.</summary>
-    public bool FrostedGlass
+    /// <summary>
+    /// Tray background material, applied immediately without restart. Both
+    /// Connected and Separated styles share this surface; only their geometry
+    /// and shadow differ. High contrast overrides the selected material.
+    /// </summary>
+    public DockBackgroundSpec BackgroundSpec
     {
-        get => _frostedGlass;
+        get => _backgroundSpec;
         set
         {
-            if (_frostedGlass == value) return;
-            _frostedGlass = value;
+            if (_backgroundSpec.Equals(value)) return;
+            _backgroundSpec = value;
             ApplyTheme();
         }
     }
@@ -542,16 +546,17 @@ public sealed partial class DockView : UserControl
         }
         else
         {
-            Resources["DockTrayBrush"] = DockAppearance.TrayBrush(_frostedGlass);
-            Resources["DockTrayBorderBrush"] = DockAppearance.TrayBorderBrush(_frostedGlass);
+            Resources["DockTrayBrush"] = DockAppearance.ResolveBackground(_backgroundSpec);
+            Resources["DockTrayBorderBrush"] = DockAppearance.TrayBorderBrush();
             Resources["DockTextBrush"] = Frozen(DockAppearance.Foreground);
             Resources["DockTitleBackgroundBrush"] = Frozen(Color.FromArgb(0xE6, 0x10, 0x12, 0x14));
             Resources["DockFocusBrush"] = Frozen(DockAppearance.Primary);
             Resources["DockNavBackgroundBrush"] = Frozen(DockAppearance.Muted);
             Resources["DockNavBorderBrush"] = Frozen(DockAppearance.Border);
         }
-        // Desktop backdrop blur is unavailable for this Explorer-child host; both
-        // styles retain the obsidian tint, with connected geometry preserved.
+        // The tray fill comes from ResolveBackground for both styles (native
+        // backdrop blur is unavailable in this host); only Connected geometry
+        // and shadow omission differ above.
         if (_style == DockStyle.Connected || !_shadowEnabled || _shadowOpacity <= 0)
         {
             Tray.Effect = null;

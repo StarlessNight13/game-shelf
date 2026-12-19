@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using GameShelf.App.Background;
 using GameShelf.App.Hosting;
+using GameShelf.App.Presentation;
 using GameShelf.App.Settings;
 using GameShelf.App.Updates;
 using GameShelf.Core.Catalog;
@@ -30,6 +31,7 @@ internal static class Program
                 await StorageAsync(root);
                 ProjectionAndPlacement();
                 DockPreviewLayoutContracts();
+                DockBackgroundSwatchContracts();
                 await CoordinatorAsync(root);
                 await DockSettingsAsync(root);
                 await BoardPreviewRoundTripAsync(root);
@@ -209,6 +211,100 @@ internal static class Program
             "Dock illustration must clamp out-of-range values to the supported settings bounds.");
     }
 
+    private static void DockBackgroundSwatchContracts()
+    {
+        // Tag-based selection must not depend on item order matching the enum.
+        var shuffled = new ComboBox();
+        foreach (var tag in new[] { "CustomAcrylic", "Solid", "Transparent" })
+            shuffled.Items.Add(new ComboBoxItem { Tag = tag });
+        Check(DockBackgroundSettingsHelper.TrySelectByTag(shuffled, DockBackgroundKind.Transparent)
+            && shuffled.SelectedIndex == 2
+            && ((ComboBoxItem)shuffled.SelectedItem!).Tag as string == "Transparent",
+            "Dock Background selection did not match the item Tag in a shuffled selector.");
+        var unmatched = new ComboBox();
+        foreach (var tag in new[] { "Solid", "Transparent" })
+            unmatched.Items.Add(new ComboBoxItem { Tag = tag });
+        Check(!DockBackgroundSettingsHelper.TrySelectByTag(unmatched, DockBackgroundKind.CustomColor)
+            && unmatched.SelectedIndex == 0,
+            "Dock Background selection without a matching Tag must fall back safely.");
+        Check(!DockBackgroundSettingsHelper.TrySelectByTag(new ComboBox(), DockBackgroundKind.Mica),
+            "Dock Background selection on an empty selector must not throw.");
+
+        // Picker output is normalized to #RRGGBB; typed #AARRGGBB stays accepted downstream.
+        Check(DockBackgroundSettingsHelper.NormalizePickerColor("#80112233") == "#112233"
+            && DockBackgroundSettingsHelper.NormalizePickerColor("#112233") == "#112233"
+            && DockBackgroundSettingsHelper.NormalizePickerColor("  #aabbcc ") == "#AABBCC"
+            && DockBackgroundSettingsHelper.NormalizePickerColor("not-a-color") == "not-a-color",
+            "Color-picker output was not normalized to #RRGGBB (alpha dropped).");
+        Check(UserSettings.IsHexColor("#80112233")
+            && DockAppearance.ResolveBackground(new DockBackgroundSpec(
+                DockBackgroundKind.CustomAcrylic, "#101214", 0.72, "#80112233", 0.5, 0.5)) is not null,
+            "Core validation and the resolver must keep accepting #AARRGGBB from external/legacy JSON.");
+        // The Settings read path drops typed alpha so the sliders are the sole
+        // transparency control; invalid text still falls back for validation.
+        Check(DockBackgroundSettingsHelper.NormalizeHexColor("#80112233", "#101214") == "#112233"
+            && DockBackgroundSettingsHelper.NormalizeHexColor("  #aabbcc ", "#101214") == "#AABBCC"
+            && DockBackgroundSettingsHelper.NormalizeHexColor("not-a-color", "#80112233") == "#112233"
+            && DockBackgroundSettingsHelper.NormalizeHexColor("not-a-color", "garbage") == "garbage"
+            && DockBackgroundSettingsHelper.NormalizeHexColor(null, "#101214") == "#101214",
+            "Typed dock colors must normalize to #RRGGBB in the Settings read path.");
+
+        // Unset CustomSpec renders defaults for the kind; DP-set values and Kind changes react.
+        var swatch = new DockBackgroundSwatch();
+        Check(swatch.CustomSpec is null && swatch.EffectiveSpec == DockBackgroundSpec.Default,
+            "An unset swatch spec must render the default spec for its kind.");
+        swatch.Kind = DockBackgroundKind.CustomColor;
+        Check(swatch.EffectiveSpec == (DockBackgroundSpec.Default with { Kind = DockBackgroundKind.CustomColor }),
+            "Kind alone must render the defaults for the new kind.");
+        var supplied = new DockBackgroundSpec(DockBackgroundKind.Mica, "#112233", 0.4, "#445566", 0.3, 0.2);
+        swatch.SetValue(DockBackgroundSwatch.CustomSpecProperty, supplied);
+        Check(swatch.EffectiveSpec.Kind == DockBackgroundKind.CustomColor
+            && swatch.EffectiveSpec.CustomColor == "#112233"
+            && swatch.EffectiveSpec.CustomTintColor == "#445566",
+            "A DP-set custom spec must keep the swatch kind and its custom values.");
+        swatch.Kind = DockBackgroundKind.CustomAcrylic;
+        Check(swatch.EffectiveSpec.Kind == DockBackgroundKind.CustomAcrylic
+            && swatch.EffectiveSpec.CustomTintColor == "#445566"
+            && Math.Abs(swatch.EffectiveSpec.CustomTintOpacity - 0.3) < 0.0001,
+            "Changing Kind must re-render for the new kind while keeping supplied values.");
+        swatch.SetValue(DockBackgroundSwatch.CustomSpecProperty, null);
+        Check(swatch.CustomSpec is null
+            && swatch.EffectiveSpec == (DockBackgroundSpec.Default with { Kind = DockBackgroundKind.CustomAcrylic }),
+            "Clearing the custom spec must fall back to the kind defaults.");
+
+        // ApplySpec early-outs on unchanged/irrelevant inputs and applies relevant changes once.
+        var applied = new DockBackgroundSwatch { Kind = DockBackgroundKind.CustomAcrylic };
+        applied.ApplySpec(supplied);
+        Check(applied.AppliedSpecCount == 1 && applied.EffectiveSpec.CustomTintColor == "#445566",
+            "The first ApplySpec must apply the live spec.");
+        applied.ApplySpec(supplied);
+        applied.ApplySpec(supplied with { CustomColor = "#999999", CustomOpacity = 0.9 });
+        Check(applied.AppliedSpecCount == 1,
+            "ApplySpec must early-out for unchanged or kind-irrelevant field changes.");
+        applied.ApplySpec(supplied with { CustomTintOpacity = 0.31 });
+        Check(applied.AppliedSpecCount == 2,
+            "ApplySpec must apply a relevant custom-field change.");
+
+        // Clip geometry is cached per size and frozen.
+        var first = DockBackgroundSwatch.GetClipGeometry(36, 18);
+        var second = DockBackgroundSwatch.GetClipGeometry(36, 18);
+        var other = DockBackgroundSwatch.GetClipGeometry(52, 28);
+        Check(ReferenceEquals(first, second) && first.IsFrozen && !ReferenceEquals(first, other)
+            && first.Bounds == new Rect(0, 0, 36, 18)
+            && DockBackgroundSwatch.CachedClipGeometryCount >= 2,
+            "Swatch clip geometry must be cached frozen per size.");
+
+        // High-contrast branch (explicit flag; no real high-contrast desktop needed).
+        Check(ReferenceEquals(DockAppearance.ResolveBackground(supplied, highContrast: true), SystemColors.WindowBrush),
+            "High contrast must override the selected Dock Background material.");
+        Check(ReferenceEquals(DockSettingsPreview.ResolveTrayBorderBrush(false), DockAppearance.TrayBorderBrush())
+            && ReferenceEquals(DockSettingsPreview.ResolveTrayBorderBrush(true), SystemColors.WindowTextBrush),
+            "The illustrative tray border must match the real tray border, including high contrast.");
+        Check(ReferenceEquals(DockBackgroundSwatch.ResolveBorderPen(true).Brush, SystemColors.WindowTextBrush)
+            && !ReferenceEquals(DockBackgroundSwatch.ResolveBorderPen(false).Brush, SystemColors.WindowTextBrush),
+            "The swatch border must use the system text brush under high contrast and stay visible.");
+    }
+
     private static async Task DockSettingsAsync(string root)
     {
         var path = Path.Combine(root, "dock-settings.json");
@@ -226,14 +322,22 @@ internal static class Program
             DockIconSize = 48,
             DockHorizontalPosition = 0.25,
             DockBottomOffset = 90,
-            DockFrostedGlass = false,
+            DockBackground = DockBackgroundKind.CustomAcrylic,
+            DockBackgroundCustomColor = "#203040",
+            DockBackgroundCustomOpacity = 0.66,
+            DockBackgroundCustomTintColor = "#A0B0C0",
+            DockBackgroundCustomTintOpacity = 0.44,
+            DockBackgroundCustomLuminosity = 0.37,
             DockShadow = true,
             DockShadowOpacity = 0.35
         };
         await session.SaveAsync(original, updateStartup: false);
         var reloaded = (await new JsonSettingsStore(path).LoadAsync()).Settings;
         Check(reloaded.DockIconSize == 48 && reloaded.DockHorizontalPosition == 0.25
-            && reloaded.DockBottomOffset == 90 && !reloaded.DockFrostedGlass
+            && reloaded.DockBottomOffset == 90 && reloaded.DockBackground == DockBackgroundKind.CustomAcrylic
+            && reloaded.DockBackgroundCustomColor == "#203040" && Math.Abs(reloaded.DockBackgroundCustomOpacity - 0.66) < 0.0001
+            && reloaded.DockBackgroundCustomTintColor == "#A0B0C0" && Math.Abs(reloaded.DockBackgroundCustomTintOpacity - 0.44) < 0.0001
+            && Math.Abs(reloaded.DockBackgroundCustomLuminosity - 0.37) < 0.0001
             && reloaded.DockShadow && Math.Abs(reloaded.DockShadowOpacity - 0.35) < 0.0001,
             "Restart lost independent Dock preferences.");
         Check(reloaded.HorizontalPosition == 0.3 && reloaded.BottomOffset == 40
@@ -244,12 +348,18 @@ internal static class Program
         var draft = session.Current with
         {
             DockStyle = DockStyle.Connected, DockIconSize = 64, DockHorizontalPosition = 1, DockBottomOffset = 200,
-            DockFrostedGlass = true, DockShadow = false, DockShadowOpacity = 0.8
+            DockBackground = DockBackgroundKind.MicaAlt, DockBackgroundCustomColor = "#334455",
+            DockBackgroundCustomOpacity = 0.55, DockBackgroundCustomTintColor = "#667788",
+            DockBackgroundCustomTintOpacity = 0.81, DockBackgroundCustomLuminosity = 0.25,
+            DockShadow = false, DockShadowOpacity = 0.8
         };
         session.Preview(draft);
         Check(session.Current.DockIconSize == 64 && session.Current.DockHorizontalPosition == 1
             && session.Current.DockStyle == DockStyle.Connected
-            && session.Current.DockBottomOffset == 200 && session.Current.DockFrostedGlass
+            && session.Current.DockBottomOffset == 200 && session.Current.DockBackground == DockBackgroundKind.MicaAlt
+            && session.Current.DockBackgroundCustomColor == "#334455" && Math.Abs(session.Current.DockBackgroundCustomOpacity - 0.55) < 0.0001
+            && session.Current.DockBackgroundCustomTintColor == "#667788" && Math.Abs(session.Current.DockBackgroundCustomTintOpacity - 0.81) < 0.0001
+            && Math.Abs(session.Current.DockBackgroundCustomLuminosity - 0.25) < 0.0001
             && !session.Current.DockShadow && Math.Abs(session.Current.DockShadowOpacity - 0.8) < 0.0001
             && session.Current.HorizontalPosition == 0.3 && session.Current.BottomOffset == 40
             && session.Current.BubbleHorizontalPosition == 0.2 && session.Current.BubbleVerticalPosition == 0.8,
@@ -259,7 +369,10 @@ internal static class Program
         session.RollbackPreview();
         Check(!session.IsPreviewing && session.Current.DockIconSize == 48
             && session.Current.DockHorizontalPosition == 0.25 && session.Current.DockBottomOffset == 90
-            && !session.Current.DockFrostedGlass && session.Current.DockShadow
+            && session.Current.DockBackground == DockBackgroundKind.CustomAcrylic
+            && session.Current.DockBackgroundCustomColor == "#203040" && session.Current.DockBackgroundCustomTintColor == "#A0B0C0"
+            && Math.Abs(session.Current.DockBackgroundCustomLuminosity - 0.37) < 0.0001
+            && session.Current.DockShadow
             && Math.Abs(session.Current.DockShadowOpacity - 0.35) < 0.0001,
             "Cancel lost the saved Dock preferences.");
 
@@ -268,7 +381,12 @@ internal static class Program
         Check(afterEditor.DockIconSize == original.DockIconSize
             && afterEditor.DockHorizontalPosition == original.DockHorizontalPosition
             && afterEditor.DockBottomOffset == original.DockBottomOffset
-            && afterEditor.DockFrostedGlass == original.DockFrostedGlass
+            && afterEditor.DockBackground == original.DockBackground
+            && afterEditor.DockBackgroundCustomColor == original.DockBackgroundCustomColor
+            && Math.Abs(afterEditor.DockBackgroundCustomOpacity - original.DockBackgroundCustomOpacity) < 0.0001
+            && afterEditor.DockBackgroundCustomTintColor == original.DockBackgroundCustomTintColor
+            && Math.Abs(afterEditor.DockBackgroundCustomTintOpacity - original.DockBackgroundCustomTintOpacity) < 0.0001
+            && Math.Abs(afterEditor.DockBackgroundCustomLuminosity - original.DockBackgroundCustomLuminosity) < 0.0001
             && afterEditor.DockShadow == original.DockShadow
             && Math.Abs(afterEditor.DockShadowOpacity - original.DockShadowOpacity) < 0.0001
             && afterEditor.HorizontalPosition == original.HorizontalPosition
@@ -278,14 +396,20 @@ internal static class Program
         session.BeginPreview();
         var savedDraft = original with
         {
-            DockIconSize = 56, DockHorizontalPosition = 0.75, DockBottomOffset = 24, DockFrostedGlass = true,
+            DockIconSize = 56, DockHorizontalPosition = 0.75, DockBottomOffset = 24,
+            DockBackground = DockBackgroundKind.Transparent, DockBackgroundCustomColor = "#445566",
+            DockBackgroundCustomOpacity = 0.55, DockBackgroundCustomTintColor = "#778899",
+            DockBackgroundCustomTintOpacity = 0.33, DockBackgroundCustomLuminosity = 0.9,
             DockShadow = true, DockShadowOpacity = 0.65
         };
         session.Preview(savedDraft);
         await session.SavePreviewAsync(savedDraft, updateStartup: false);
         var saved = (await new JsonSettingsStore(path).LoadAsync()).Settings;
         Check(saved.DockIconSize == 56 && saved.DockHorizontalPosition == 0.75 && saved.DockBottomOffset == 24
-            && saved.DockFrostedGlass && saved.DockShadow && Math.Abs(saved.DockShadowOpacity - 0.65) < 0.0001
+            && saved.DockBackground == DockBackgroundKind.Transparent && saved.DockBackgroundCustomColor == "#445566"
+            && Math.Abs(saved.DockBackgroundCustomOpacity - 0.55) < 0.0001 && saved.DockBackgroundCustomTintColor == "#778899"
+            && Math.Abs(saved.DockBackgroundCustomTintOpacity - 0.33) < 0.0001 && Math.Abs(saved.DockBackgroundCustomLuminosity - 0.9) < 0.0001
+            && saved.DockShadow && Math.Abs(saved.DockShadowOpacity - 0.65) < 0.0001
             && saved.Layout == LayoutMode.Dock && saved.HorizontalPosition == 0.3 && saved.BottomOffset == 40,
             "Save and restart lost the Dock layout/preferences or changed Shelf placement.");
         Check(startup.Writes == 0, "Dock preferences changed Windows startup.");
@@ -313,26 +437,139 @@ internal static class Program
             var size = (Slider)editor.FindName("DockIconSizeSlider");
             var position = (Slider)editor.FindName("DockHorizontalPositionSlider");
             var offset = (Slider)editor.FindName("DockBottomOffsetSlider");
-            var frosted = (CheckBox)editor.FindName("DockFrostedGlass");
+            var backgroundSelector = (ComboBox)editor.FindName("DockBackgroundSelector");
+            var customColorOptions = (StackPanel)editor.FindName("DockCustomColorOptions");
+            var customAcrylicOptions = (StackPanel)editor.FindName("DockCustomAcrylicOptions");
+            var customColor = (TextBox)editor.FindName("DockBackgroundCustomColor");
+            var customOpacity = (Slider)editor.FindName("DockBackgroundCustomOpacitySlider");
+            var tintColor = (TextBox)editor.FindName("DockBackgroundCustomTintColor");
+            var tintOpacity = (Slider)editor.FindName("DockBackgroundCustomTintOpacitySlider");
+            var luminosity = (Slider)editor.FindName("DockBackgroundCustomLuminositySlider");
             var shadow = (CheckBox)editor.FindName("DockShadow");
             var shadowSlider = (Slider)editor.FindName("DockShadowSlider");
             var shadowOptions = (StackPanel)editor.FindName("DockShadowOptions");
             var preview = (DockSettingsPreview)editor.FindName("DockPreview");
+            Check(editor.FindName("DockFrostedGlass") is null,
+                "The retired Dock frosted-glass checkbox must not be offered.");
+            Check(backgroundSelector.Items.Count == 8
+                && backgroundSelector.Items.OfType<ComboBoxItem>().Select(item => item.Tag).SequenceEqual(Enum.GetNames<DockBackgroundKind>()),
+                "The Dock Background selector must list all eight kinds in enum order.");
+            var swatches = backgroundSelector.Items.OfType<ComboBoxItem>()
+                .Select(item => ((StackPanel)item.Content).Children[0] as DockBackgroundSwatch).ToArray();
+            Check(swatches.All(swatch => swatch is not null)
+                && swatches.Select(swatch => swatch!.Kind).SequenceEqual(Enum.GetValues<DockBackgroundKind>()),
+                "Each Dock Background option must carry a material swatch for its kind.");
+            var styleSelector = (ComboBox)editor.FindName("DockStyleSelector");
+            Check(backgroundSelector.MinHeight == 32 && ((ComboBox)editor.FindName("DockMonitors")).MinHeight == 32
+                && styleSelector.MinHeight == 32
+                && swatches.All(swatch => swatch!.Width == 36 && swatch.Height == 18),
+                "The closed Dock Background selector must match its sibling selectors and use compact swatches.");
+            foreach (var kind in Enum.GetValues<DockBackgroundKind>())
+            {
+                var spec = new DockBackgroundSpec(kind, saved.DockBackgroundCustomColor, saved.DockBackgroundCustomOpacity,
+                    saved.DockBackgroundCustomTintColor, saved.DockBackgroundCustomTintOpacity, saved.DockBackgroundCustomLuminosity);
+                Check(DockAppearance.ResolveBackground(spec) is not null,
+                    "The shared Dock material resolver must produce a brush for every background kind.");
+            }
             Check(size.Value == saved.DockIconSize && position.Value == saved.DockHorizontalPosition
-                && offset.Value == saved.DockBottomOffset && frosted.IsChecked == saved.DockFrostedGlass
+                && offset.Value == saved.DockBottomOffset
+                && backgroundSelector.SelectedIndex == (int)saved.DockBackground
+                && customColor.Text == saved.DockBackgroundCustomColor
+                && Math.Abs(customOpacity.Value - saved.DockBackgroundCustomOpacity) < 0.0001
+                && tintColor.Text == saved.DockBackgroundCustomTintColor
+                && Math.Abs(tintOpacity.Value - saved.DockBackgroundCustomTintOpacity) < 0.0001
+                && Math.Abs(luminosity.Value - saved.DockBackgroundCustomLuminosity) < 0.0001
                 && shadow.IsChecked == saved.DockShadow && Math.Abs(shadowSlider.Value - saved.DockShadowOpacity) < 0.0001,
                 "The Dock editor did not load saved independent preferences.");
+            Check(customColorOptions.Visibility == (saved.DockBackground == DockBackgroundKind.CustomColor ? Visibility.Visible : Visibility.Collapsed)
+                && customAcrylicOptions.Visibility == (saved.DockBackground == DockBackgroundKind.CustomAcrylic ? Visibility.Visible : Visibility.Collapsed),
+                "Customization controls must be shown only for the relevant custom kind.");
             Check(preview.IconSize == saved.DockIconSize && preview.HorizontalPosition == saved.DockHorizontalPosition
-                && preview.BottomOffset == saved.DockBottomOffset && preview.FrostedGlass == saved.DockFrostedGlass
+                && preview.BottomOffset == saved.DockBottomOffset && preview.BackgroundKind == saved.DockBackground
+                && preview.BackgroundSpec.CustomColor == saved.DockBackgroundCustomColor
+                && Math.Abs(preview.BackgroundSpec.CustomOpacity - saved.DockBackgroundCustomOpacity) < 0.0001
+                && preview.BackgroundSpec.CustomTintColor == saved.DockBackgroundCustomTintColor
+                && Math.Abs(preview.BackgroundSpec.CustomTintOpacity - saved.DockBackgroundCustomTintOpacity) < 0.0001
+                && Math.Abs(preview.BackgroundSpec.CustomLuminosity - saved.DockBackgroundCustomLuminosity) < 0.0001
                 && preview.ShadowEnabled == saved.DockShadow
                 && Math.Abs(preview.ShadowOpacity - saved.DockShadowOpacity) < 0.0001,
                 "The Dock illustration did not follow saved preferences.");
+            // Built-in kinds hide every customization panel; the custom kinds show only theirs.
+            foreach (var kind in Enum.GetValues<DockBackgroundKind>())
+            {
+                backgroundSelector.SelectedIndex = (int)kind;
+                Check(preview.BackgroundKind == kind
+                    && customColorOptions.Visibility == (kind == DockBackgroundKind.CustomColor ? Visibility.Visible : Visibility.Collapsed)
+                    && customAcrylicOptions.Visibility == (kind == DockBackgroundKind.CustomAcrylic ? Visibility.Visible : Visibility.Collapsed),
+                    "Customization visibility did not follow the selected Dock Background kind.");
+            }
             Check(shadowOptions.Visibility == (saved.DockShadow ? Visibility.Visible : Visibility.Collapsed),
                 "The Dock shadow slider must be shown only while the shadow is enabled.");
+            var appliedCounts = swatches.Select(swatch => swatch!.AppliedSpecCount).ToArray();
+            position.Value = 0.26;
+            Check(swatches.Select(swatch => swatch!.AppliedSpecCount).SequenceEqual(appliedCounts),
+                "A non-material Dock field change must not push the live spec to any swatch.");
+            tintOpacity.Value = 0.45;
+            var afterTint = swatches.Select(swatch => swatch!.AppliedSpecCount).ToArray();
+            Check(afterTint[(int)DockBackgroundKind.CustomAcrylic] == appliedCounts[(int)DockBackgroundKind.CustomAcrylic] + 1
+                && afterTint.Where((count, index) => (DockBackgroundKind)index != DockBackgroundKind.CustomAcrylic)
+                    .SequenceEqual(appliedCounts.Where((count, index) => (DockBackgroundKind)index != DockBackgroundKind.CustomAcrylic)),
+                "A tint change must update only the Custom Acrylic swatch.");
+            customOpacity.Value = 0.67;
+            var afterOpacity = swatches.Select(swatch => swatch!.AppliedSpecCount).ToArray();
+            Check(afterOpacity[(int)DockBackgroundKind.CustomColor] == afterTint[(int)DockBackgroundKind.CustomColor] + 1
+                && afterOpacity.Where((count, index) => (DockBackgroundKind)index != DockBackgroundKind.CustomColor)
+                    .SequenceEqual(afterTint.Where((count, index) => (DockBackgroundKind)index != DockBackgroundKind.CustomColor)),
+                "An opacity change must update only the Custom Color swatch.");
+            Check(!editor.IsSystemParametersSubscribed,
+                "Settings must not subscribe to system-parameter changes before it is loaded.");
+            editor.SettingsWindow_Loaded(editor, new RoutedEventArgs());
+            editor.SettingsWindow_Loaded(editor, new RoutedEventArgs());
+            Check(editor.IsSystemParametersSubscribed,
+                "Loaded must subscribe to system-parameter changes exactly once.");
+            editor.SystemParameters_StaticPropertyChanged(editor,
+                new System.ComponentModel.PropertyChangedEventArgs(nameof(SystemParameters.HighContrast)));
+            Check(swatches.All(swatch => swatch!.AppliedHighContrast == SystemParameters.HighContrast),
+                "A high-contrast change must sync every Dock Background swatch immediately.");
+            var afterHighContrast = swatches.Select(swatch => swatch!.AppliedSpecCount).ToArray();
+            editor.SystemParameters_StaticPropertyChanged(editor,
+                new System.ComponentModel.PropertyChangedEventArgs(nameof(SystemParameters.HighContrast)));
+            editor.SystemParameters_StaticPropertyChanged(editor,
+                new System.ComponentModel.PropertyChangedEventArgs("UnrelatedProperty"));
+            Check(swatches.Select(swatch => swatch!.AppliedSpecCount).SequenceEqual(afterHighContrast),
+                "Repeated or unrelated system-parameter events must not re-apply unchanged swatches.");
+            editor.SettingsWindow_Unloaded(editor, new RoutedEventArgs());
+            Check(!editor.IsSystemParametersSubscribed,
+                "Unloaded must unsubscribe from system-parameter changes.");
             size.Value = 56;
             position.Value = 0.75;
             offset.Value = 24;
-            frosted.IsChecked = true;
+            tintColor.Text = "#80112233";
+            tintOpacity.Value = 0.81;
+            luminosity.Value = 0.25;
+            backgroundSelector.SelectedIndex = (int)DockBackgroundKind.CustomAcrylic;
+            Check(preview.BackgroundKind == DockBackgroundKind.CustomAcrylic
+                && preview.BackgroundSpec.CustomTintColor == "#112233"
+                && Math.Abs(preview.BackgroundSpec.CustomTintOpacity - 0.81) < 0.0001
+                && Math.Abs(preview.BackgroundSpec.CustomLuminosity - 0.25) < 0.0001
+                && customAcrylicOptions.Visibility == Visibility.Visible
+                && customColorOptions.Visibility == Visibility.Collapsed,
+                "The Dock illustration and swatches did not follow the edited custom acrylic values.");
+            backgroundSelector.SelectedIndex = (int)DockBackgroundKind.CustomColor;
+            customColor.Text = "not-a-color";
+            Check(preview.BackgroundSpec.CustomColor == saved.DockBackgroundCustomColor,
+                "An invalid custom color must fall back safely in the preview instead of crashing.");
+            ((Button)editor.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(applications == 0 && ((TextBlock)editor.FindName("Status")).Text.Contains("valid", StringComparison.OrdinalIgnoreCase),
+                "Apply must reject an invalid custom color with guidance instead of previewing it.");
+            customColor.Text = "#80445566";
+            customOpacity.Value = 0.55;
+            Check(customColorOptions.Visibility == Visibility.Visible
+                && customAcrylicOptions.Visibility == Visibility.Collapsed
+                && preview.BackgroundKind == DockBackgroundKind.CustomColor
+                && preview.BackgroundSpec.CustomColor == "#445566"
+                && Math.Abs(preview.BackgroundSpec.CustomOpacity - 0.55) < 0.0001,
+                "The Dock illustration did not follow the edited custom color values.");
             shadow.IsChecked = false;
             Check(shadowOptions.Visibility == Visibility.Collapsed && !shadowSlider.IsEnabled
                 && !preview.ShadowEnabled,
@@ -341,20 +578,27 @@ internal static class Program
             shadowSlider.Value = 0.65;
             Check(shadowOptions.Visibility == Visibility.Visible && shadowSlider.IsEnabled
                 && preview.IconSize == 56 && preview.HorizontalPosition == 0.75 && preview.BottomOffset == 24
-                && preview.FrostedGlass && preview.ShadowEnabled
+                && preview.BackgroundKind == DockBackgroundKind.CustomColor && preview.ShadowEnabled
                 && Math.Abs(preview.ShadowOpacity - 0.65) < 0.0001,
                 "The Dock illustration did not follow edited preferences.");
-            var styleSelector = (ComboBox)editor.FindName("DockStyleSelector");
             styleSelector.SelectedIndex = 1;
-            Check(!shadow.IsEnabled && !shadowSlider.IsEnabled && !preview.ShadowEnabled,
-                "The Connected Dock style must disable and omit the tray shadow.");
+            Check(!shadow.IsEnabled && !shadowSlider.IsEnabled && !preview.ShadowEnabled
+                && backgroundSelector.IsEnabled && customColorOptions.Visibility == Visibility.Visible
+                && preview.BackgroundKind == DockBackgroundKind.CustomColor,
+                "The Connected Dock style must disable and omit the tray shadow but keep the background controls.");
             styleSelector.SelectedIndex = 0;
             Check(shadow.IsEnabled && shadowSlider.IsEnabled && preview.ShadowEnabled,
                 "Returning to the Separate Dock style must restore the shadow controls.");
             ((Button)editor.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(applications == 1 && session.Current.DockIconSize == 56
                 && session.Current.DockHorizontalPosition == 0.75 && session.Current.DockBottomOffset == 24
-                && session.Current.DockFrostedGlass && session.Current.DockShadow
+                && session.Current.DockBackground == DockBackgroundKind.CustomColor
+                && session.Current.DockBackgroundCustomColor == "#445566"
+                && Math.Abs(session.Current.DockBackgroundCustomOpacity - 0.55) < 0.0001
+                && session.Current.DockBackgroundCustomTintColor == "#112233"
+                && Math.Abs(session.Current.DockBackgroundCustomTintOpacity - 0.81) < 0.0001
+                && Math.Abs(session.Current.DockBackgroundCustomLuminosity - 0.25) < 0.0001
+                && session.Current.DockShadow
                 && Math.Abs(session.Current.DockShadowOpacity - 0.65) < 0.0001,
                 "Apply did not preview the Dock draft.");
             Check(session.Current.Layout == LayoutMode.Dock,
@@ -376,7 +620,9 @@ internal static class Program
         Check(session.Current.DockIconSize == saved.DockIconSize
             && session.Current.DockHorizontalPosition == saved.DockHorizontalPosition
             && session.Current.DockBottomOffset == saved.DockBottomOffset
-            && session.Current.DockFrostedGlass == saved.DockFrostedGlass
+            && session.Current.DockBackground == saved.DockBackground
+            && session.Current.DockBackgroundCustomColor == saved.DockBackgroundCustomColor
+            && session.Current.DockBackgroundCustomTintColor == saved.DockBackgroundCustomTintColor
             && session.Current.DockShadow == saved.DockShadow
             && Math.Abs(session.Current.DockShadowOpacity - saved.DockShadowOpacity) < 0.0001,
             "Closing the Dock editor did not restore saved Dock preferences.");

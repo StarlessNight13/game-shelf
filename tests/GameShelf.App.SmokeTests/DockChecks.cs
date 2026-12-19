@@ -1,9 +1,11 @@
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.IO;
+using GameShelf.App.Presentation;
 using GameShelf.App.Views;
 using GameShelf.Core.Catalog;
 using GameShelf.Core.Settings;
@@ -23,20 +25,158 @@ internal static class DockChecks
             "The Dock tray outline must not draw a light highlight line along its top edge.");
         foreach (var token in new[] { "DockBaseBrush", "DockElevatedBrush", "DockMutedBrush", "DockBorderSolidBrush", "DockPrimaryBrush", "DockBrandBrush", "DockAccentBrush" })
             Require(dock.Resources.Contains(token), $"The Dock resource dictionary must expose the {token} palette token.");
-        var frostedTray = dock.Resources["DockTrayBrush"];
-        var frostedBrush = frostedTray as SolidColorBrush;
-        Require(frostedBrush is not null && frostedBrush.Color == Color.FromArgb(0xB8, 0x09, 0x0A, 0x0B)
-            && traySurface.Effect is null,
-            "The Dock tray must default to the translucent obsidian tint without claiming desktop backdrop blur.");
-        dock.FrostedGlass = false;
-        var classicTray = dock.Resources["DockTrayBrush"];
-        Require(classicTray is SolidColorBrush classicBrush && classicBrush.Color != frostedBrush!.Color
-            && classicBrush.Color == Color.FromRgb(0x10, 0x12, 0x14)
-            && !ReferenceEquals(frostedTray, classicTray) && traySurface.Effect is null,
-            "The classic Dock tray must use the distinct opaque elevated obsidian finish.");
-        dock.FrostedGlass = true;
-        Require(ReferenceEquals(dock.Resources["DockTrayBrush"], frostedTray) && traySurface.Effect is null,
-            "Re-enabling the translucent Dock tray did not restore its finish.");
+        // DockBackgroundSpec contract: defaults mirror UserSettings and From projects them.
+        Require(DockBackgroundSpec.Default.Equals(new DockBackgroundSpec(
+                DockBackgroundKind.Mica, "#101214", 0.72, "#101214", 0.72, 0.5)),
+            "DockBackgroundSpec.Default must mirror the UserSettings dock background defaults.");
+        var projected = DockBackgroundSpec.From(new UserSettings
+        {
+            DockBackground = DockBackgroundKind.CustomAcrylic, DockBackgroundCustomColor = "#A1B2C3",
+            DockBackgroundCustomOpacity = 0.25, DockBackgroundCustomTintColor = "#FEDCBA",
+            DockBackgroundCustomTintOpacity = 0.33, DockBackgroundCustomLuminosity = 0.9
+        });
+        Require(projected.Equals(new DockBackgroundSpec(
+                DockBackgroundKind.CustomAcrylic, "#A1B2C3", 0.25, "#FEDCBA", 0.33, 0.9)),
+            "DockBackgroundSpec.From must project every dock background setting.");
+
+        DockBackgroundSpec Spec(DockBackgroundKind kind, string color = "#203040", double opacity = 0.5,
+            string tint = "#203040", double tintOpacity = 0.5, double luminosity = 0.5) =>
+            new(kind, color, opacity, tint, tintOpacity, luminosity);
+
+        var transparent = DockAppearance.ResolveBackground(Spec(DockBackgroundKind.Transparent));
+        Require(ReferenceEquals(transparent, Brushes.Transparent),
+            "Transparent must resolve to no tray fill while outline and content remain.");
+        var solid = ColorOf(DockAppearance.ResolveBackground(Spec(DockBackgroundKind.Solid)));
+        Require(solid == Color.FromArgb(0xFF, 0x10, 0x12, 0x14),
+            "Solid must resolve to the fully opaque elevated obsidian tray.");
+        var mica = ColorOf(DockAppearance.ResolveBackground(Spec(DockBackgroundKind.Mica)));
+        var micaAlt = ColorOf(DockAppearance.ResolveBackground(Spec(DockBackgroundKind.MicaAlt)));
+        Require(mica == Color.FromArgb(0xB8, 0x09, 0x0A, 0x0B)
+            && micaAlt != mica && micaAlt.A > mica.A,
+            "Mica Alt must be a distinguishable, stronger fallback than Mica.");
+        var acrylic = ColorOf(DockAppearance.ResolveBackground(Spec(DockBackgroundKind.Acrylic)));
+        var acrylicThin = ColorOf(DockAppearance.ResolveBackground(Spec(DockBackgroundKind.AcrylicThin)));
+        Require(acrylic != mica && acrylicThin != acrylic
+            && acrylicThin.A < acrylic.A && LuminanceSum(acrylicThin) > LuminanceSum(acrylic),
+            "Acrylic Thin must be more transparent and lighter than Acrylic, and both distinct from Mica.");
+        foreach (var kind in new[] { DockBackgroundKind.Solid, DockBackgroundKind.Mica, DockBackgroundKind.MicaAlt,
+                     DockBackgroundKind.Acrylic, DockBackgroundKind.AcrylicThin, DockBackgroundKind.CustomColor,
+                     DockBackgroundKind.CustomAcrylic })
+            Require(DockAppearance.ResolveBackground(Spec(kind)).IsFrozen,
+                $"The resolved {kind} brush must be frozen so it can be shared without per-frame allocation.");
+        Require(ReferenceEquals(DockAppearance.ResolveBackground(DockBackgroundSpec.Default),
+                DockAppearance.ResolveBackground(DockBackgroundSpec.Default))
+            && ReferenceEquals(DockAppearance.ResolveBackground(Spec(DockBackgroundKind.CustomColor, "#FF0000", 0.25)),
+                DockAppearance.ResolveBackground(Spec(DockBackgroundKind.CustomColor, "#FF0000", 0.25))),
+            "Repeated resolution of the same spec must reuse cached frozen brushes.");
+        // Raw-spec cache: repeated custom resolution (including a distinct
+        // string instance with equal content, a malformed color and a
+        // non-finite opacity) must hit the cache and reuse the frozen brush
+        // instead of reparsing/reallocating. A different opacity resolves
+        // to a different cached brush, while inputs resolving to the same
+        // ARGB value share one brush through the second-level cache.
+        Require(ReferenceEquals(DockAppearance.ResolveBackground(
+                    Spec(DockBackgroundKind.CustomAcrylic, tint: "#FF8000", tintOpacity: 0.5, luminosity: 0.25)),
+                DockAppearance.ResolveBackground(
+                    Spec(DockBackgroundKind.CustomAcrylic, tint: new string("#FF8000".ToCharArray()), tintOpacity: 0.5, luminosity: 0.25)))
+            && ReferenceEquals(DockAppearance.ResolveBackground(Spec(DockBackgroundKind.CustomColor, "not-a-color", double.NaN)),
+                DockAppearance.ResolveBackground(Spec(DockBackgroundKind.CustomColor, "not-a-color", double.NaN)))
+            && ReferenceEquals(DockAppearance.ResolveBackground(Spec(DockBackgroundKind.CustomColor, null!, 0.5)),
+                DockAppearance.ResolveBackground(Spec(DockBackgroundKind.CustomColor, null!, 0.5))),
+            "Repeated custom/invalid resolution must reuse the raw-spec cached frozen brush.");
+        Require(!ReferenceEquals(DockAppearance.ResolveBackground(Spec(DockBackgroundKind.CustomColor, "#FF0000", 0.25)),
+                DockAppearance.ResolveBackground(Spec(DockBackgroundKind.CustomColor, "#FF0000", 0.5)))
+            && ReferenceEquals(DockAppearance.ResolveBackground(Spec(DockBackgroundKind.CustomColor, "#FF0000", 1)),
+                DockAppearance.ResolveBackground(Spec(DockBackgroundKind.CustomColor, "#FFFF0000", 1))),
+            "Distinct opacities must not share a brush, but inputs resolving to the same ARGB color must.");
+
+        var custom = ColorOf(DockAppearance.ResolveBackground(
+            Spec(DockBackgroundKind.CustomColor, "#FF0000", 0.25)));
+        Require(custom == Color.FromArgb(64, 0xFF, 0, 0),
+            "CustomColor must parse the hex color and apply the custom opacity as alpha.");
+        var tintMid = ColorOf(DockAppearance.ResolveBackground(
+            Spec(DockBackgroundKind.CustomAcrylic, tint: "#FF8000", tintOpacity: 0.5, luminosity: 0.5)));
+        Require(tintMid == Color.FromArgb(128, 0xFF, 0x80, 0),
+            "CustomAcrylic at mid luminosity must keep the tint and apply tint opacity as alpha.");
+        var tintDark = ColorOf(DockAppearance.ResolveBackground(
+            Spec(DockBackgroundKind.CustomAcrylic, tint: "#FF8000", tintOpacity: 0.5, luminosity: 0)));
+        var tintLight = ColorOf(DockAppearance.ResolveBackground(
+            Spec(DockBackgroundKind.CustomAcrylic, tint: "#FF8000", tintOpacity: 0.5, luminosity: 1)));
+        Require(LuminanceSum(tintDark) < LuminanceSum(tintMid) && LuminanceSum(tintLight) > LuminanceSum(tintMid)
+            && tintDark.A == tintMid.A && tintLight.A == tintMid.A,
+            "CustomAcrylic luminosity must visibly darken/lighten the tint without changing its alpha.");
+
+        // Malformed render-time input falls back safely instead of throwing.
+        var invalidColor = ColorOf(DockAppearance.ResolveBackground(
+            Spec(DockBackgroundKind.CustomColor, "not-a-color", double.NaN)));
+        Require(invalidColor == Color.FromArgb(184, 0x10, 0x12, 0x14),
+            "An invalid custom color/non-finite opacity must fall back to the default tray color and opacity.");
+        Require(ColorOf(DockAppearance.ResolveBackground(Spec(DockBackgroundKind.CustomColor, "#112233", 2))).A == 255
+            && ColorOf(DockAppearance.ResolveBackground(Spec(DockBackgroundKind.CustomColor, "#112233", -1))).A == 0,
+            "Out-of-range custom opacity must clamp to 0–1 at render time.");
+        var invalidTint = ColorOf(DockAppearance.ResolveBackground(
+            Spec(DockBackgroundKind.CustomAcrylic, tint: "#GGGGGG", tintOpacity: double.PositiveInfinity, luminosity: double.NaN)));
+        Require(invalidTint == Color.FromArgb(184, 0x10, 0x12, 0x14),
+            "An invalid custom tint/non-finite values must fall back to the default tray tint at mid luminosity.");
+        Require(ReferenceEquals(DockAppearance.ResolveBackground(Spec((DockBackgroundKind)99)),
+                DockAppearance.ResolveBackground(Spec(DockBackgroundKind.Mica))),
+            "An undefined dock background kind must fall back to the Mica material.");
+        foreach (var kind in Enum.GetValues<DockBackgroundKind>())
+            Require(ReferenceEquals(DockAppearance.ResolveBackground(Spec(kind), highContrast: true),
+                    SystemColors.WindowBrush),
+                $"High contrast must override the {kind} material with the system window brush.");
+
+        // Live BackgroundSpec changes on the view, with high contrast forced deterministically.
+        var highContrastField = typeof(DockView).GetField("_highContrast", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("DockView must expose its high-contrast state to this fixture.");
+        void SetHighContrast(bool value) => highContrastField.SetValue(dock, value);
+        // Simulate the live transition UpdateSystemSettings performs when the
+        // system high-contrast flag flips: set the state, then re-apply the
+        // theme. This exercises ApplyTheme's override/restore branches
+        // without depending on the host's actual high-contrast setting.
+        var applyTheme = typeof(DockView).GetMethod("ApplyTheme", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("DockView must expose its theme application to this fixture.");
+        void ApplyLiveTheme() => applyTheme.Invoke(dock, null);
+        var radiusBefore = traySurface.CornerRadius;
+        SetHighContrast(false);
+        Require(dock.BackgroundSpec.Equals(DockBackgroundSpec.Default),
+            "A new DockView must start from DockBackgroundSpec.Default.");
+        dock.BackgroundSpec = DockBackgroundSpec.Default with { Kind = DockBackgroundKind.Solid };
+        Require(ReferenceEquals(dock.Resources["DockTrayBrush"],
+                DockAppearance.ResolveBackground(dock.BackgroundSpec))
+            && traySurface.Effect is null && traySurface.CornerRadius == radiusBefore,
+            "Changing BackgroundSpec must immediately update the tray surface without shape changes.");
+        dock.BackgroundSpec = DockBackgroundSpec.Default with { Kind = DockBackgroundKind.Transparent };
+        Require(ReferenceEquals(dock.Resources["DockTrayBrush"], Brushes.Transparent)
+            && trayOutline.BorderBrush is SolidColorBrush liveOutline && liveOutline.Color == Color.FromRgb(0x25, 0x29, 0x2D)
+            && traySurface.Effect is null && traySurface.CornerRadius == radiusBefore,
+            "Transparent must clear only the tray fill, preserving outline, radius and effect-free surface.");
+        dock.BackgroundSpec = DockBackgroundSpec.Default;
+        Require(ReferenceEquals(dock.Resources["DockTrayBrush"],
+                DockAppearance.ResolveBackground(DockBackgroundSpec.Default)),
+            "Restoring the default spec must restore the Mica fallback on the live view.");
+        SetHighContrast(true);
+        ApplyLiveTheme();
+        Require(ReferenceEquals(dock.Resources["DockTrayBrush"], SystemColors.WindowBrush)
+                && ReferenceEquals(dock.Resources["DockTrayBorderBrush"], SystemColors.WindowTextBrush)
+                && traySurface.Effect is null && traySurface.CornerRadius == radiusBefore,
+            "Entering high contrast must immediately override tray fill and border with system brushes.");
+        dock.BackgroundSpec = DockBackgroundSpec.Default with { Kind = DockBackgroundKind.Solid };
+        Require(ReferenceEquals(dock.Resources["DockTrayBrush"], SystemColors.WindowBrush),
+            "Changing BackgroundSpec while high contrast is active must still use the system window brush.");
+        dock.BackgroundSpec = DockBackgroundSpec.Default with { Kind = DockBackgroundKind.Acrylic };
+        Require(ReferenceEquals(dock.Resources["DockTrayBrush"], SystemColors.WindowBrush)
+                && ReferenceEquals(dock.Resources["DockTrayBorderBrush"], SystemColors.WindowTextBrush),
+            "High contrast must keep winning over later BackgroundSpec changes.");
+        SetHighContrast(false);
+        ApplyLiveTheme();
+        Require(ReferenceEquals(dock.Resources["DockTrayBrush"],
+                    DockAppearance.ResolveBackground(DockBackgroundSpec.Default with { Kind = DockBackgroundKind.Acrylic }))
+                && ReferenceEquals(dock.Resources["DockTrayBorderBrush"], DockAppearance.TrayBorderBrush()),
+            "Leaving high contrast must immediately restore the selected material and normal tray border.");
+        dock.BackgroundSpec = DockBackgroundSpec.Default with { Kind = DockBackgroundKind.Solid };
+        Require(ColorOf((Brush)dock.Resources["DockTrayBrush"]) == Color.FromArgb(0xFF, 0x10, 0x12, 0x14),
+            "Leaving the forced high-contrast state must restore the selected material on the next change.");
         var tray = (Grid)dock.FindName("Tray");
         Require(!dock.ShadowEnabled && Math.Abs(dock.ShadowOpacity - UserSettings.DefaultDockShadowOpacity) < 0.0001
             && tray.Effect is null,
@@ -75,6 +215,26 @@ internal static class DockChecks
 
         Require(!dock.BackdropBounds.IsEmpty && dock.BackdropBounds.Width > 0 && dock.BackdropBounds.Height > 0,
             "A visible Dock tray must publish its material bounds.");
+
+        // Connected and Separated share one background implementation; only geometry differs.
+        var sharedSpec = new DockBackgroundSpec(DockBackgroundKind.CustomColor, "#FF0000", 0.25, "#101214", 0.72, 0.5);
+        dock.BackgroundSpec = sharedSpec;
+        var sharedBrush = DockAppearance.ResolveBackground(sharedSpec);
+        dock.TrayStyle = DockStyle.Connected;
+        Require(ReferenceEquals(dock.Resources["DockTrayBrush"], sharedBrush)
+            && traySurface.Effect is null
+            && traySurface.CornerRadius.BottomLeft == 0 && traySurface.CornerRadius.BottomRight == 0
+            && traySurface.CornerRadius.TopLeft > 0
+            && trayOutline.BorderThickness == new Thickness(1, 1, 1, 0),
+            "Connected style must reuse the shared spec brush while squaring its bottom corners.");
+        dock.TrayStyle = DockStyle.Separate;
+        Require(ReferenceEquals(dock.Resources["DockTrayBrush"], sharedBrush)
+            && traySurface.Effect is null
+            && traySurface.CornerRadius.BottomLeft == traySurface.CornerRadius.TopLeft
+            && traySurface.CornerRadius.BottomLeft > 0
+            && trayOutline.BorderThickness == new Thickness(1),
+            "Separated style must reuse the same spec brush with fully rounded corners restored.");
+        dock.BackgroundSpec = DockBackgroundSpec.Default;
 
         Require(dock.RealizedGameCount < games.Length / 4,
             "A large Dock library must realize only the visible range plus overscan.");
@@ -226,6 +386,12 @@ internal static class DockChecks
             foreach (var nested in Descendants<T>(child)) yield return nested;
         }
     }
+
+    private static Color ColorOf(Brush brush) =>
+        (brush as SolidColorBrush)?.Color
+        ?? throw new InvalidOperationException($"Expected a solid fallback brush, got {brush.GetType().Name}.");
+
+    private static int LuminanceSum(Color color) => color.R + color.G + color.B;
 
     private static void Require(bool condition, string message)
     {

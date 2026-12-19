@@ -42,6 +42,7 @@ public partial class SettingsWindow : Window
     // XAML selections (for example the artwork filter) raise Changed handlers while
     // InitializeComponent is still creating the remaining named controls.
     private bool _ready;
+    private bool _systemParametersSubscribed;
     private readonly Action<string?>? _editArtwork;
     private CancellationTokenSource? _keyWork;
     public bool IsSaving => _saving || _rollingBack;
@@ -75,10 +76,12 @@ public partial class SettingsWindow : Window
         UpdateArtworkState();
         InitializeUpdates(styleRoot);
         ShowCategory(artworkPage ? SettingsCategory.Artwork : SettingsCategory.General);
-        Loaded += async (_, _) => await CheckSavedConnectionAsync();
+        Loaded += SettingsWindow_Loaded;
+        Unloaded += SettingsWindow_Unloaded;
         Closing += Closing_Rollback;
         Closed += (_, _) =>
         {
+            UnsubscribeFromSystemParameters();
             CloseUpdates();
             _keyWork?.Cancel(); ApiKey.Clear();
             if (_connection is not null) _connection.Changed -= ArtworkState_Changed;
@@ -106,7 +109,12 @@ public partial class SettingsWindow : Window
         DockHorizontalPositionSlider.Value = current.DockHorizontalPosition;
         DockBottomOffsetSlider.Value = current.DockBottomOffset;
         DockStyleSelector.SelectedIndex = (int)current.DockStyle;
-        DockFrostedGlass.IsChecked = current.DockFrostedGlass;
+        DockBackgroundCustomColor.Text = current.DockBackgroundCustomColor;
+        DockBackgroundCustomOpacitySlider.Value = current.DockBackgroundCustomOpacity;
+        DockBackgroundCustomTintColor.Text = current.DockBackgroundCustomTintColor;
+        DockBackgroundCustomTintOpacitySlider.Value = current.DockBackgroundCustomTintOpacity;
+        DockBackgroundCustomLuminositySlider.Value = current.DockBackgroundCustomLuminosity;
+        DockBackgroundSettingsHelper.TrySelectByTag(DockBackgroundSelector, current.DockBackground);
         DockShadow.IsChecked = current.DockShadow;
         DockShadowSlider.Value = current.DockShadowOpacity;
         UpdateDockPreview();
@@ -466,7 +474,15 @@ public partial class SettingsWindow : Window
         if (sender is not Button { Tag: TextBox target }) return;
         var color = ShelfBoardAppearance.ParseColor(target.Text.Trim()) ?? Colors.Black;
         var dialog = new BoardColorPicker(AutomationProperties.GetName(target), color) { Owner = this };
-        if (dialog.ShowDialog() == true) target.Text = dialog.SelectedHexColor;
+        if (dialog.ShowDialog() == true)
+        {
+            var picked = dialog.SelectedHexColor;
+            // Dock custom colors/tints take transparency solely from their sliders.
+            target.Text = ReferenceEquals(target, DockBackgroundCustomColor)
+                || ReferenceEquals(target, DockBackgroundCustomTintColor)
+                    ? DockBackgroundSettingsHelper.NormalizePickerColor(picked)
+                    : picked;
+        }
     }
 
     private void RemoveBoardImage_Click(object sender, RoutedEventArgs e) => UpdateBoardControls(() => SetBoardImage(null));
@@ -482,15 +498,21 @@ public partial class SettingsWindow : Window
         DockHorizontalPositionSlider.Value = UserSettings.DefaultDockHorizontalPosition;
         DockBottomOffsetSlider.Value = UserSettings.DefaultDockBottomOffset;
         DockStyleSelector.SelectedIndex = 0;
-        DockFrostedGlass.IsChecked = UserSettings.DefaultDockFrostedGlass;
+        DockBackgroundCustomColor.Text = Defaults.DockBackgroundCustomColor;
+        DockBackgroundCustomOpacitySlider.Value = Defaults.DockBackgroundCustomOpacity;
+        DockBackgroundCustomTintColor.Text = Defaults.DockBackgroundCustomTintColor;
+        DockBackgroundCustomTintOpacitySlider.Value = Defaults.DockBackgroundCustomTintOpacity;
+        DockBackgroundCustomLuminositySlider.Value = Defaults.DockBackgroundCustomLuminosity;
+        DockBackgroundSettingsHelper.TrySelectByTag(DockBackgroundSelector, Defaults.DockBackground);
         DockShadow.IsChecked = UserSettings.DefaultDockShadow;
         DockShadowSlider.Value = UserSettings.DefaultDockShadowOpacity;
         UpdateDockPreview();
-        Status.Text = "Dock options reset to their defaults: translucent background, no tray shadow, 40 DIP icons, centered and 12 DIP above the work area.";
+        Status.Text = "Dock options reset to their defaults: Mica background, no tray shadow, 40 DIP icons, centered and 12 DIP above the work area.";
     }
     private void Dock_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateDockPreview();
     private void DockStyle_Changed(object sender, SelectionChangedEventArgs e) => UpdateDockPreview();
-    private void Dock_Toggled(object sender, RoutedEventArgs e) => UpdateDockPreview();
+    private void DockBackground_Changed(object sender, SelectionChangedEventArgs e) => UpdateDockPreview();
+    private void DockBackground_TextChanged(object sender, TextChangedEventArgs e) => UpdateDockPreview();
     private void DockShadow_Toggled(object sender, RoutedEventArgs e) => UpdateDockPreview();
     private bool _syncingMonitors;
     private void Monitors_Changed(object sender, SelectionChangedEventArgs e)
@@ -504,18 +526,97 @@ public partial class SettingsWindow : Window
         }
         finally { _syncingMonitors = false; }
     }
+    private DockBackgroundKind SelectedDockBackgroundKind()
+    {
+        if (DockBackgroundSelector?.SelectedItem is ComboBoxItem { Tag: string tag }
+            && Enum.TryParse<DockBackgroundKind>(tag, out var kind))
+            return kind;
+        var index = DockBackgroundSelector?.SelectedIndex ?? -1;
+        return index >= 0 && Enum.IsDefined((DockBackgroundKind)index)
+            ? (DockBackgroundKind)index : Defaults.DockBackground;
+    }
+
+    private DockBackgroundSpec CurrentDockBackgroundSpec(DockBackgroundKind? kind = null)
+    {
+        var current = _session.Current;
+        return new DockBackgroundSpec(
+            kind ?? SelectedDockBackgroundKind(),
+            DockBackgroundSettingsHelper.NormalizeHexColor(DockBackgroundCustomColor.Text, current.DockBackgroundCustomColor),
+            DockBackgroundCustomOpacitySlider.Value,
+            DockBackgroundSettingsHelper.NormalizeHexColor(DockBackgroundCustomTintColor.Text, current.DockBackgroundCustomTintColor),
+            DockBackgroundCustomTintOpacitySlider.Value,
+            DockBackgroundCustomLuminositySlider.Value);
+    }
+
+    private void UpdateDockBackgroundSwatches(DockBackgroundSpec spec, bool refreshAll = false)
+    {
+        if (DockBackgroundSelector is null) return;
+        foreach (var item in DockBackgroundSelector.Items.OfType<ComboBoxItem>())
+        {
+            if (item.Content is StackPanel { Children.Count: > 0 } panel
+                && panel.Children[0] is DockBackgroundSwatch swatch
+                // Only custom materials depend on the changing live spec; the
+                // selected kind is also refreshed (ApplySpec no-ops unless the
+                // rendered material or high-contrast state actually changed).
+                // A high-contrast change refreshes every swatch via refreshAll.
+                && (refreshAll
+                    || swatch.Kind is DockBackgroundKind.CustomColor or DockBackgroundKind.CustomAcrylic
+                    || swatch.Kind == spec.Kind))
+                swatch.ApplySpec(spec);
+        }
+    }
+
     private void UpdateDockPreview()
     {
         // Slider values change while InitializeComponent is still creating named controls.
         if (!_ready || DockPreview is null) return;
         var connected = DockStyleSelector.SelectedIndex == 1;
         var shadow = DockShadow.IsChecked == true;
-        DockBottomOffsetSlider.IsEnabled = DockFrostedGlass.IsEnabled = DockShadow.IsEnabled = !connected;
+        // The background applies in both styles; Connected only omits offset and shadow.
+        DockBottomOffsetSlider.IsEnabled = DockShadow.IsEnabled = !connected;
         DockShadowSlider.IsEnabled = !connected && shadow;
         DockShadowOptions.Visibility = shadow ? Visibility.Visible : Visibility.Collapsed;
+        var kind = SelectedDockBackgroundKind();
+        DockCustomColorOptions.Visibility = kind == DockBackgroundKind.CustomColor ? Visibility.Visible : Visibility.Collapsed;
+        DockCustomAcrylicOptions.Visibility = kind == DockBackgroundKind.CustomAcrylic ? Visibility.Visible : Visibility.Collapsed;
+        var spec = CurrentDockBackgroundSpec(kind);
+        UpdateDockBackgroundSwatches(spec);
         DockPreview.Connected = connected;
         DockPreview.Update(DockIconSizeSlider.Value, DockHorizontalPositionSlider.Value,
-            DockBottomOffsetSlider.Value, DockFrostedGlass.IsChecked == true, shadow, DockShadowSlider.Value);
+            DockBottomOffsetSlider.Value, spec, shadow, DockShadowSlider.Value);
+    }
+    internal bool IsSystemParametersSubscribed => _systemParametersSubscribed;
+
+    internal async void SettingsWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        SubscribeToSystemParameters();
+        await CheckSavedConnectionAsync();
+    }
+
+    internal void SettingsWindow_Unloaded(object sender, RoutedEventArgs e) =>
+        UnsubscribeFromSystemParameters();
+
+    // Mirrors the DockView pattern: refresh the illustrative Dock preview and
+    // every swatch immediately when Windows high contrast toggles.
+    internal void SystemParameters_StaticPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(SystemParameters.HighContrast)) return;
+        UpdateDockPreview();
+        UpdateDockBackgroundSwatches(CurrentDockBackgroundSpec(), refreshAll: true);
+    }
+
+    private void SubscribeToSystemParameters()
+    {
+        if (_systemParametersSubscribed) return;
+        _systemParametersSubscribed = true;
+        SystemParameters.StaticPropertyChanged += SystemParameters_StaticPropertyChanged;
+    }
+
+    private void UnsubscribeFromSystemParameters()
+    {
+        if (!_systemParametersSubscribed) return;
+        _systemParametersSubscribed = false;
+        SystemParameters.StaticPropertyChanged -= SystemParameters_StaticPropertyChanged;
     }
     private void LayoutMode_Checked(object sender, RoutedEventArgs e)
     {
@@ -534,7 +635,7 @@ public partial class SettingsWindow : Window
 
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
-        if (_saving || _rollingBack || !ValidateBoardColors()) return;
+        if (_saving || _rollingBack || !ValidateBoardColors() || !ValidateDockBackgroundColors()) return;
         _saving = true; Apply.IsEnabled = Save.IsEnabled = Reset.IsEnabled = false;
         Status.Text = "Saving settings… Please wait before closing or exiting.";
         try
@@ -572,7 +673,12 @@ public partial class SettingsWindow : Window
             DockHorizontalPosition = DockHorizontalPositionSlider.Value,
             DockBottomOffset = DockBottomOffsetSlider.Value,
             DockStyle = DockStyleSelector.SelectedIndex == 1 ? DockStyle.Connected : DockStyle.Separate,
-            DockFrostedGlass = DockFrostedGlass.IsChecked == true,
+            DockBackground = SelectedDockBackgroundKind(),
+            DockBackgroundCustomColor = DockBackgroundSettingsHelper.NormalizeHexColor(DockBackgroundCustomColor.Text, current.DockBackgroundCustomColor),
+            DockBackgroundCustomOpacity = DockBackgroundCustomOpacitySlider.Value,
+            DockBackgroundCustomTintColor = DockBackgroundSettingsHelper.NormalizeHexColor(DockBackgroundCustomTintColor.Text, current.DockBackgroundCustomTintColor),
+            DockBackgroundCustomTintOpacity = DockBackgroundCustomTintOpacitySlider.Value,
+            DockBackgroundCustomLuminosity = DockBackgroundCustomLuminositySlider.Value,
             DockShadow = DockShadow.IsChecked == true,
             DockShadowOpacity = DockShadowSlider.Value,
             MonitorDevice = monitor,
@@ -607,9 +713,30 @@ public partial class SettingsWindow : Window
         return true;
     }
 
+    private bool ValidateDockBackgroundColors()
+    {
+        // Only the customization relevant to the selected kind is validated; other
+        // kinds fall back safely in Draft(), and invalid preview text never crashes
+        // because the material resolver falls back too.
+        if (LayoutDock?.IsChecked != true) return true;
+        var kind = SelectedDockBackgroundKind();
+        var input = kind switch
+        {
+            DockBackgroundKind.CustomColor => DockBackgroundCustomColor,
+            DockBackgroundKind.CustomAcrylic => DockBackgroundCustomTintColor,
+            _ => null
+        };
+        if (input is null || UserSettings.IsHexColor(input.Text.Trim())) return true;
+        ShowCategory(SettingsCategory.DockOptions);
+        input.BringIntoView();
+        input.Focus();
+        Status.Text = $"Enter a valid {AutomationProperties.GetName(input).ToLowerInvariant()} as #RRGGBB or #AARRGGBB.";
+        return false;
+    }
+
     private async void Apply_Click(object sender, RoutedEventArgs e)
     {
-        if (_saving || _rollingBack || !ValidateBoardColors()) return;
+        if (_saving || _rollingBack || !ValidateBoardColors() || !ValidateDockBackgroundColors()) return;
         _saving = true; Apply.IsEnabled = Save.IsEnabled = Reset.IsEnabled = false;
         try
         {
