@@ -888,6 +888,7 @@ public partial class MainWindow : Window
 
     private void ConfigureDockView(DockView view)
     {
+        view.PopulateAppActions = PopulateAppActions;
         view.GameLaunchRequested += Dock_GameLaunchRequested;
         view.GameActionRequested += Shelf_GameActionRequested;
         view.MenuRequested += Dock_MenuRequested;

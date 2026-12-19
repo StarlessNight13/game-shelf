@@ -119,6 +119,10 @@ Pending physical acceptance includes Windows 10/11; actual 100/125/150% and mixe
 
 ## Acceptance tracking
 
+Dock icon artwork fills a square viewport with aspect-preserving center crop. Its real geometry clip is circular at rest and eases toward rounded-square corners with the live spring scale, including reversal; reduced motion uses the same static resting shape. Focused WPF checks cover the production template's reused viewport sizing and synchronized face/launch-ring radii, plus an offscreen crop/clip fixture. Actual Windows desktop visual comparison remains pending.
+
+Game context menus also append the shared application actions (Settings, library refresh or cancellation, Add games, Preview, and Exit) after the per-game actions, matching Shelf command wiring. Physical menu presentation and command activation remain pending Windows desktop acceptance.
+
 All rows remain **pending acceptance**; implementation and foundation checks alone do not close them. Record future evidence in the [release checklist](../releases/MANUAL_REGRESSION.md#dock-layout-plan-2026-12-19). Background success cannot close physical/visual acceptance.
 
 | ID | Required result |

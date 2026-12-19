@@ -22,6 +22,9 @@ namespace GameShelf.App.Views;
 /// </summary>
 public sealed partial class DockView : UserControl
 {
+    private const double DockPeakScale = 2.25;
+    private const double RestCornerRadiusFraction = 0.5;
+    private const double PeakCornerRadiusFraction = 0.18;
     private const double ControlGutter = 36;
     private const double TrayPadding = 8;
     private const double TitleHeight = 26;
@@ -103,6 +106,7 @@ public sealed partial class DockView : UserControl
     public event EventHandler? MenuRequested;
     /// <summary>Raised by the empty-state add affordance.</summary>
     public event EventHandler? SettingsRequested;
+    public Action<ContextMenu>? PopulateAppActions { get; set; }
     public event EventHandler? InteractiveBoundsInvalidated;
     public event EventHandler? PreferredSizeChanged;
 
@@ -613,6 +617,7 @@ public sealed partial class DockView : UserControl
             button.DataContext = presentation;
             button.Width = baseSize;
             button.Height = baseSize;
+            UpdateIconViewport(button, _metrics.BaseSize, 1);
             Canvas.SetLeft(button, _originX + centers[i] - baseSize / 2);
             Canvas.SetTop(button, _baselineY - baseSize);
             Panel.SetZIndex(button, i + 1);
@@ -645,6 +650,14 @@ public sealed partial class DockView : UserControl
         AutomationProperties.SetName(button, presentation.Title);
         AutomationProperties.SetHelpText(button, presentation.InvocationHelp);
         button.GotKeyboardFocus += Icon_GotKeyboardFocus;
+        button.ApplyTemplate();
+        if (button.Template.FindName("Face", button) is Border face)
+        {
+            face.Width = _metrics.BaseSize;
+            face.Height = _metrics.BaseSize;
+            face.Clip = new RectangleGeometry();
+            UpdateArtworkClip(face, 1);
+        }
         return button;
     }
 
@@ -799,6 +812,7 @@ public sealed partial class DockView : UserControl
             var translate = (TranslateTransform)transform.Children[1];
             scale.ScaleX = scale.ScaleY = face.Scale;
             translate.X = face.CenterX - face.RestCenterX;
+            UpdateIconViewport(button, _metrics.BaseSize, face.Scale);
             rendered.Add(face);
         }
 
@@ -823,6 +837,34 @@ public sealed partial class DockView : UserControl
         UpdateOverflowControls();
         UpdateEmptyState();
         InvalidateInteractiveBounds();
+    }
+
+    internal static void UpdateArtworkClip(Border face, double scale)
+    {
+        var width = double.IsNaN(face.Width) ? face.ActualWidth : face.Width;
+        var height = double.IsNaN(face.Height) ? face.ActualHeight : face.Height;
+        if (!double.IsFinite(width) || !double.IsFinite(height) || width <= 0 || height <= 0 ||
+            face.Clip is not RectangleGeometry clip) return;
+        var progress = Math.Clamp((scale - 1) / (DockPeakScale - 1), 0, 1);
+        var radius = Math.Min(width, height) * (RestCornerRadiusFraction +
+            (PeakCornerRadiusFraction - RestCornerRadiusFraction) * progress);
+        clip.Rect = new Rect(0, 0, width, height);
+        clip.RadiusX = clip.RadiusY = radius;
+    }
+
+    internal static void UpdateIconViewport(Button button, double baseSize, double scale)
+    {
+        if (button.Template.FindName("Face", button) is not Border face) return;
+        face.Width = baseSize;
+        face.Height = baseSize;
+        if (face.Clip is not RectangleGeometry) face.Clip = new RectangleGeometry();
+        UpdateArtworkClip(face, scale);
+        var radius = ((RectangleGeometry)face.Clip).RadiusX;
+        face.CornerRadius = new CornerRadius(radius);
+        if (button.Template.FindName("LaunchRing", button) is Border launchRing)
+            launchRing.CornerRadius = new CornerRadius(Math.Max(0, radius - 1));
+        if (button.Template.FindName("FocusRing", button) is Border focusRing)
+            focusRing.CornerRadius = new CornerRadius(radius + focusRing.BorderThickness.Left);
     }
 
     private void UpdateTray()
@@ -1239,6 +1281,8 @@ public sealed partial class DockView : UserControl
         Add("Move right", () => Request(GameAction.MoveRight), CanEditGames && index < _games.Count - 1);
         menu.Items.Add(new Separator());
         Add("Remove from shelf", () => Request(GameAction.Remove), CanEditGames);
+        menu.Items.Add(new Separator());
+        PopulateAppActions?.Invoke(menu);
         menu.Closed += (_, _) =>
         {
             if (!ReferenceEquals(_actions, menu)) return;
