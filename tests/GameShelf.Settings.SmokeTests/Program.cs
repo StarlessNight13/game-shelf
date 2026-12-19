@@ -74,12 +74,14 @@ internal static class Program
         var legacy = (await new JsonSettingsStore(legacyPath).LoadAsync()).Settings;
         Check(!legacy.EnableShelfDragging && legacy.DesktopMode && legacy.ShelfItemScale == 1,
             "Omitted preferences must use the locked desktop default.");
+            ExecutableOverrides = new() { ["steam:20"] = Path.Combine(root, "Chosen game.exe") },
         await File.WriteAllTextAsync(legacyPath, "{\"version\":1,\"desktopMode\":false}");
         Check(!(await new JsonSettingsStore(legacyPath).LoadAsync()).Settings.DesktopMode,
             "An explicitly saved preview preference must remain in preview.");
         var first = new UserSettings { InstalledLibrary = true, DesktopMode = true, MonitorDevice = "fixture-monitor", HorizontalPosition = 0.2,
             BottomOffset = 40, ShelfItemScale = 0.75, EnableShelfDragging = true, GameOrder = ["steam:20", "steam:10"], HiddenGames = ["steam:10"],
             Metadata = new() { ["steam:20"] = new("Local title", "Offline notes\nSecond line") } };
+        Check(restarted.Settings.ExecutableOverrides["steam:20"] == first.ExecutableOverrides["steam:20"], "Restart lost executable choice.");
         await store.SaveAsync(first);
         await store.SaveAsync(first with { BottomOffset = 60 });
         var restarted = await new JsonSettingsStore(path).LoadAsync();

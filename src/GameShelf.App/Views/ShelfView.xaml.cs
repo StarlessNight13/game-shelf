@@ -31,6 +31,7 @@ public partial class ShelfView : UserControl
     private GameCase? _mouseFocusedCase, _actionCase;
     private ContextMenu? _actions;
     private ContextMenuOutsideClick? _outsideClick;
+    private HwndSource? _menuHost;
     private readonly DispatcherTimer _pointerCheck;
     private readonly DispatcherTimer _feedbackClear;
     private string? _launchGameId;
@@ -71,7 +72,7 @@ public partial class ShelfView : UserControl
         _pointerCheck.Tick += (_, _) => ReconcilePointer();
         _feedbackClear = new(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromSeconds(2.4) };
         _feedbackClear.Tick += (_, _) => ClearLaunchFeedback();
-        Unloaded += (_, _) => { _pointerCheck.Stop(); ClearLaunchFeedback(false); if (_actions is not null) _actions.IsOpen = false; };
+        Unloaded += (_, _) => { _pointerCheck.Stop(); ClearLaunchFeedback(false); if (_actions is not null) _actions.IsOpen = false; DisposeMenuHost(); };
     }
 
     public event EventHandler? ClearFiltersRequested;
@@ -202,6 +203,7 @@ public partial class ShelfView : UserControl
         ClearLaunchFeedback(false);
         _pointerCheck.Stop();
         if (_actions is not null) _actions.IsOpen = false;
+        DisposeMenuHost();
         if (IsMouseCaptureWithin) Mouse.Capture(null);
         if (IsKeyboardFocusWithin) Keyboard.ClearFocus();
         _activeCase = _focusedCase = _mouseFocusedCase = _actionCase = null;
@@ -555,8 +557,10 @@ public partial class ShelfView : UserControl
         Add("Remove from shelf", () => Request(GameAction.Remove), CanEditGames);
         menu.Items.Add(new Separator());
         PopulateAppActions?.Invoke(menu);
+        HwndSource? menuHost = null;
         menu.Closed += (_, _) =>
         {
+            ReleaseDesktopMenuForeground(menuHost, deferDispose: true);
             if (!ReferenceEquals(_actions, menu)) return;
             _outsideClick?.Dispose();
             _outsideClick = null;
@@ -567,9 +571,12 @@ public partial class ShelfView : UserControl
             _pointerCheck.Start();
             ReconcilePointer();
         };
+        menuHost = PrepareDesktopMenuForeground(gameCase);
+        if (menuHost?.RootVisual is UIElement anchor) menu.PlacementTarget = anchor;
         _actions = menu;
         gameCase.ContextMenu = menu;
         menu.IsOpen = true;
+        if (!menu.IsOpen) ReleaseDesktopMenuForeground(menuHost, deferDispose: false);
         _pointerCheck.Stop(); // Popup lifetime, rather than polling, pins its owner.
 
         void Request(GameAction action) => GameActionRequested?.Invoke(this, new(game, action));
@@ -579,6 +586,57 @@ public partial class ShelfView : UserControl
             item.Click += (_, _) => invoke();
             menu.Items.Add(item);
         }
+    }
+
+    private HwndSource? PrepareDesktopMenuForeground(GameCase gameCase)
+    {
+        DisposeMenuHost();
+        if (PresentationSource.FromVisual(this) is not HwndSource shelfSource
+            || (DesktopNative.GetStyle(shelfSource.Handle) & DesktopNative.WsChild) == 0)
+            return null;
+
+        // Anchor the popup to our own top-level input queue instead of Explorer’s child.
+        var origin = gameCase.PointToScreen(new Point());
+        var host = new HwndSource(new HwndSourceParameters("Game Shelf menu host")
+        {
+            WindowStyle = unchecked((int)DesktopNative.WsPopup) | 0x10000000, // WS_VISIBLE
+            ExtendedWindowStyle = DesktopNative.WsExToolWindow,
+            Width = 1, Height = 1, PositionX = (int)origin.X, PositionY = (int)origin.Y,
+            UsesPerPixelOpacity = true
+        });
+        host.RootVisual = new Border();
+        _menuHost = host;
+        DesktopNative.SetForegroundWindow(host.Handle);
+        return host;
+    }
+
+    private void ReleaseDesktopMenuForeground(HwndSource? host, bool deferDispose)
+    {
+        if (host is null) return;
+        if (!host.IsDisposed) DesktopNative.PostMessage(host.Handle, 0, 0, 0);
+        if (!deferDispose)
+        {
+            if (ReferenceEquals(_menuHost, host)) _menuHost = null;
+            if (!host.IsDisposed) host.Dispose();
+            return;
+        }
+
+        // Wait until MenuItem's InvokeClickAfterRender (Input priority) runs before destroying
+        // the foreground owner, so opened dialogs inherit foreground rights.
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (ReferenceEquals(_menuHost, host)) _menuHost = null;
+            if (!host.IsDisposed) host.Dispose();
+        });
+    }
+
+    private void DisposeMenuHost()
+    {
+        var host = _menuHost;
+        _menuHost = null;
+        if (host is null || host.IsDisposed) return;
+        DesktopNative.PostMessage(host.Handle, 0, 0, 0);
+        host.Dispose();
     }
 
     private static GameCase? FindCase(DependencyObject? element)

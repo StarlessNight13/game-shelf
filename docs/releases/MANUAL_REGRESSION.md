@@ -446,3 +446,15 @@ Current Circle and Hexagon probes pass once each on the primary 1920×1080 Windo
 Linux SDK 10.0.100 with invariant globalization: solution restore and Release cross-build pass for all eleven projects with zero warnings and errors. Earlier Core and Filtering Release smoke runs and isolated image-free style roundtrip/malformed-bundle checks passed. The initial 58-error diagnostic and intermediate two-warning App build were superseded by this final compilation; they did not establish runtime acceptance.
 
 Focused checks were added for count-only defaults, viewport-fixed clear filters, atomic preference updates, unapplied Settings cancellation and artwork preview pausing. Windows restore/build verification and App, Settings and Artwork background execution, BoardStyles image decoding, actual desktop input/hosting, before/after screenshots and higher/mixed-DPI acceptance remain pending. No interactive desktop session was used for this change.
+
+## Desktop Shelf context menu (2026-12-19)
+
+Windows Release restore and build passed with zero warnings or errors. With isolated demo data, successive physical right-click menu selections opened Edit game metadata, Game Shelf settings, Game artwork and the inert Play dialog. A separate Preview mode selection showed Game Shelf - Preview. The desktop popup uses a temporary transparent top-level placement target while the Shelf remains attached to Explorer.
+
+App background checks still stop at the narrow viewport clear-action hit test (also observed before the placement change). Outside-click dismissal, keyboard navigation, remaining commands, real-game launch and visual acceptance remain pending.
+
+## Per-game executable choice (2026-12-19)
+
+Windows restore and Release build passed with zero warnings or errors. Core, background Settings and Launching passed, including settings reload, executable selection for a Steam fixture and rejection after invalid replacement. App background checks stopped at the existing narrow viewport clear-action hit test.
+
+Pending interactive checks include before/after dialog captures, Browse and Cancel, Save and restart, Use default, hidden picker on demo cases and real-game launch. Confirm that changing the executable preserves title, notes and artwork.

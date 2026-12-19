@@ -9,7 +9,8 @@ namespace GameShelf.App.Launching;
 internal sealed class GameLauncher(
     Func<string, CancellationToken, Task<GameEntry?>> find,
     ILaunchExecutor executor,
-    TimeProvider? timeProvider = null) : IGameLauncher
+    TimeProvider? timeProvider = null,
+    Func<string, string?>? executableOverride = null) : IGameLauncher
 {
     private readonly object _gate = new();
     private readonly Dictionary<string, long?> _attempts = new(StringComparer.Ordinal);
@@ -30,11 +31,12 @@ internal sealed class GameLauncher(
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var selected = executableOverride?.Invoke(game.Id);
             // Caller records can be stale or altered. Only fresh local provider facts authorize a request.
             var current = await find(game.Id, cancellationToken).ConfigureAwait(false);
             if (current is null) return Result(LaunchOutcome.Missing);
             if (current.Id != game.Id || current.IsDemo) return Result(LaunchOutcome.InvalidTarget);
-            var request = await Task.Run(() => LaunchRequest.CreateAsync(current, cancellationToken), cancellationToken).ConfigureAwait(false);
+            var request = await Task.Run(() => LaunchRequest.CreateAsync(current, cancellationToken, selected), cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             await executor.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
             return Result(LaunchOutcome.Accepted);

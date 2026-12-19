@@ -65,6 +65,8 @@ public sealed record UserSettings
         if (!double.IsFinite(BoardHeight) || BoardHeight is < MinimumBoardHeight or > MaximumBoardHeight
             || !double.IsFinite(BoardWidth) || (BoardWidth != 0 && BoardWidth is < MinimumBoardWidth or > MaximumBoardWidth)
             || !IsHexColor(BoardColor) || !IsHexColor(BoardTextColor)
+    public Dictionary<string, string> ExecutableOverrides { get; init; } = new(StringComparer.Ordinal);
+
             || new[] { BoardRadiusTopLeft, BoardRadiusTopRight, BoardRadiusBottomRight, BoardRadiusBottomLeft }
                 .Any(radius => !double.IsFinite(radius) || radius is < 0 or > MaximumBoardCornerRadius)
             || !double.IsFinite(DropdownFontSize) || DropdownFontSize is < MinimumDropdownFontSize or > MaximumDropdownFontSize
@@ -92,6 +94,12 @@ public sealed record UserSettings
     public static bool IsHexColor(string? value) => value is { Length: 7 or 9 } && value[0] == '#'
         && value.AsSpan(1).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0;
 
+        if (ExecutableOverrides is null || ExecutableOverrides.Count > 10000
+            || ExecutableOverrides.Any(pair => string.IsNullOrWhiteSpace(pair.Key) || pair.Key.Length > 512
+                || pair.Key.Any(char.IsControl) || string.IsNullOrWhiteSpace(pair.Value)
+                || pair.Value.Any(char.IsControl) || !Path.IsPathFullyQualified(pair.Value)
+                || !pair.Value.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Invalid executable preferences.");
     public GameEntry ApplyMetadata(GameEntry game) => Metadata.TryGetValue(game.Id, out var metadata)
         ? game with { Title = metadata.Title } : game;
 

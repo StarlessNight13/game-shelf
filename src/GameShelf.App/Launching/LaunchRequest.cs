@@ -12,7 +12,15 @@ internal abstract record LaunchRequest
     internal sealed record StoreApplication(string Aumid) : LaunchRequest;
     internal sealed record Executable(string Path, string WorkingDirectory) : LaunchRequest;
 
-    internal static async Task<LaunchRequest> CreateAsync(GameEntry game, CancellationToken token)
+    internal static async Task<LaunchRequest> CreateAsync(GameEntry game, CancellationToken token, string? executableOverride = null)
+    {
+        var original = await CreateDefaultAsync(game, token).ConfigureAwait(false);
+        if (executableOverride is null) return original;
+        var path = await ManualGameLibrarySource.ValidateExecutableAsync(executableOverride, token).ConfigureAwait(false);
+        return new Executable(path, System.IO.Path.GetDirectoryName(path)!);
+    }
+
+    private static async Task<LaunchRequest> CreateDefaultAsync(GameEntry game, CancellationToken token)
     {
         if (game.IsDemo || game.Installation is not { } installation) throw Invalid();
         if (installation.State == InstallationState.Missing) throw new LaunchValidationException(LaunchOutcome.Missing);

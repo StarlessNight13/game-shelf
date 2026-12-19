@@ -8,6 +8,7 @@ namespace GameShelf.App.Hosting;
 internal static class DesktopNative
 {
     internal const int GwlStyle = -16;
+    internal const int WsExToolWindow = 0x00000080;
     internal const long WsChild = 0x40000000, WsPopup = 0x80000000;
     internal const uint PositionFlags = 0x0010 | 0x0020; // NOACTIVATE | FRAMECHANGED
     internal const uint EventObjectCreate = 0x8000, EventObjectLocationChange = 0x800B;
@@ -42,6 +43,10 @@ internal static class DesktopNative
     [DllImport("user32.dll")] internal static extern bool IsIconic(nint window);
     [DllImport("user32.dll")] internal static extern nint GetAncestor(nint window, uint flags);
     [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(nint window);
+    [DllImport("user32.dll")] internal static extern bool PostMessage(nint window, int message, nint wParam, nint lParam);
+    [DllImport("user32.dll")] internal static extern nint GetCapture();
+    [DllImport("user32.dll")] internal static extern bool ReleaseCapture();
     [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] internal static extern int GetFrameBounds(nint window, uint attribute, out NativeRect bounds, int size);
     [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] internal static extern int GetCloaked(nint window, uint attribute, out int cloaked, int size);
     [DllImport("shell32.dll")] internal static extern int SHQueryUserNotificationState(out int state);

@@ -113,10 +113,19 @@ async Task CheckManualAsync()
     Require((await Launcher(game, executor).LaunchAsync(game)).Outcome == LaunchOutcome.Accepted
         && executor.Requests.Single() is LaunchRequest.Executable { Path: var path, WorkingDirectory: var cwd }
         && path == selected && cwd == root, "Manual path was split into a command or working directory was lost.");
+    var steam = Game("steam", "123");
+    var redirected = new RecordingExecutor();
+    GameLauncher WithOverride() => new((_, _) => Task.FromResult<GameEntry?>(steam), redirected,
+        executableOverride: id => id == steam.Id ? selected : null);
+    Require((await WithOverride().LaunchAsync(steam)).Outcome == LaunchOutcome.Accepted
+        && redirected.Requests.Single() is LaunchRequest.Executable chosen && chosen.Path == selected
+        && chosen.WorkingDirectory == root, "Saved executable did not replace platform dispatch.");
     var badIdentity = game with { Id = "manual:" + new string('0', 64) };
     executor = new();
     Require((await Launcher(badIdentity, executor).LaunchAsync(badIdentity)).Outcome == LaunchOutcome.InvalidTarget, "Manual path/ID mismatch launched.");
     await File.WriteAllTextAsync(selected, "replacement is not a PE executable");
+    Require((await WithOverride().LaunchAsync(steam)).Outcome == LaunchOutcome.InvalidTarget
+        && redirected.Requests.Count == 1, "Invalid override dispatched or fell back to the platform.");
     Require((await Launcher(game, executor).LaunchAsync(game)).Outcome == LaunchOutcome.InvalidTarget && executor.Requests.Count == 0, "Replaced manual executable was not revalidated.");
     await File.WriteAllBytesAsync(selected, Pe(dll: true));
     Require((await Launcher(game, executor).LaunchAsync(game)).Outcome == LaunchOutcome.InvalidTarget, "DLL disguised as .exe launched.");

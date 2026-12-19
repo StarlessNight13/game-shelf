@@ -52,7 +52,10 @@ internal sealed class ContextMenuOutsideClick : IDisposable
                         if (_shelf.GetInteractiveBounds().Any(rect => rect.Contains(local)))
                             return CallNextHookEx(0, code, message, data);
                     }
-                    // Release the popup's capture before Windows routes the outside button-down.
+                    // Release WPF and Win32 popup capture synchronously before Windows routes the outside button-down.
+                    // ContextMenu.IsOpen = false can defer Popup destruction, leaving GetCapture() on the popup HWND.
+                    System.Windows.Input.Mouse.Capture(null);
+                    if (DesktopNative.GetCapture() == source.Handle) DesktopNative.ReleaseCapture();
                     _close();
                 }
             }

@@ -186,7 +186,8 @@ public partial class MainWindow : Window
             var manual = new ManualGameLibrarySource(Path.Combine(
                 options?.DataDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameShelf"), "manual-games.json"));
             _launcher = new GameLauncher((id, token) => WindowsLibrarySources.FindAsync(id, manual,
-                options?.SteamRoots, options?.EpicManifestDirectories, token), new WindowsLaunchExecutor());
+                options?.SteamRoots, options?.EpicManifestDirectories, token), new WindowsLaunchExecutor(),
+                executableOverride: id => Preferences.ExecutableOverrides.GetValueOrDefault(id));
             _library = new LibraryController(WindowsLibrarySources.Create(manual, options?.SteamRoots, options?.EpicManifestDirectories), manual);
             _library.Changed += Library_StateChanged;
             await _library.RefreshAsync(options?.StartWithInstalledGames == true);
@@ -435,8 +436,10 @@ public partial class MainWindow : Window
     private async Task ShowPreviewAsync()
     {
         if (_closing || _initializing) return;
-        ShowControls();
-        if (_settingsWindow is not null || _artworkWindow is not null || _metadataWindow is not null || _launching) return;
+        if (_settingsWindow is not null) { _settingsWindow.Activate(); return; }
+        if (_artworkWindow is not null) { _artworkWindow.Activate(); return; }
+        if (_metadataWindow is not null) { _metadataWindow.Activate(); return; }
+        if (_launching) return;
         await ChangeModeAsync(DesktopHostMode.Preview);
         await SaveRuntimePreferencesAsync(mode: true);
     }
@@ -452,6 +455,8 @@ public partial class MainWindow : Window
         _openingSettings = true;
         var previewStarted = false;
         try
+        if (!_closing && _host?.Mode != DesktopHostMode.Desktop)
+        { Show(); WindowState = WindowState.Normal; Activate(); }
         {
             await _settings.BeginPreviewAsync();
             previewStarted = true;
