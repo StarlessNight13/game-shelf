@@ -123,11 +123,8 @@ public sealed class AuroraAmbientLayer : Grid
             var blob = specs[i];
             var rgba = colors[i % colors.Length];
             var color = Color.FromRgb(rgba.Red, rgba.Green, rgba.Blue);
-            var width = localW * (0.34 + 0.32 * blob.WidthFraction);
-            var height = localH * (0.92 + 0.36 * blob.HeightFraction);
-            var centerX = localW * blob.CenterXFraction;
-            var top = edge == AuroraGlowEdge.Top ? -height * 0.22 : localH - height * 0.78;
-            var brush = BuildLobeBrush(color, baseAlpha, i, edge);
+            var (width, height, left, top) = AuroraRenderingPrimitives.ComputeLobeRect(localW, localH, blob, edge);
+            var brush = AuroraRenderingPrimitives.CreateFrozenLobeBrush(color, baseAlpha, i, edge);
             var drift = new TranslateTransform();
             var shape = new Ellipse
             {
@@ -138,7 +135,7 @@ public sealed class AuroraAmbientLayer : Grid
                 IsHitTestVisible = false,
                 RenderTransform = drift
             };
-            Canvas.SetLeft(shape, centerX - width / 2);
+            Canvas.SetLeft(shape, left);
             Canvas.SetTop(shape, top);
             _content.Children.Add(shape);
             _lobes.Add(new Lobe
@@ -154,32 +151,6 @@ public sealed class AuroraAmbientLayer : Grid
         _content.Opacity = 1;
         ArrangeField();
         Visibility = Visibility.Visible;
-    }
-
-    private static RadialGradientBrush BuildLobeBrush(Color color, double baseAlpha, int index, AuroraGlowEdge edge)
-    {
-        // Slight per-lobe falloff variation keeps the horizon organic without saturation spikes.
-        var alpha = (byte)Math.Clamp((int)Math.Round(255 * baseAlpha * (index % 2 == 0 ? 1.0 : 0.82)), 0, 255);
-        var mid = (byte)Math.Clamp((int)Math.Round(alpha * 0.46), 0, 255);
-        var tail = (byte)Math.Clamp((int)Math.Round(alpha * 0.12), 0, 255);
-        var centerY = edge == AuroraGlowEdge.Top ? 0.24 : 0.82;
-        var brush = new RadialGradientBrush
-        {
-            Center = new Point(0.5, centerY),
-            GradientOrigin = new Point(0.5, centerY),
-            RadiusX = 0.62,
-            RadiusY = 0.62,
-            MappingMode = BrushMappingMode.RelativeToBoundingBox,
-            GradientStops =
-            {
-                new GradientStop(Color.FromArgb(alpha, color.R, color.G, color.B), 0),
-                new GradientStop(Color.FromArgb(mid, color.R, color.G, color.B), 0.44),
-                new GradientStop(Color.FromArgb(tail, color.R, color.G, color.B), 0.76),
-                new GradientStop(Color.FromArgb(0, color.R, color.G, color.B), 1)
-            }
-        };
-        brush.Freeze();
-        return brush;
     }
 
     private void ArrangeField()
@@ -212,13 +183,11 @@ public sealed class AuroraAmbientLayer : Grid
         for (var i = 0; i < _lobes.Count && i < blobs.Count; i++)
         {
             var lobe = _lobes[i];
-            var blob = blobs[i];
-            var width = _localWidth * (0.34 + 0.32 * blob.WidthFraction);
-            var height = _localHeight * (0.92 + 0.36 * blob.HeightFraction);
+            var (width, height, left, top) = AuroraRenderingPrimitives.ComputeLobeRect(_localWidth, _localHeight, blobs[i], _edge);
             lobe.Shape.Width = width;
             lobe.Shape.Height = height;
-            Canvas.SetLeft(lobe.Shape, _localWidth * blob.CenterXFraction - width / 2);
-            Canvas.SetTop(lobe.Shape, _edge == AuroraGlowEdge.Top ? -height * 0.22 : _localHeight - height * 0.78);
+            Canvas.SetLeft(lobe.Shape, left);
+            Canvas.SetTop(lobe.Shape, top);
         }
     }
 

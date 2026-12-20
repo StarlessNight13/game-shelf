@@ -22,6 +22,7 @@ internal static partial class Program
             {
                 DockChecks.Run();
                 DockLaunchAnimationChecks.Run();
+                DockVisibilityAnimationChecks.Run();
                 Console.WriteLine("PASS: focused background Dock view contracts. SKIP: visible input, focus, menu popup and desktop acceptance.");
                 result = 0;
             }
@@ -45,6 +46,7 @@ internal static partial class Program
                 await CheckArtworkRefreshControllerAsync();
                 DockChecks.Run();
                 DockLaunchAnimationChecks.Run();
+                DockVisibilityAnimationChecks.Run();
                 Console.WriteLine("PASS: background library/artwork/Dock contracts. SKIP: visible controller, focus, keyboard, popup and physical interaction checks.");
                 result = 0;
             }

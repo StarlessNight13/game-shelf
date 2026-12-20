@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using GameShelf.App.Presentation;
+using GameShelf.App.Presentation.DockVisibilityAnimations;
 using GameShelf.App.Presentation.LaunchAnimations;
 using GameShelf.Core.Settings;
 
@@ -9,6 +10,23 @@ namespace GameShelf.App.Settings;
 
 /// <summary>One placeholder icon in the illustrative Dock settings preview.</summary>
 public readonly record struct DockPreviewItem(int Index, Rect Bounds, double Scale, bool Highlighted);
+
+/// <summary>Result of asking the Settings illustration to play a visibility animation preview.</summary>
+public enum DockVisibilityPreviewOutcome
+{
+    /// <summary>The shared visibility controller started a real, bounded preview.</summary>
+    Played,
+    /// <summary>Reduced motion is effective and the preview respects it.</summary>
+    Suppressed,
+    /// <summary>The requested style is not registered/implemented; no fallback animation was played.</summary>
+    Unavailable,
+    /// <summary>The selected effect has no animation (None), so the illustration stays visible.</summary>
+    Instant
+}
+
+/// <summary>Outcome plus the resolved effect kind of a visibility animation preview request.</summary>
+public readonly record struct DockVisibilityPreviewResult(
+    DockVisibilityPreviewOutcome Outcome, DockVisibilityAnimationKind Kind);
 
 /// <summary>Illustrative tray and icon bounds for the Dock settings preview.</summary>
 public sealed record DockPreviewResult(Rect Tray, IReadOnlyList<DockPreviewItem> Items);
@@ -102,7 +120,19 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
     /// <summary>Tray border brush matching the real tray, including the high-contrast override.</summary>
     internal static Brush ResolveTrayBorderBrush(bool highContrast) =>
         highContrast ? SystemColors.WindowTextBrush : DockAppearance.TrayBorderBrush();
-    public bool Connected { get; set; }
+    private bool _connected;
+    public bool Connected
+    {
+        get => _connected;
+        set
+        {
+            if (_connected == value) return;
+            _connected = value;
+            SyncTrayLayoutConstraints();
+            InvalidateArrange();
+            InvalidatePreview();
+        }
+    }
     private DockBackgroundSpec _backgroundSpec = DockBackgroundSpec.Default;
     private bool _shadowEnabled = UserSettings.DefaultDockShadow;
     private double _shadowOpacity = UserSettings.DefaultDockShadowOpacity;
@@ -112,6 +142,11 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
     private readonly Grid _stage;
     private readonly Grid _scene;
     private readonly PreviewBackdropElement _backdrop;
+    private readonly Grid _trayVisibilityHost;
+    private readonly PreviewTrayElement _trayVisual;
+    private readonly FrameworkElement[] _iconVisibilityHosts;
+    private readonly Border?[] _iconDimVisuals;
+    private readonly Grid _visibilityAmbientHost;
     private readonly Grid _ambientHost;
     private readonly Grid _effectOverlayHost;
     private readonly Canvas _stageBehindOverlay;
@@ -124,12 +159,20 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
     private DockLaunchAnimationSpec _launchSpec = DockLaunchAnimationSpec.Default;
     private bool _spotlightDimmed;
     private bool? _reducedMotionOverride;
+    private DockVisibilityAnimationController? _visibilityController;
+    private DockVisibilityAnimationKind? _activeVisibilityPreviewKind;
+    private bool _activeVisibilityRespectsReducedMotion;
+    private Rect _visibilityAmbientHostBounds;
+    private Rect _trayHostArrangedRect;
+    private Rect _trayLocalArrangedRect;
+    private (double IconSize, double HorizontalPosition, double BottomOffset, bool Connected)? _trayLayoutSignature;
+    private const double MaximumVisibilityAmbientHeight = 220;
 
     public DockSettingsPreview()
     {
         IsHitTestVisible = false;
         Focusable = false;
-        ClipToBounds = false;
+        ClipToBounds = true;
         _stageContent = new Border
         {
             Background = IconFills[DockPreviewLayout.HighlightedIndex],
@@ -139,7 +182,13 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         };
         _stageBehindOverlay = new Canvas { IsHitTestVisible = false, ClipToBounds = false };
         _stageOverlay = new Canvas { IsHitTestVisible = false, ClipToBounds = false };
-        _stage = new Grid { IsHitTestVisible = false, ClipToBounds = false };
+        _stage = new Grid
+        {
+            IsHitTestVisible = false,
+            ClipToBounds = false,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Bottom
+        };
         // Stage layer order matters: behind-icon effects (halos/glows/rings) must
         // render under the icon, so the behind overlay is the first child,
         // before the content and the front overlay.
@@ -149,9 +198,57 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         _stage.RenderTransform = new ScaleTransform(DockPreviewLayout.PeakScale, DockPreviewLayout.PeakScale);
         _stage.RenderTransformOrigin = new Point(0.5, 1);
         _backdrop = new PreviewBackdropElement(this) { IsHitTestVisible = false };
-        _scene = new Grid { IsHitTestVisible = false, ClipToBounds = false };
+        _trayVisual = new PreviewTrayElement(this)
+        {
+            IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top
+        };
+        _trayVisibilityHost = new Grid
+        {
+            IsHitTestVisible = false,
+            ClipToBounds = false,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top
+        };
+        _trayVisibilityHost.Children.Add(_trayVisual);
+        // Tray and icons are real scene children so the shared visibility controller can
+        // animate the tray layer and each icon independently. The highlighted center icon
+        // keeps its existing base-size _stage (and _stageContent) inside its own wrapper,
+        // so visibility transforms never touch the launch-animation transform.
+        _iconVisibilityHosts = new FrameworkElement[DockPreviewLayout.ItemCount];
+        _iconDimVisuals = new Border?[DockPreviewLayout.ItemCount];
+        for (var i = 0; i < DockPreviewLayout.ItemCount; i++)
+        {
+            var host = new Grid { IsHitTestVisible = false, ClipToBounds = false };
+            if (i == DockPreviewLayout.HighlightedIndex)
+            {
+                host.Children.Add(_stage);
+            }
+            else
+            {
+                var visual = new Border
+                {
+                    Background = IconFills[i % IconFills.Length],
+                    BorderThickness = new Thickness(0),
+                    IsHitTestVisible = false
+                };
+                host.Children.Add(visual);
+                _iconDimVisuals[i] = visual;
+            }
+            _iconVisibilityHosts[i] = host;
+        }
+        _scene = new PreviewSceneGrid(this) { IsHitTestVisible = false, ClipToBounds = false };
         _scene.Children.Add(_backdrop);
-        _scene.Children.Add(_stage);
+        _scene.Children.Add(_trayVisibilityHost);
+        foreach (var host in _iconVisibilityHosts)
+            if (!ReferenceEquals(host, _iconVisibilityHosts[DockPreviewLayout.HighlightedIndex]))
+                _scene.Children.Add(host);
+        _scene.Children.Add(_iconVisibilityHosts[DockPreviewLayout.HighlightedIndex]);
+        // Visibility ambient light is a dedicated layer behind the scene, anchored to the
+        // actual tray placement/baseline. The launch Aurora presenter stays above the scene
+        // with its original host and sizing.
+        _visibilityAmbientHost = new Grid { IsHitTestVisible = false, ClipToBounds = false };
         _ambientHost = new Grid
         {
             IsHitTestVisible = false,
@@ -159,6 +256,7 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
             VerticalAlignment = VerticalAlignment.Bottom
         };
         _effectOverlayHost = new Grid { IsHitTestVisible = false, ClipToBounds = false };
+        Children.Add(_visibilityAmbientHost);
         Children.Add(_scene);
         Children.Add(_ambientHost);
         Children.Add(_effectOverlayHost);
@@ -181,11 +279,33 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         SyncStage();
     }
 
+    private DockPreviewResult CurrentLayout() =>
+        DockPreviewLayout.Calculate(_iconSize, _horizontalPosition, Connected ? 0 : _bottomOffset);
+
     private double PreviewOriginFraction()
     {
-        var result = DockPreviewLayout.Calculate(_iconSize, _horizontalPosition, Connected ? 0 : _bottomOffset);
+        var result = CurrentLayout();
         var item = result.Items[DockPreviewLayout.HighlightedIndex];
         return Math.Clamp((item.Bounds.Left + item.Bounds.Width / 2) / DockPreviewLayout.ViewportWidth, 0, 1);
+    }
+
+    private void ArrangeSceneChildren(Size finalSize)
+    {
+        _backdrop.Arrange(new Rect(0, 0, finalSize.Width, finalSize.Height));
+        var result = CurrentLayout();
+        var tray = result.Tray;
+        _trayVisibilityHost.Arrange(tray);
+        // Explicitly arrange tray content in the host's local coordinate space at the
+        // actual tray size; this prevents Grid from reusing the 800x280 measure slot.
+        _trayLocalArrangedRect = new Rect(0, 0, Math.Max(0, tray.Width), Math.Max(0, tray.Height));
+        _trayHostArrangedRect = tray;
+        _trayVisual.Arrange(_trayLocalArrangedRect);
+        foreach (var item in result.Items)
+        {
+            if (!item.Highlighted && _iconDimVisuals[item.Index] is { } visual)
+                visual.CornerRadius = new CornerRadius(Math.Min(item.Bounds.Width, item.Bounds.Height) / 2);
+            _iconVisibilityHosts[item.Index].Arrange(item.Bounds);
+        }
     }
 
     private sealed class PreviewBackdropElement(DockSettingsPreview owner) : FrameworkElement
@@ -193,14 +313,72 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         protected override void OnRender(DrawingContext drawingContext) => owner.DrawBackdrop(drawingContext);
     }
 
+    private sealed class PreviewTrayElement(DockSettingsPreview owner) : FrameworkElement
+    {
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            var tray = owner.CurrentLayout().Tray;
+            return new Size(Math.Max(0, tray.Width), Math.Max(0, tray.Height));
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            // The tray is arranged at local (0,0,width,height) inside its visibility host;
+            // never inherit the parent scene's viewport-sized arrange slot.
+            var tray = owner.CurrentLayout().Tray;
+            return new Size(Math.Max(0, tray.Width), Math.Max(0, tray.Height));
+        }
+
+        protected override void OnRender(DrawingContext drawingContext) => owner.DrawTray(drawingContext);
+    }
+
+    private sealed class PreviewSceneGrid(DockSettingsPreview owner) : Grid
+    {
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            owner.ArrangeSceneChildren(finalSize);
+            return finalSize;
+        }
+    }
+
     internal DockAuroraScene AuroraSceneForTesting => _auroraScene;
     internal Grid PreviewSceneForTesting => _scene;
     internal Grid PreviewAmbientHostForTesting => _ambientHost;
     internal Grid PreviewEffectOverlayForTesting => _effectOverlayHost;
+    internal FrameworkElement TrayVisibilityHostForTesting => _trayVisibilityHost;
+    internal IReadOnlyList<FrameworkElement> IconVisibilityHostsForTesting => _iconVisibilityHosts;
+    internal Grid PreviewVisibilityAmbientHostForTesting => _visibilityAmbientHost;
+    internal Rect VisibilityAmbientHostBoundsForTesting => _visibilityAmbientHostBounds;
+    internal CornerRadius VisibilityTrayCornerRadiusForTesting => CurrentTrayCornerRadius();
+    internal bool VisibilityTraySheenSuppressedForTesting => ShouldSuppressVisibilityTraySheen();
+    internal FrameworkElement TrayVisualForTesting => _trayVisual;
+    internal Rect TrayHostArrangedRectForTesting => _trayHostArrangedRect;
+    internal Rect TrayLocalArrangedRectForTesting => _trayLocalArrangedRect;
     internal int ActiveAmbientLayerCount => _ambientHost.Children.OfType<AuroraAmbientLayer>().Count(layer => layer.IsActive);
     internal bool IsAuroraAmbientActive => ActiveAmbientLayerCount > 0;
     internal bool IsPreviewSceneRestored => Math.Abs(_scene.Opacity - 1) < 0.0001
         && (_scene.RenderTransform is null || ReferenceEquals(_scene.RenderTransform, Transform.Identity));
+    internal bool AreVisibilitySceneLayersRestoredForTesting =>
+        IsPreviewSceneRestored
+        && _scene.Clip is null
+        && IsLayerRestored(_trayVisibilityHost)
+        && _trayVisibilityHost.Effect is null
+        && _trayVisibilityHost.Children.Count == 1
+        && _iconVisibilityHosts.All(IsLayerRestored)
+        && _visibilityAmbientHost.Children.Count == 0;
+
+    private static bool IsLayerRestored(FrameworkElement element) =>
+        Math.Abs(element.Opacity - 1) < 0.0001
+        && (element.RenderTransform is null || ReferenceEquals(element.RenderTransform, Transform.Identity))
+        && element.Clip is null;
+
+    internal DockVisibilityGeometrySnapshot CaptureVisibilityGeometryForTesting() => CaptureVisibilityGeometry();
+    internal DockVisibilityAnimationKind? VisibilityPreviewEffectiveKindForTesting => _visibilityController?.EffectiveKind;
+    internal bool VisibilityPreviewUsedFallbackForTesting => _visibilityController?.UsedFallback == true;
+    internal DockVisibilityAmbientFrame VisibilityPreviewAmbientFrameForTesting =>
+        _visibilityController?.CurrentAmbientFrame ?? DockVisibilityAmbientFrame.None;
+    internal bool AdvanceVisibilityPreviewForTesting(TimeSpan delta) =>
+        _visibilityController?.AdvanceForTesting(delta) ?? false;
 
     /// <summary>Environment tint used for Aurora Game-icon-colors previews (tests/diagnostics).</summary>
     internal string? PreviewAuroraTintHexForTesting => _environment.AuroraGameTintHex;
@@ -236,6 +414,149 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
     public bool IsLaunchAnimationActive => _launchHost.IsActive(LaunchAnimationPreviewKey);
     public DockLaunchAnimationKind? ActiveLaunchAnimationKind => _launchHost.ActiveKind(LaunchAnimationPreviewKey);
 
+    // Visibility-animation preview bridge. The illustration owns an isolated
+    // DockVisibilityAnimationController over its own scene, using the same
+    // renderer/definitions as the live Dock, so a preview never touches the
+    // desktop Dock, never launches a game and needs no runtime hookup. Every
+    // non-None style delegates to the shared controller (resolved through the
+    // catalog, with its safe fallback if a definition is unavailable).
+    public bool IsVisibilityPreviewActive => _visibilityController?.IsAnimating == true;
+
+    /// <summary>Kind of the running visibility preview, or null when idle.</summary>
+    public DockVisibilityAnimationKind? ActiveVisibilityPreviewKind => _activeVisibilityPreviewKind;
+
+    /// <summary>Number of visibility previews that actually started (tests/diagnostics).</summary>
+    public int VisibilityPreviewPlayCount { get; private set; }
+
+    /// <summary>Current visibility state machine value of the illustration (tests/diagnostics).</summary>
+    public DockVisibilityAnimationState VisibilityPreviewState =>
+        _visibilityController?.State ?? DockVisibilityAnimationState.IdleVisible;
+
+    /// <summary>Current 0..1 visibility progress of the illustration (tests/diagnostics).</summary>
+    public double VisibilityPreviewProgress => _visibilityController?.CurrentProgress ?? 1;
+
+    /// <summary>
+    /// Plays a bounded appearance/disappearance preview against the isolated
+    /// illustration with the shared visibility controller. The illustration is
+    /// always left visible afterwards (a disappearance preview restores it on
+    /// completion or cancellation) and any launch-animation preview is cancelled
+    /// first so only one renderer owns the preview scene.
+    /// </summary>
+    public DockVisibilityPreviewResult PlayVisibilityPreview(DockVisibilityAnimationSpec spec, DockVisibilityDirection direction)
+    {
+        spec = DockVisibilityAnimationSpec.Normalize(spec);
+        var kind = direction == DockVisibilityDirection.Appear ? spec.AppearanceKind : spec.ResolvedDisappearanceKind;
+        if (spec.RespectReducedMotion && EffectiveReducedMotion)
+        {
+            CancelVisibilityAnimationPreview();
+            return new(DockVisibilityPreviewOutcome.Suppressed, kind);
+        }
+        if (kind == DockVisibilityAnimationKind.None)
+        {
+            CancelVisibilityAnimationPreview();
+            return new(DockVisibilityPreviewOutcome.Instant, kind);
+        }
+        if (!DockVisibilityAnimationCatalog.IsImplemented(kind))
+        {
+            // Never silently substitute Glide when a style failed to register.
+            CancelVisibilityAnimationPreview();
+            return new(DockVisibilityPreviewOutcome.Unavailable, kind);
+        }
+        // One scene owner at a time: a launch/Aurora preview transforms the same scene.
+        CancelLaunchAnimationPreview();
+        var controller = EnsureVisibilityController();
+        controller.SetReducedMotion(false);
+        if (direction == DockVisibilityDirection.Appear)
+        {
+            // Replaying must start from the hidden frame instead of no-opping at progress 1.
+            controller.SnapHidden();
+            controller.RequestAppear(spec, reducedMotion: false);
+        }
+        else
+        {
+            controller.SnapVisible();
+            controller.RequestDisappear(spec, reducedMotion: false);
+        }
+        if (controller.UsedFallback)
+        {
+            CancelVisibilityAnimationPreview();
+            return new(DockVisibilityPreviewOutcome.Unavailable, kind);
+        }
+        if (!controller.IsAnimating)
+        {
+            controller.SnapVisible();
+            return new(DockVisibilityPreviewOutcome.Instant, controller.EffectiveKind);
+        }
+        _activeVisibilityPreviewKind = controller.EffectiveKind;
+        _activeVisibilityRespectsReducedMotion = spec.RespectReducedMotion;
+        VisibilityPreviewPlayCount++;
+        InvalidateArrange();
+        return new(DockVisibilityPreviewOutcome.Played, controller.EffectiveKind);
+    }
+
+    /// <summary>Stops any visibility preview and restores the illustration to its visible frame.</summary>
+    public void CancelVisibilityAnimationPreview()
+    {
+        _activeVisibilityPreviewKind = null;
+        _activeVisibilityRespectsReducedMotion = false;
+        _visibilityController?.SnapVisible();
+        InvalidateArrange();
+    }
+
+    private DockVisibilityAnimationController EnsureVisibilityController()
+    {
+        if (_visibilityController is not null) return _visibilityController;
+        _visibilityController = new DockVisibilityAnimationController(
+            _scene,
+            CaptureVisibilityGeometry,
+            targets: new DockVisibilitySceneTargets
+            {
+                TrayTarget = _trayVisibilityHost,
+                ItemTargetsProvider = () => _iconVisibilityHosts,
+                AmbientHost = _visibilityAmbientHost,
+                AuroraSpecProvider = () => _launchSpec,
+                TrayCornerRadiusProvider = () => CurrentTrayCornerRadius(),
+                SuppressTraySheenProvider = () => ShouldSuppressVisibilityTraySheen(),
+                IsPreview = true
+            });
+        _visibilityController.Completed += VisibilityPreview_Completed;
+        return _visibilityController;
+    }
+
+    private void VisibilityPreview_Completed(DockVisibilityDirection direction, DockVisibilityAnimationCompletion completion)
+    {
+        _activeVisibilityPreviewKind = null;
+        _activeVisibilityRespectsReducedMotion = false;
+        // Never leave the illustration hidden: a disappearance preview is a
+        // bounded demonstration, not a state change.
+        if (direction == DockVisibilityDirection.Disappear) _visibilityController?.SnapVisible();
+        InvalidateArrange();
+    }
+
+    private DockVisibilityGeometrySnapshot CaptureVisibilityGeometry()
+    {
+        var result = CurrentLayout();
+        var content = result.Tray;
+        foreach (var item in result.Items) content = Rect.Union(content, item.Bounds);
+        // Dock-equivalent outer bounds in _scene coordinates: horizontal/top edges align
+        // with the actual tray and magnified icons, and the bottom stays at the illustration's
+        // actual baseline. This keeps clip origins over the dock (not the full 800x280
+        // viewport) and keeps SpringRise/Unfold distances proportional to the dock.
+        var baselineY = DockPreviewLayout.ViewportHeight - DockPreviewLayout.BaselineInset;
+        var layoutBottom = Math.Max(content.Bottom, baselineY);
+        var layout = new Rect(content.Left, content.Top, content.Width, Math.Max(0, layoutBottom - content.Top));
+        // TrayTarget is arranged at the tray rect, so its local layout box is (0,0,w,h).
+        // DockVisibilityTrayApplier assigns frame clips directly to that target in local
+        // coordinates and blends clips against EffectiveTrayBounds, which must therefore
+        // be tray-local rather than outer scene coordinates.
+        var trayBounds = new Rect(0, 0, result.Tray.Width, result.Tray.Height);
+        return new DockVisibilityGeometrySnapshot(layout, content,
+            Connected ? DockStyle.Connected : DockStyle.Separate)
+        {
+            TrayBounds = trayBounds
+        };
+    }
+
     /// <summary>True while a Spotlight preview is dimming the other four icons.</summary>
     internal bool IsSpotlightDimmed => _spotlightDimmed;
 
@@ -246,7 +567,16 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
     internal bool? ReducedMotionOverrideForTesting
     {
         get => _reducedMotionOverride;
-        set { _reducedMotionOverride = value; SyncReducedMotion(); }
+        set
+        {
+            var changed = _reducedMotionOverride != value;
+            _reducedMotionOverride = value;
+            SyncReducedMotion();
+            // Only a visibility preview that respects reduced motion is cancelled by a
+            // reduced-motion change; an explicit visibility override keeps running.
+            if (changed && value == true && _activeVisibilityRespectsReducedMotion)
+                CancelVisibilityAnimationPreview();
+        }
     }
 
     /// <summary>Effective reduced-motion state: test override, else Windows client-area animation preference.</summary>
@@ -268,9 +598,13 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         _environment.BaseSize = LaunchAnimationBaseSize;
         if (_launchSpec.IsNone || EffectiveReducedMotion)
         {
+            // A suppressed launch preview does not own the scene; leave any unrelated
+            // visibility preview running.
             _launchHost.Cancel(LaunchAnimationPreviewKey);
             return false;
         }
+        // One scene owner at a time: a launch preview transforms the same scene.
+        CancelVisibilityAnimationPreview();
         if (!_launchHost.PlayPreview(LaunchAnimationPreviewKey, _launchSpec)) return false;
         LaunchAnimationPlayCount++;
         return true;
@@ -287,9 +621,16 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
 
     public void CancelLaunchAnimationPreview()
     {
-        _launchHost.Cancel(LaunchAnimationPreviewKey);
-        _auroraScene.CancelAll();
-        _auroraPresenter.Cancel();
+        // Only tear down the scene when this preview's launch/Aurora presentation is
+        // actually active. Cancelling an inactive launch must not reset _scene transforms
+        // owned by an unrelated visibility preview.
+        if (_launchHost.IsActive(LaunchAnimationPreviewKey))
+            _launchHost.Cancel(LaunchAnimationPreviewKey);
+        if (_auroraScene.IsInputBlocked || _auroraScene.IsSceneTransitionActive
+            || _auroraScene.IsFading || _auroraScene.AttachedHandleCount > 0)
+            _auroraScene.CancelAll();
+        if (_auroraPresenter.Layer is not null || _auroraPresenter.ActiveLayerCount > 0)
+            _auroraPresenter.Cancel();
         SetSpotlight(null);
     }
 
@@ -305,6 +646,8 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         if (_spotlightDimmed == dimmed) return;
         _spotlightDimmed = dimmed;
         if (dimmed) SpotlightDimCount++;
+        foreach (var visual in _iconDimVisuals)
+            if (visual is not null) visual.Opacity = dimmed ? 0.35 : 1;
         InvalidatePreview();
     }
 
@@ -321,8 +664,59 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
     internal void HandlePreviewUnloaded()
     {
         CancelLaunchAnimationPreview();
+        CancelVisibilityAnimationPreview();
+        _visibilityController?.Dispose();
+        _visibilityController = null;
         _launchHost.Unregister(LaunchAnimationPreviewKey);
         SetSpotlight(null);
+    }
+
+    private void InvalidatePreviewLayout()
+    {
+        // Width/Height changes on descendants do not reliably dirty the fixed-size scene/root
+        // in every WPF layout path (including detached fixtures). Invalidate the whole chain
+        // explicitly; this runs only on settings geometry changes, never per animation frame.
+        _trayVisual.InvalidateMeasure();
+        _trayVisual.InvalidateArrange();
+        _trayVisibilityHost.InvalidateMeasure();
+        _trayVisibilityHost.InvalidateArrange();
+        _scene.InvalidateMeasure();
+        _scene.InvalidateArrange();
+        InvalidateMeasure();
+        InvalidateArrange();
+    }
+
+    private void SyncTrayLayoutConstraints()
+    {
+        var tray = CurrentLayout().Tray;
+        var width = Math.Max(0, tray.Width);
+        var height = Math.Max(0, tray.Height);
+        var constraintsChanged = false;
+        if (!_trayVisibilityHost.Width.Equals(width))
+        {
+            _trayVisibilityHost.Width = width;
+            constraintsChanged = true;
+        }
+        if (!_trayVisibilityHost.Height.Equals(height))
+        {
+            _trayVisibilityHost.Height = height;
+            constraintsChanged = true;
+        }
+        if (!_trayVisual.Width.Equals(width))
+        {
+            _trayVisual.Width = width;
+            constraintsChanged = true;
+        }
+        if (!_trayVisual.Height.Equals(height))
+        {
+            _trayVisual.Height = height;
+            constraintsChanged = true;
+        }
+        var signature = (_iconSize, _horizontalPosition, _bottomOffset, _connected);
+        var geometryChanged = _trayLayoutSignature is null || !_trayLayoutSignature.Value.Equals(signature);
+        _trayLayoutSignature = signature;
+        if (constraintsChanged || geometryChanged)
+            InvalidatePreviewLayout();
     }
 
     private void SyncStage()
@@ -332,6 +726,7 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         _stage.Height = baseSize;
         _stageContent.CornerRadius = new CornerRadius(baseSize / 2);
         _environment.BaseSize = baseSize;
+        SyncTrayLayoutConstraints();
         InvalidateArrange();
         InvalidatePreview();
     }
@@ -339,6 +734,8 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
     private void InvalidatePreview()
     {
         _backdrop.InvalidateVisual();
+        _trayVisual.InvalidateVisual();
+        foreach (var host in _iconVisibilityHosts) host.InvalidateVisual();
         InvalidateVisual();
     }
 
@@ -424,6 +821,7 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
     protected override Size MeasureOverride(Size availableSize)
     {
         var size = new Size(DockPreviewLayout.ViewportWidth, DockPreviewLayout.ViewportHeight);
+        _visibilityAmbientHost.Measure(size);
         _scene.Measure(size);
         _ambientHost.Measure(size);
         _effectOverlayHost.Measure(size);
@@ -433,16 +831,16 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
     protected override Size ArrangeOverride(Size arrangeSize)
     {
         var size = new Size(DockPreviewLayout.ViewportWidth, DockPreviewLayout.ViewportHeight);
+        // PreviewSceneGrid.ArrangeOverride lays out the backdrop, tray host and each
+        // per-icon wrapper inside the outer visibility target. The highlighted wrapper is
+        // exactly the magnified item bounds; the base-size _stage (2.25x bottom-center
+        // scale) is centered/bottom-aligned inside it, preserving its previous geometry.
         _scene.Arrange(new Rect(size));
-        _backdrop.Arrange(new Rect(size));
-        // Arrange the base-size stage so its 2.25x bottom-center scale lands
-        // exactly on the highlighted item's magnified bounds.
-        var result = DockPreviewLayout.Calculate(_iconSize, _horizontalPosition, Connected ? 0 : _bottomOffset);
-        var item = result.Items[DockPreviewLayout.HighlightedIndex];
-        var baseSize = LaunchAnimationBaseSize;
-        var left = item.Bounds.Left + (item.Bounds.Width - baseSize) / 2;
-        var top = item.Bounds.Bottom - baseSize;
-        _stage.Arrange(new Rect(left, top, baseSize, baseSize));
+        var tray = CurrentLayout().Tray;
+        var visibilityAmbientHeight = Math.Max(tray.Height, MaximumVisibilityAmbientHeight);
+        _visibilityAmbientHostBounds = new Rect(tray.Left, tray.Bottom - visibilityAmbientHeight,
+            Math.Max(1, tray.Width), visibilityAmbientHeight);
+        _visibilityAmbientHost.Arrange(_visibilityAmbientHostBounds);
         var glowHeight = Math.Clamp(_launchSpec.AuroraGlowHeight, 40, DockPreviewLayout.ViewportHeight);
         _ambientHost.Arrange(new Rect(0, DockPreviewLayout.ViewportHeight - glowHeight, DockPreviewLayout.ViewportWidth, glowHeight));
         _effectOverlayHost.Arrange(new Rect(size));
@@ -458,17 +856,48 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
 
     private void DrawBackdrop(DrawingContext drawingContext)
     {
-        var result = DockPreviewLayout.Calculate(_iconSize, _horizontalPosition, Connected ? 0 : _bottomOffset);
         var baseline = DockPreviewLayout.ViewportHeight - DockPreviewLayout.BaselineInset;
         drawingContext.DrawLine(BaselinePen, new Point(16, baseline), new Point(DockPreviewLayout.ViewportWidth - 16, baseline));
+    }
+
+    private CornerRadius CurrentTrayCornerRadius()
+    {
+        var tray = CurrentLayout().Tray;
+        var radius = tray.Height / 2;
+        return Connected ? new CornerRadius(radius, radius, 0, 0) : new CornerRadius(radius);
+    }
+
+    private bool ShouldSuppressVisibilityTraySheen()
+    {
+        if (SystemParameters.HighContrast) return true;
+        if (_backgroundSpec.Kind == DockBackgroundKind.Transparent) return true;
+        var brush = DockAppearance.ResolveBackground(_backgroundSpec, highContrast: false);
+        return brush switch
+        {
+            null => true,
+            SolidColorBrush solid => solid.Color.A == 0 || solid.Opacity <= 0.005,
+            _ => brush.Opacity <= 0.005
+        };
+    }
+
+    private void DrawTray(DrawingContext drawingContext)
+    {
+        // Draw from the exact shared tray-local geometry rather than the element's
+        // RenderSize, so the visual always matches DockPreviewLayout even inside a
+        // scaled/composed Settings Viewbox tree.
+        var tray = CurrentLayout().Tray;
+        var width = Math.Max(0, tray.Width);
+        var height = Math.Max(0, tray.Height);
+        if (!double.IsFinite(width) || !double.IsFinite(height) || width <= 0 || height <= 0) return;
+        var rect = new Rect(0, 0, width, height);
         var highContrast = SystemParameters.HighContrast;
         var trayPen = highContrast ? HighContrastTrayBorderPen : TrayBorderPen;
         var trayBrush = DockAppearance.ResolveBackground(_backgroundSpec, highContrast);
-        var trayRadius = result.Tray.Height / 2;
+        var trayRadius = height / 2;
         var shadowVisible = !Connected && _shadowEnabled && _shadowOpacity > 0;
         if (shadowVisible)
         {
-            var shadowRect = result.Tray;
+            var shadowRect = rect;
             shadowRect.Offset(0, 3);
             shadowRect.Inflate(2, 2);
             var alpha = (byte)Math.Round(0x66 * _shadowOpacity);
@@ -477,7 +906,6 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         }
         if (Connected)
         {
-            var rect = result.Tray;
             var geometry = new StreamGeometry();
             using (var context = geometry.Open())
             {
@@ -490,25 +918,7 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
             }
             drawingContext.DrawGeometry(trayBrush, trayPen, geometry);
         }
-        else drawingContext.DrawRoundedRectangle(trayBrush, trayPen, result.Tray, trayRadius, trayRadius);
-        // The highlighted icon is the child stage (drawn after this); only the
-        // four neighbours are drawn here, dimmed while a Spotlight preview runs.
-        var dimmed = _spotlightDimmed;
-        if (dimmed) drawingContext.PushOpacity(0.35);
-        try
-        {
-            foreach (var item in result.Items)
-            {
-                if (item.Highlighted) continue;
-                var radius = Math.Min(item.Bounds.Width, item.Bounds.Height) / 2;
-                drawingContext.DrawRoundedRectangle(IconFills[item.Index % IconFills.Length],
-                    null, item.Bounds, radius, radius);
-            }
-        }
-        finally
-        {
-            if (dimmed) drawingContext.Pop();
-        }
+        else drawingContext.DrawRoundedRectangle(trayBrush, trayPen, rect, trayRadius, trayRadius);
     }
 
     private void SetValue(ref double field, double value, double fallback)

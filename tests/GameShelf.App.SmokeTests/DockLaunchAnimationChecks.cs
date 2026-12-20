@@ -7,6 +7,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using GameShelf.App.Presentation;
+using GameShelf.App.Presentation.DockVisibilityAnimations;
 using GameShelf.App.Presentation.LaunchAnimations;
 using GameShelf.App.Views;
 using GameShelf.Core.Catalog;
@@ -55,6 +56,7 @@ internal static class DockLaunchAnimationChecks
         CheckAuroraSuspensionAndUnloadCleanup(dock, ids);
         CheckStartStopSanity(dock, ids[0]);
 
+        InvokeDockLifecycle(dock, "DockView_Unloaded");
         dock.SetGames([]);
         Require(dock.LaunchAnimationHost.ActiveCount == 0, "Emptying the Dock must leave no active launch animation.");
         Console.WriteLine("PASS: Dock launch-animation kind/style matrix, interruption, terminal, spotlight, suspension, rebuild and cleanup contracts (detached).");
@@ -363,14 +365,16 @@ internal static class DockLaunchAnimationChecks
         Require(back.Children.Count == 2, "Unload fixture must have Ripple overlays before unload.");
 
         // A detached view never loads; invoke its unload handler directly (same cleanup path).
-        var unloaded = typeof(DockView).GetMethod("DockView_Unloaded", BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException("DockView must expose its unload cleanup to this fixture.");
-        unloaded.Invoke(dock, [dock, new RoutedEventArgs()]);
+        InvokeDockLifecycle(dock, "DockView_Unloaded");
         Require(host.ActiveCount == 0 && back.Children.Count == 0 && front.Children.Count == 0
                 && IsRestingTransform(Parts(button).Content.RenderTransform),
             "Unload must cancel playback and remove overlays/transforms.");
         dock.SetGames(Games); // Re-register fresh environments.
+        InvokeDockLifecycle(dock, "DockView_Loaded");
         Layout(dock);
+        Require(dock.VisibilityAnimationState == DockVisibilityAnimationState.IdleVisible
+                && dock.IsVisibilityInputSafe && dock.IsVisibilityPresent,
+            "Re-registering after unload must restore a loaded, visible/input-safe Dock fixture.");
         dock.ShowLaunchFeedback(ids[0], CaseLaunchState.Launching);
         Require(host.ActiveKind(ids[0]) == DockLaunchAnimationKind.Ripple,
             "Re-registration after unload + rebuild must restart playback.");
@@ -549,6 +553,9 @@ internal static class DockLaunchAnimationChecks
             dock.ApplyLaunchReducedMotion(false);
             dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.AuroraDissolve };
             Layout(dock);
+            Require(dock.VisibilityAnimationState == DockVisibilityAnimationState.IdleVisible
+                    && dock.IsVisibilityInputSafe && dock.IsVisibilityPresent && !dock.IsVisibilityFullyHidden,
+                "Aurora input fixture must start visible, present and input-safe.");
 
             var launches = 0;
             EventHandler<GameEntry> onLaunch = (_, _) => { launches++; };
@@ -578,8 +585,9 @@ internal static class DockLaunchAnimationChecks
                 dock.GameLaunchRequested -= onLaunch;
             }
             Require(!dock.IsAuroraInputBlocked && dock.AuroraSceneHitTestVisibleForTesting
+                    && dock.IsVisibilityInputSafe
                     && fake.Sessions.All(session => session.Disposed),
-                "Cancelling Aurora must restore normal interaction and hit-testing.");
+                "Cancelling Aurora must restore normal interaction, visibility input safety and hit-testing.");
             // Normal keyboard activation works again after the session ends.
             var launchesAfter = 0;
             EventHandler<GameEntry> onLaunchAfter = (_, _) => { launchesAfter++; };
@@ -859,9 +867,7 @@ internal static class DockLaunchAnimationChecks
 
             dock.ShowLaunchFeedback(ids[3], CaseLaunchState.Launching);
             Require(scene.IsSceneTransitionActive, "Unload fixture must start mid-Aurora.");
-            var unloaded = typeof(DockView).GetMethod("DockView_Unloaded", PrivateInstance)
-                ?? throw new InvalidOperationException("DockView must expose its unload cleanup to this fixture.");
-            unloaded.Invoke(dock, [dock, new RoutedEventArgs()]);
+            InvokeDockLifecycle(dock, "DockView_Unloaded");
             Require(host.ActiveCount == 0 && !scene.IsSceneTransitionActive && !scene.IsFading
                     && fake.Sessions[^1].Disposed
                     && root.Children.OfType<AuroraLiquidOverlay>().Count() == 0
@@ -870,7 +876,11 @@ internal static class DockLaunchAnimationChecks
                     && !dock.HasLaunchFeedback(ids[3]) && dock.FeedbackTimerCount == 0,
                 "Unload mid-Aurora must cancel ambient/overlay/scene and clear feedback/timers.");
             dock.SetGames(Games);
+            InvokeDockLifecycle(dock, "DockView_Loaded");
             Layout(dock);
+            Require(dock.VisibilityAnimationState == DockVisibilityAnimationState.IdleVisible
+                    && dock.IsVisibilityInputSafe && dock.IsVisibilityPresent,
+                "Reload after unload must restore a visible/input-safe Dock fixture.");
             AssertClean(dock, ids, "after Aurora unload cleanup and rebuild");
             dock.ShowLaunchFeedback(ids[3], CaseLaunchState.Launching);
             Require(host.ActiveKind(ids[3]) == DockLaunchAnimationKind.AuroraLiquidMorph,
@@ -1018,6 +1028,13 @@ internal static class DockLaunchAnimationChecks
             }
         }
         return true;
+    }
+
+    private static void InvokeDockLifecycle(DockView dock, string methodName)
+    {
+        var method = typeof(DockView).GetMethod(methodName, BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException($"DockView must expose {methodName} to this fixture.");
+        method.Invoke(dock, [dock, new RoutedEventArgs()]);
     }
 
     private static void Layout(DockView dock)

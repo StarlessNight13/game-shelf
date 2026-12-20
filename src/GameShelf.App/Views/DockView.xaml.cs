@@ -10,6 +10,7 @@ using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using GameShelf.App.Artwork;
 using GameShelf.App.Presentation;
+using GameShelf.App.Presentation.DockVisibilityAnimations;
 using GameShelf.Core.Artwork;
 using GameShelf.Core.Catalog;
 using GameShelf.Core.Settings;
@@ -45,11 +46,13 @@ public sealed partial class DockView : UserControl
     private readonly DockLaunchAnimationHost _launchAnimationHost;
     private readonly AuroraPresenterProxy _auroraPresenter = new();
     private readonly DockAuroraScene _auroraScene;
+    private readonly DockVisibilityAnimationController _visibilityController;
     private readonly Dictionary<string, CaseLaunchState> _launchStates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DispatcherTimer> _feedbackTimers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DockLaunchAnimationEnvironment> _launchEnvironments = new(StringComparer.Ordinal);
     private readonly Dictionary<string, double> _spotlightPriorOpacity = new(StringComparer.Ordinal);
     private DockLaunchAnimationSpec _launchAnimation = DockLaunchAnimationSpec.Default;
+    private DockVisibilityAnimationSpec _visibilityAnimation = DockVisibilityAnimationSpec.Default;
     private string? _spotlightKey;
     private string? _lastLaunchId;
     private DockMetrics _metrics = DockMetrics.ForIconSize(UserSettings.DefaultDockIconSize);
@@ -108,6 +111,21 @@ public sealed partial class DockView : UserControl
             () => _buttons.Select(pair => (
                 pair.Key,
                 (pair.Value.Template.FindName("LaunchContentHost", pair.Value) as FrameworkElement)!)));
+        _visibilityController = new DockVisibilityAnimationController(
+            DockVisibilityHost,
+            GetVisibilityGeometrySnapshot,
+            targets: new DockVisibilitySceneTargets
+            {
+                TrayTarget = TrayVisibilityHost,
+                ItemTargetsProvider = GetVisibilityItemHosts,
+                AmbientHost = VisibilityAmbientHost,
+                AuroraSpecProvider = () => _launchAnimation,
+                TrayCornerRadiusProvider = () => TraySurface.CornerRadius,
+                SuppressTraySheenProvider = ShouldSuppressTraySheen,
+                IsPreview = false
+            });
+        _visibilityController.Completed += OnVisibilityControllerCompleted;
+        _visibilityController.FrameApplied += OnVisibilityControllerFrameApplied;
         _launchAnimationHost.SessionCompleted += OnLaunchAnimationSessionCompleted;
         _launchAnimationHost.SessionTimedOut += OnLaunchAnimationTimedOut;
         _auroraScene.ActiveStateChanged += OnAuroraActiveStateChanged;
@@ -120,6 +138,9 @@ public sealed partial class DockView : UserControl
         RebuildVisibleControls();
         RetargetMotion();
         ApplyMotionSnapshot();
+        // Default is visible in normal desktop/runtime usage; hosting/preview call the
+        // explicit APIs below to animate show/hide.
+        _visibilityController.SnapVisible();
     }
 
     /// <summary>Raised only for a validated release on the same current transformed face.</summary>
@@ -235,6 +256,7 @@ public sealed partial class DockView : UserControl
         {
             CancelPress();
             InvalidateInteractiveBounds();
+            NotifyIfLaunchDeferralCleared();
         }
     }
 
@@ -276,31 +298,32 @@ public sealed partial class DockView : UserControl
             UpdateTitle();
             InvalidateInteractiveBounds();
         }
+        NotifyIfLaunchDeferralCleared();
     }
 
     private void OnLaunchAnimationSessionCompleted(string gameId, DockLaunchAnimationKind kind)
     {
-        if (!DockLaunchAnimationCatalog.Get(kind).SupportsAuroraLighting) return;
-        // Natural completion of the shared fade: restore feedback/state for the launched game.
-        if (_launchStates.ContainsKey(gameId))
+        if (DockLaunchAnimationCatalog.Get(kind).SupportsAuroraLighting && _launchStates.ContainsKey(gameId))
         {
+            // Natural completion of the shared fade: restore feedback/state for the launched game.
             ClearLaunchFeedbackFor(gameId);
             UpdateButtonAccessibility();
             UpdateTitle();
             InvalidateInteractiveBounds();
         }
+        NotifyIfLaunchDeferralCleared();
     }
 
     private void OnLaunchAnimationTimedOut(string gameId, DockLaunchAnimationKind kind)
     {
-        if (!DockLaunchAnimationCatalog.Get(kind).SupportsAuroraLighting) return;
-        if (_launchStates.ContainsKey(gameId))
+        if (DockLaunchAnimationCatalog.Get(kind).SupportsAuroraLighting && _launchStates.ContainsKey(gameId))
         {
             ClearLaunchFeedbackFor(gameId);
             UpdateButtonAccessibility();
             UpdateTitle();
             InvalidateInteractiveBounds();
         }
+        NotifyIfLaunchDeferralCleared();
     }
 
     /// <summary>Shows the detached Dock tray shadow; Connected style never draws the shadow.</summary>
@@ -405,6 +428,7 @@ public sealed partial class DockView : UserControl
         _presentations.Clear();
         _buttons.Clear();
         IconLayer.Children.Clear();
+        MarkVisibilityItemHostsDirty();
         _motion.Reset();
         _targetFaces = [];
         _renderedFaces = [];
@@ -423,6 +447,7 @@ public sealed partial class DockView : UserControl
         RetargetMotion();
         ApplyMotionSnapshot();
         InvalidateInteractiveBounds();
+        NotifyIfLaunchDeferralCleared();
     }
 
     public void UpdateArtwork(IReadOnlyDictionary<string, CachedGameArtwork> changes)
@@ -475,6 +500,7 @@ public sealed partial class DockView : UserControl
         UpdateButtonAccessibility();
         UpdateTitle();
         InvalidateInteractiveBounds();
+        NotifyIfLaunchDeferralCleared();
     }
 
     public void SetSuspended(bool suspended)
@@ -505,10 +531,12 @@ public sealed partial class DockView : UserControl
             _launchAnimationHost.CancelAll();
             _auroraScene.CancelAll();
             UnregisterAllLaunchEnvironments();
+            HandleVisibilitySuspended(true);
             InvalidateInteractiveBounds();
             return;
         }
 
+        HandleVisibilitySuspended(false);
         _motion.Resume();
         UpdateSystemSettings();
         RecalculateGeometry();
@@ -610,6 +638,7 @@ public sealed partial class DockView : UserControl
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += UserPreferenceChanged;
         SystemParameters.StaticPropertyChanged += SystemParameters_StaticPropertyChanged;
         UpdateSystemSettings();
+        HandleVisibilityLoaded();
         RecalculateGeometry();
         RebuildVisibleControls();
         RetargetMotion();
@@ -627,6 +656,7 @@ public sealed partial class DockView : UserControl
         _launchAnimationHost.CancelAll();
         _auroraScene.CancelAll();
         UnregisterAllLaunchEnvironments();
+        HandleVisibilityUnloaded();
         CloseActions();
         CancelPress();
         _pointer = null;
@@ -672,6 +702,7 @@ public sealed partial class DockView : UserControl
                 RetargetMotion();
             }
         }
+        SyncVisibilityReducedMotion();
 
         if (SystemParameters.HighContrast != _highContrast)
         {
@@ -693,6 +724,7 @@ public sealed partial class DockView : UserControl
             ScheduleClearForStrandedAuroraRequested(strandedAuroraRequested);
             _spotlightKey = null;
             RestoreSpotlightDim();
+            NotifyIfLaunchDeferralCleared();
             return;
         }
         // Motion restored: resume playback for launches still recorded as Launching.
@@ -862,11 +894,13 @@ public sealed partial class DockView : UserControl
         var wanted = new HashSet<string>(StringComparer.Ordinal);
         for (var i = start; i <= end; i++) wanted.Add(_games[i].Id);
 
+        var itemsChanged = false;
         foreach (var id in _buttons.Keys.Where(id => !wanted.Contains(id)).ToArray())
         {
             IconLayer.Children.Remove(_buttons[id]);
             _buttons.Remove(id);
             UnregisterLaunchEnvironment(id);
+            itemsChanged = true;
         }
 
         var baseSize = _metrics.BaseSize;
@@ -886,6 +920,7 @@ public sealed partial class DockView : UserControl
                 _buttons[game.Id] = button;
                 IconLayer.Children.Add(button);
                 RegisterLaunchEnvironment(game.Id, button);
+                itemsChanged = true;
             }
             else if (!_launchEnvironments.ContainsKey(game.Id))
             {
@@ -900,6 +935,11 @@ public sealed partial class DockView : UserControl
             Canvas.SetTop(button, _baselineY - baseSize);
             Panel.SetZIndex(button, i + 1);
             UpdateButtonAccessibility(button, presentation);
+        }
+        if (itemsChanged || _visibilityItemHostsDirty)
+        {
+            MarkVisibilityItemHostsDirty();
+            _visibilityController.RefreshItemTargets();
         }
     }
 
@@ -1239,7 +1279,7 @@ public sealed partial class DockView : UserControl
 
     private void ScrollBy(double delta)
     {
-        if (AuroraBlocksInput || _maxScroll <= 0.5) return;
+        if (AuroraBlocksInput || VisibilityBlocksInput || _maxScroll <= 0.5) return;
         var next = Math.Clamp(_scrollOffset + delta, 0, _maxScroll);
         if (Math.Abs(next - _scrollOffset) < 0.01) return;
         CancelPress();
@@ -1263,13 +1303,13 @@ public sealed partial class DockView : UserControl
 
     private void EmptySettingsButton_Click(object sender, RoutedEventArgs e)
     {
-        if (AuroraBlocksInput) return;
+        if (AuroraBlocksInput || VisibilityBlocksInput) return;
         SettingsRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void DockView_PreviewMouseMove(object sender, MouseEventArgs e)
     {
-        if (AuroraBlocksInput) { e.Handled = true; return; }
+        if (AuroraBlocksInput || VisibilityBlocksInput) { e.Handled = true; return; }
         if (_suspended || _actions?.IsOpen == true) return;
         var point = e.GetPosition(this);
         _pointer = point;
@@ -1293,7 +1333,7 @@ public sealed partial class DockView : UserControl
 
     private void DockView_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (AuroraBlocksInput) { CancelPress(); e.Handled = true; return; }
+        if (AuroraBlocksInput || VisibilityBlocksInput) { CancelPress(); e.Handled = true; return; }
         if (_suspended) return;
         if (_actions?.IsOpen == true)
         {
@@ -1329,7 +1369,7 @@ public sealed partial class DockView : UserControl
 
     private void DockView_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (AuroraBlocksInput) { CancelPress(releaseCapture: true); e.Handled = true; return; }
+        if (AuroraBlocksInput || VisibilityBlocksInput) { CancelPress(releaseCapture: true); e.Handled = true; return; }
         if (_pressedId is null) return;
         var id = _pressedId;
         var index = _pressedIndex;
@@ -1371,7 +1411,7 @@ public sealed partial class DockView : UserControl
 
     private void DockView_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (AuroraBlocksInput) { e.Handled = true; return; }
+        if (AuroraBlocksInput || VisibilityBlocksInput) { e.Handled = true; return; }
         if (_suspended) return;
         if (_actions?.IsOpen == true)
         {
@@ -1397,7 +1437,7 @@ public sealed partial class DockView : UserControl
 
     private void DockView_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (AuroraBlocksInput) { e.Handled = true; return; }
+        if (AuroraBlocksInput || VisibilityBlocksInput) { e.Handled = true; return; }
         if (_suspended || _maxScroll <= 0.5) return;
         ScrollBy(-e.Delta * 0.8);
         e.Handled = true;
@@ -1420,9 +1460,9 @@ public sealed partial class DockView : UserControl
     private void DockView_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (_suspended) return;
-        // No keyboard launch/menu/focus activation while the invisible dock is dissolved
-        // into Aurora light; Escape dismissal stays available.
-        if (AuroraBlocksInput && e.Key != Key.Escape) { e.Handled = true; return; }
+        // No keyboard launch/menu/focus activation while the dock is dissolved into Aurora
+        // light or hidden/transitioning out; Escape dismissal stays available.
+        if ((AuroraBlocksInput || VisibilityBlocksInput) && e.Key != Key.Escape) { e.Handled = true; return; }
         var sourceButton = e.OriginalSource as Button;
         var gameButton = sourceButton is not null && _buttons.ContainsValue(sourceButton);
 
@@ -1484,7 +1524,7 @@ public sealed partial class DockView : UserControl
 
     private void FocusIndex(int index)
     {
-        if (AuroraBlocksInput || _games.Count == 0) return;
+        if (AuroraBlocksInput || VisibilityBlocksInput || _games.Count == 0) return;
         index = Math.Clamp(index, 0, _games.Count - 1);
         _keyboardMode = true;
         _pointer = null;
@@ -1515,7 +1555,7 @@ public sealed partial class DockView : UserControl
 
     private void Icon_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
-        if (AuroraBlocksInput) return;
+        if (AuroraBlocksInput || VisibilityBlocksInput) return;
         if (sender is not Button { DataContext: GameCasePresentation presentation }) return;
         _focusId = presentation.Game.Id;
         if (!_pointerActive) _keyboardMode = true;
@@ -1525,7 +1565,7 @@ public sealed partial class DockView : UserControl
 
     private void DockView_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
-        if (AuroraBlocksInput) return;
+        if (AuroraBlocksInput || VisibilityBlocksInput) return;
         if (e.NewFocus is Button { DataContext: GameCasePresentation presentation })
         {
             _focusId = presentation.Game.Id;
@@ -1546,7 +1586,7 @@ public sealed partial class DockView : UserControl
 
     private void OpenGameActions(int index)
     {
-        if (_suspended || AuroraBlocksInput || index < 0 || index >= _games.Count) return;
+        if (_suspended || AuroraBlocksInput || VisibilityBlocksInput || index < 0 || index >= _games.Count) return;
         CloseActions();
         var game = _games[index];
         _menuTargetId = game.Id;
@@ -1757,6 +1797,7 @@ public sealed partial class DockView : UserControl
         if (_presentations.TryGetValue(gameId, out var presentation))
             presentation.LaunchState = CaseLaunchState.None;
         _launchAnimationHost.NotifyState(gameId, CaseLaunchState.None);
+        NotifyIfLaunchDeferralCleared();
     }
 
     private void PruneLaunchFeedbackToGames()
@@ -1779,6 +1820,7 @@ public sealed partial class DockView : UserControl
         UpdateButtonAccessibility();
         UpdateTitle();
         InvalidateInteractiveBounds();
+        NotifyIfLaunchDeferralCleared();
     }
 
     private sealed class AuroraPresenterProxy : IDockAuroraAmbientPresenter

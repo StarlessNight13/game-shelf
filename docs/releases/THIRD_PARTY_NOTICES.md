@@ -17,6 +17,8 @@ The application uses the framework without additional NuGet libraries. Windows s
 
 ## Artwork and services
 
+`GameShelf-icon.ico` is derived from the Gemini-generated disc-rack image supplied by the repository owner on 2026-12-19 with instructions to use it as the application icon. Conversion preserves the supplied composition and transparency in seven Windows icon sizes (16, 24, 32, 48, 64, 128 and 256 pixels).
+
 No third-party covers, reference video, wallpaper, API credential or user library/settings data ships in the archive. Demo graphics are labelled synthetic placeholders. Local artwork requires permission to use the image; a community upload does not confer a right to redistribute its underlying game artwork.
 
 Optional SteamGridDB use is subject to its [API documentation](https://www.steamgriddb.com/api/v2), [terms](https://www.steamgriddb.com/terms) and [privacy policy](https://www.steamgriddb.com/privacy). The user supplies their own credential in Settings; artwork supports automatic matching and manual selection. Steam/Epic/Xbox/Windows names identify integrations; no affiliation or endorsement is asserted. The [Reddit reference](https://www.reddit.com/r/desktops/s/z3bRaxvbXV) is linked for comparison and not redistributed.

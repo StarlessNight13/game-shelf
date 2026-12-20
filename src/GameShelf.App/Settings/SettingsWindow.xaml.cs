@@ -11,6 +11,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using GameShelf.App.Presentation;
+using GameShelf.App.Presentation.DockVisibilityAnimations;
 using GameShelf.App.Presentation.LaunchAnimations;
 
 namespace GameShelf.App.Settings;
@@ -71,6 +72,7 @@ public partial class SettingsWindow : Window
         Games.ItemsSource = _rows;
         _launchAnimationDebounce.Tick += LaunchAnimationDebounce_Tick;
         PopulateDockLaunchAnimationSelector();
+        PopulateDockVisibilityAnimationSelectors();
         _ready = true;
         Populate();
         SourcesStatus.Text = sources ?? "Source details become available after refreshing the library.";
@@ -85,6 +87,7 @@ public partial class SettingsWindow : Window
         Closed += (_, _) =>
         {
             CancelDockLaunchAnimationPreview();
+            CancelDockVisibilityPreview();
             UnsubscribeFromSystemParameters();
             CloseUpdates();
             _keyWork?.Cancel(); ApiKey.Clear();
@@ -120,6 +123,11 @@ public partial class SettingsWindow : Window
         DockBackgroundSettingsHelper.TrySelectByTag(DockBackgroundSelector, current.DockBackground);
         DockShadow.IsChecked = current.DockShadow;
         DockShadowSlider.Value = current.DockShadowOpacity;
+        DockVisibilityAnimationSpeedSlider.Value = current.DockVisibilityAnimationSpeedPercent;
+        DockVisibilityAnimationIntensitySlider.Value = current.DockVisibilityAnimationIntensityPercent;
+        DockRespectReducedMotion.IsChecked = current.DockRespectReducedMotion;
+        DockVisibilityAnimationSettingsHelper.TrySelectAppearance(DockAppearanceAnimationSelector, current.DockAppearanceAnimation);
+        DockVisibilityAnimationSettingsHelper.TrySelectDisappearance(DockDisappearanceAnimationSelector, current.DockDisappearanceAnimation);
         _loadingDockLaunchAnimation = true;
         try
         {
@@ -139,6 +147,7 @@ public partial class SettingsWindow : Window
         }
         finally { _loadingDockLaunchAnimation = false; }
         UpdateDockPreview();
+        UpdateDockVisibilityAnimationDescriptions();
         ItemSize.Value = current.ShelfItemScale * 100;
         UpdateShelfPreview();
         var choices = new List<MonitorChoice> { new(null, "Follow primary display") };
@@ -216,6 +225,8 @@ public partial class SettingsWindow : Window
 
     private void ResetDock_Click(object sender, RoutedEventArgs e)
     {
+        // A running visibility preview must stop before the illustration geometry resets.
+        DockPreview?.CancelVisibilityAnimationPreview();
         DockIconSizeSlider.Value = UserSettings.DefaultDockIconSize;
         DockHorizontalPositionSlider.Value = UserSettings.DefaultDockHorizontalPosition;
         DockBottomOffsetSlider.Value = UserSettings.DefaultDockBottomOffset;
@@ -231,6 +242,12 @@ public partial class SettingsWindow : Window
         DockBackgroundSettingsHelper.TrySelectByTag(DockBackgroundSelector, Defaults.DockBackground);
         DockShadow.IsChecked = UserSettings.DefaultDockShadow;
         DockShadowSlider.Value = UserSettings.DefaultDockShadowOpacity;
+        DockVisibilityAnimationSpeedSlider.Value = UserSettings.DefaultDockVisibilityAnimationSpeedPercent;
+        DockVisibilityAnimationIntensitySlider.Value = UserSettings.DefaultDockVisibilityAnimationIntensityPercent;
+        DockRespectReducedMotion.IsChecked = Defaults.DockRespectReducedMotion;
+        DockVisibilityAnimationSettingsHelper.TrySelectAppearance(DockAppearanceAnimationSelector, Defaults.DockAppearanceAnimation);
+        DockVisibilityAnimationSettingsHelper.TrySelectDisappearance(DockDisappearanceAnimationSelector, Defaults.DockDisappearanceAnimation);
+        UpdateDockVisibilityAnimationDescriptions();
         _loadingDockLaunchAnimation = true;
         try
         {
@@ -250,7 +267,7 @@ public partial class SettingsWindow : Window
         finally { _loadingDockLaunchAnimation = false; }
         _lastDockLaunchAnimationSpec = null;
         UpdateDockPreview(restartLaunchAnimation: true);
-        Status.Text = $"Dock options reset to their defaults: Mica background, no tray shadow, 40 DIP icons, centered and 12 DIP above the work area. Launch animation reset to {DockLaunchAnimationCatalog.Get(Defaults.DockLaunchAnimation).DisplayName}.";
+        Status.Text = $"Dock options reset to their defaults: Mica background, no tray shadow, 40 DIP icons, centered and 12 DIP above the work area. Launch animation reset to {DockLaunchAnimationCatalog.Get(Defaults.DockLaunchAnimation).DisplayName}. Visibility animation reset to Unfold / Reverse Appearance.";
     }
     private void Dock_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateDockPreview();
     private void DockStyle_Changed(object sender, SelectionChangedEventArgs e) => UpdateDockPreview();
@@ -264,7 +281,8 @@ public partial class SettingsWindow : Window
     private void DockLaunchAnimation_TextChanged(object sender, TextChangedEventArgs e) =>
         UpdateDockPreview(debounceLaunchAnimation: true);
     private void DockAurora_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
-        UpdateDockPreview(restartLaunchAnimation: true);
+        UpdateDockPreview(restartLaunchAnimation:
+            DockLaunchAnimationCatalog.Get(SelectedDockLaunchAnimationKind()).SupportsAuroraLighting);
     private void DockAurora_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
         UpdateDockPreview(debounceLaunchAnimation: true);
     private void DockAurora_TextChanged(object sender, TextChangedEventArgs e) =>
@@ -278,17 +296,171 @@ public partial class SettingsWindow : Window
         DockLaunchAnimationSettingsHelper.PopulateAuroraColorMovementSelector(DockAuroraColorMovementSelector);
     }
 
+    private void PopulateDockVisibilityAnimationSelectors()
+    {
+        DockVisibilityAnimationSettingsHelper.PopulateAppearanceSelector(DockAppearanceAnimationSelector);
+        DockVisibilityAnimationSettingsHelper.PopulateDisappearanceSelector(DockDisappearanceAnimationSelector);
+        UpdateDockVisibilityAnimationDescriptions();
+    }
+
+    private DockVisibilityAnimationKind SelectedDockAppearanceAnimationKind() =>
+        DockVisibilityAnimationSettingsHelper.SelectedAppearance(DockAppearanceAnimationSelector, Defaults.DockAppearanceAnimation);
+
+    private DockVisibilityAnimationKind? SelectedDockDisappearanceAnimationKind() =>
+        DockVisibilityAnimationSettingsHelper.SelectedDisappearance(DockDisappearanceAnimationSelector);
+
+    private static bool VisibilityKindUsesAuroraPalette(DockVisibilityAnimationKind kind) =>
+        kind is DockVisibilityAnimationKind.AuroraFormation or DockVisibilityAnimationKind.LiquidFormation
+        || (DockVisibilityAnimationCatalog.TryGet(kind, out var definition) && definition.UsesAmbientLayer);
+
+    private bool VisibilitySelectionUsesAuroraPalette()
+    {
+        if (DockAppearanceAnimationSelector is null || DockDisappearanceAnimationSelector is null) return false;
+        var appearance = SelectedDockAppearanceAnimationKind();
+        var disappearance = SelectedDockDisappearanceAnimationKind();
+        return VisibilityKindUsesAuroraPalette(appearance)
+            || (disappearance is { } explicitDisappearance && VisibilityKindUsesAuroraPalette(explicitDisappearance));
+    }
+
+    private bool SelectedStylesUseAuroraPalette() =>
+        DockLaunchAnimationCatalog.Get(SelectedDockLaunchAnimationKind()).SupportsAuroraLighting
+        || VisibilitySelectionUsesAuroraPalette();
+
+    /// <summary>Shares the existing Aurora controls between launch and visibility styles without duplication.</summary>
+    private void UpdateDockAuroraOptionVisibility()
+    {
+        if (DockLaunchAnimationAuroraOptions is null || DockLaunchAnimationMorphOptions is null
+            || DockAuroraCustomColorsOptions is null || DockAuroraColorModeSelector is null) return;
+        var metadata = DockLaunchAnimationCatalog.Get(SelectedDockLaunchAnimationKind());
+        var usesAurora = metadata.SupportsAuroraLighting || VisibilitySelectionUsesAuroraPalette();
+        DockLaunchAnimationAuroraOptions.Visibility = usesAurora ? Visibility.Visible : Visibility.Collapsed;
+        DockLaunchAnimationMorphOptions.Visibility = metadata.SupportsMorphIntensity ? Visibility.Visible : Visibility.Collapsed;
+        var customColors = usesAurora
+            && DockLaunchAnimationSettingsHelper.SelectedAuroraColorMode(DockAuroraColorModeSelector, DockAuroraColorMode.Rgb) == DockAuroraColorMode.CustomColors;
+        DockAuroraCustomColorsOptions.Visibility = customColors ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Effective reduced motion shared with the illustration and launch previews.</summary>
+    private bool IsEffectiveReducedMotion => _dockLaunchAnimationReducedMotionOverride ?? !SystemParameters.ClientAreaAnimation;
+
+    /// <summary>Visibility animations are suppressed only when this setting respects reduced motion.</summary>
+    private bool IsDockVisibilityReducedMotion =>
+        DockRespectReducedMotion?.IsChecked == true && IsEffectiveReducedMotion;
+
+    private DockVisibilityAnimationSpec CurrentDockVisibilityAnimationSpec() => DockVisibilityAnimationSpec.Normalize(new()
+    {
+        AppearanceKind = SelectedDockAppearanceAnimationKind(),
+        DisappearanceKind = SelectedDockDisappearanceAnimationKind(),
+        SpeedPercent = DockVisibilityAnimationSpeedSlider.Value,
+        IntensityPercent = DockVisibilityAnimationIntensitySlider.Value,
+        RespectReducedMotion = DockRespectReducedMotion.IsChecked == true
+    });
+
+    private void DockVisibilityAnimation_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready) return;
+        UpdateDockVisibilityAnimationDescriptions();
+        // Selection changes do not auto-play; preview is explicit via buttons.
+        DockPreview?.CancelVisibilityAnimationPreview();
+    }
+
+    private void DockVisibilityAnimation_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_ready) return;
+        // Speed/intensity take effect on the next preview; only the labels refresh.
+        UpdateDockVisibilityAnimationValueLabels();
+    }
+
+    private void DockVisibilityReducedMotion_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        UpdateDockVisibilityAnimationDescriptions();
+    }
+
+    private void UpdateDockVisibilityAnimationDescriptions()
+    {
+        if (DockAppearanceAnimationDescription is null || DockDisappearanceAnimationDescription is null) return;
+        var appearance = SelectedDockAppearanceAnimationKind();
+        var disappearance = SelectedDockDisappearanceAnimationKind();
+        DockAppearanceAnimationDescription.Text = DockVisibilityAnimationSettingsHelper.DescriptionFor(appearance);
+        DockDisappearanceAnimationDescription.Text = DockVisibilityAnimationSettingsHelper.EffectiveDescription(appearance, disappearance);
+        var reduced = IsDockVisibilityReducedMotion;
+        DockVisibilityReducedMotionNote.Visibility = reduced ? Visibility.Visible : Visibility.Collapsed;
+        // Reverse Appearance resolves to the appearance kind; None on both means nothing animates.
+        var effectiveDisappearance = disappearance ?? appearance;
+        DockAppearancePreviewButton.IsEnabled = !reduced && appearance != DockVisibilityAnimationKind.None;
+        DockDisappearancePreviewButton.IsEnabled = !reduced && effectiveDisappearance != DockVisibilityAnimationKind.None;
+        var animates = DockVisibilityAnimationSettingsHelper.Animates(appearance, disappearance);
+        DockVisibilityAnimationSpeedOptions.Visibility = animates ? Visibility.Visible : Visibility.Collapsed;
+        DockVisibilityAnimationIntensityOptions.Visibility = animates ? Visibility.Visible : Visibility.Collapsed;
+        UpdateDockAuroraOptionVisibility();
+        UpdateDockVisibilityAnimationValueLabels();
+        if (reduced) DockPreview?.CancelVisibilityAnimationPreview();
+    }
+
+    private void UpdateDockVisibilityAnimationValueLabels()
+    {
+        if (DockVisibilityAnimationSpeedValue is null || DockVisibilityAnimationIntensityValue is null) return;
+        DockVisibilityAnimationSpeedValue.Text =
+            DockVisibilityAnimationSettingsHelper.DescribeSpeed(DockVisibilityAnimationSpeedSlider.Value);
+        DockVisibilityAnimationIntensityValue.Text =
+            DockVisibilityAnimationSettingsHelper.DescribeIntensity(DockVisibilityAnimationIntensitySlider.Value);
+    }
+
+    private void DockAppearancePreview_Click(object sender, RoutedEventArgs e)
+    {
+        var appearance = SelectedDockAppearanceAnimationKind();
+        if (appearance == DockVisibilityAnimationKind.None)
+        {
+            Status.Text = "Appearance animation is set to None.";
+            return;
+        }
+        if (DockPreview is null) return;
+        var result = DockPreview.PlayVisibilityPreview(CurrentDockVisibilityAnimationSpec(), DockVisibilityDirection.Appear);
+        var effective = result.Outcome == DockVisibilityPreviewOutcome.Unavailable ? appearance : result.Kind;
+        Status.Text = DescribeVisibilityPreview(result, DockVisibilityAnimationCatalog.DisplayName(effective));
+    }
+
+    private void DockDisappearancePreview_Click(object sender, RoutedEventArgs e)
+    {
+        var appearance = SelectedDockAppearanceAnimationKind();
+        var selected = SelectedDockDisappearanceAnimationKind();
+        var effective = selected ?? appearance;
+        if (effective == DockVisibilityAnimationKind.None)
+        {
+            Status.Text = "Disappearance animation is set to None.";
+            return;
+        }
+        if (DockPreview is null) return;
+        var result = DockPreview.PlayVisibilityPreview(CurrentDockVisibilityAnimationSpec(), DockVisibilityDirection.Disappear);
+        var resolved = result.Outcome == DockVisibilityPreviewOutcome.Unavailable ? effective : result.Kind;
+        var name = DockVisibilityAnimationCatalog.DisplayName(resolved);
+        if (selected is null) name += " (Reverse Appearance)";
+        Status.Text = DescribeVisibilityPreview(result, name);
+    }
+
+    private static string DescribeVisibilityPreview(DockVisibilityPreviewResult result, string name) =>
+        result.Outcome switch
+        {
+            DockVisibilityPreviewOutcome.Played => $"Previewing {name} in the illustration.",
+            DockVisibilityPreviewOutcome.Suppressed =>
+                "Visibility previews are paused because Windows reduced motion is on and this setting is enabled.",
+            DockVisibilityPreviewOutcome.Unavailable =>
+                $"{name} is not available because its style is not registered; no fallback animation was played.",
+            _ => $"{name} has no animation, so the illustration stays visible."
+        };
+
     private DockLaunchAnimationKind SelectedDockLaunchAnimationKind() =>
         DockLaunchAnimationSettingsHelper.SelectedKind(DockLaunchAnimationSelector, Defaults.DockLaunchAnimation);
 
-    private bool IsDockLaunchAnimationReducedMotion =>
-        _dockLaunchAnimationReducedMotionOverride ?? !SystemParameters.ClientAreaAnimation;
+    private bool IsDockLaunchAnimationReducedMotion => IsEffectiveReducedMotion;
 
     /// <summary>Test hook mirroring the system-parameters path for reduced-motion handling.</summary>
     internal void SetDockLaunchAnimationReducedMotionForTesting(bool? reduced)
     {
         _dockLaunchAnimationReducedMotionOverride = reduced;
         UpdateDockPreview();
+        UpdateDockVisibilityAnimationDescriptions();
     }
 
     internal DockLaunchAnimationSpec CurrentDockLaunchAnimationSpec()
@@ -352,6 +524,11 @@ public partial class SettingsWindow : Window
     {
         CancelDockLaunchAnimationDebounce();
         DockPreview?.CancelLaunchAnimationPreview();
+    }
+
+    private void CancelDockVisibilityPreview()
+    {
+        DockPreview?.CancelVisibilityAnimationPreview();
     }
     private bool _syncingMonitors;
     private void Monitors_Changed(object sender, SelectionChangedEventArgs e)
@@ -434,7 +611,25 @@ public partial class SettingsWindow : Window
         DockPreview.Update(DockIconSizeSlider.Value, DockHorizontalPositionSlider.Value,
             DockBottomOffsetSlider.Value, spec, shadow, DockShadowSlider.Value);
         UpdateDockLaunchAnimationPreview(restartLaunchAnimation, debounceLaunchAnimation, geometryChanged);
+        // Reduced motion and effect availability also drive the visibility controls.
+        UpdateDockVisibilityAnimationDescriptions();
     }
+
+    private static DockLaunchAnimationSpec RelevantLaunchPreviewSpec(
+        DockLaunchAnimationMetadata metadata, DockLaunchAnimationSpec spec) => spec with
+    {
+        Speed = metadata.SupportsSpeed ? spec.Speed : 0,
+        Intensity = metadata.SupportsIntensity ? spec.Intensity : 0,
+        ColorHex = metadata.SupportsColor ? spec.ColorHex : string.Empty,
+        AuroraColorMode = metadata.SupportsAuroraLighting ? spec.AuroraColorMode : DockAuroraColorMode.Rgb,
+        AuroraBrightness = metadata.SupportsAuroraLighting ? spec.AuroraBrightness : 1,
+        AuroraGlowHeight = metadata.SupportsAuroraLighting ? spec.AuroraGlowHeight : 0,
+        AuroraColorMovement = metadata.SupportsAuroraLighting ? spec.AuroraColorMovement : DockAuroraColorMovement.Flowing,
+        AuroraCustomColor1Hex = metadata.SupportsAuroraLighting ? spec.AuroraCustomColor1Hex : string.Empty,
+        AuroraCustomColor2Hex = metadata.SupportsAuroraLighting ? spec.AuroraCustomColor2Hex : string.Empty,
+        AuroraCustomColor3Hex = metadata.SupportsAuroraLighting ? spec.AuroraCustomColor3Hex : string.Empty,
+        AuroraMorphIntensity = metadata.SupportsMorphIntensity ? spec.AuroraMorphIntensity : 1
+    };
 
     /// <summary>
     /// Single funnel for launch-animation visibility, description, reduced motion and
@@ -444,7 +639,9 @@ public partial class SettingsWindow : Window
     /// preview is active restarts it once via the same debounce as speed/intensity
     /// edits (rapid slider ticks coalesce into a single trailing restart against
     /// the new stage size/position). Internal refreshes (high contrast, system
-    /// parameters, swatches) change neither signature and never replay.
+    /// parameters, swatches) change neither signature and never replay. Fields not used
+    /// by the selected launch kind (for example shared Aurora palette edits while only
+    /// a visibility style uses Aurora) do not replay or cancel an unrelated preview.
     /// </summary>
     private void UpdateDockLaunchAnimationPreview(bool restartLaunchAnimation, bool debounceLaunchAnimation,
         bool geometryChanged = false)
@@ -456,11 +653,7 @@ public partial class SettingsWindow : Window
         DockLaunchAnimationSpeedOptions.Visibility = metadata.SupportsSpeed ? Visibility.Visible : Visibility.Collapsed;
         DockLaunchAnimationIntensityOptions.Visibility = metadata.SupportsIntensity ? Visibility.Visible : Visibility.Collapsed;
         DockLaunchAnimationColorOptions.Visibility = metadata.SupportsColor ? Visibility.Visible : Visibility.Collapsed;
-        DockLaunchAnimationAuroraOptions.Visibility = metadata.SupportsAuroraLighting ? Visibility.Visible : Visibility.Collapsed;
-        DockLaunchAnimationMorphOptions.Visibility = metadata.SupportsMorphIntensity ? Visibility.Visible : Visibility.Collapsed;
-        var customColors = metadata.SupportsAuroraLighting
-            && DockLaunchAnimationSettingsHelper.SelectedAuroraColorMode(DockAuroraColorModeSelector, DockAuroraColorMode.Rgb) == DockAuroraColorMode.CustomColors;
-        DockAuroraCustomColorsOptions.Visibility = customColors ? Visibility.Visible : Visibility.Collapsed;
+        UpdateDockAuroraOptionVisibility();
         var reduced = IsDockLaunchAnimationReducedMotion;
         DockPreview.SetLaunchAnimationReducedMotion(reduced);
         DockLaunchAnimationReducedMotionNote.Visibility = reduced ? Visibility.Visible : Visibility.Collapsed;
@@ -473,7 +666,9 @@ public partial class SettingsWindow : Window
             return;
         }
         var current = CurrentDockLaunchAnimationSpec();
-        var changed = _lastDockLaunchAnimationSpec is not null && !Equals(_lastDockLaunchAnimationSpec, current);
+        var changed = _lastDockLaunchAnimationSpec is not null
+            && !RelevantLaunchPreviewSpec(metadata, _lastDockLaunchAnimationSpec)
+                .Equals(RelevantLaunchPreviewSpec(metadata, current));
         DockPreview.SetLaunchAnimationSpec(current);
         if (_loadingDockLaunchAnimation)
         {
@@ -540,6 +735,7 @@ public partial class SettingsWindow : Window
     internal void SettingsWindow_Unloaded(object sender, RoutedEventArgs e)
     {
         CancelDockLaunchAnimationPreview();
+        CancelDockVisibilityPreview();
         UnsubscribeFromSystemParameters();
     }
 
@@ -560,6 +756,7 @@ public partial class SettingsWindow : Window
             // cancels the preview and disables Replay; when it turns off the
             // note hides and Replay re-enables (no automatic replay).
             UpdateDockPreview();
+            UpdateDockVisibilityAnimationDescriptions();
         }
     }
 
@@ -608,8 +805,7 @@ public partial class SettingsWindow : Window
     private bool ValidateDockAuroraColors()
     {
         if (LayoutDock?.IsChecked != true) return true;
-        var metadata = DockLaunchAnimationCatalog.Get(SelectedDockLaunchAnimationKind());
-        if (!metadata.SupportsAuroraLighting) return true;
+        if (!SelectedStylesUseAuroraPalette()) return true;
         if (DockLaunchAnimationSettingsHelper.SelectedAuroraColorMode(DockAuroraColorModeSelector, DockAuroraColorMode.Rgb)
             != DockAuroraColorMode.CustomColors) return true;
         foreach (var field in new[] { DockAuroraCustomColor1, DockAuroraCustomColor2, DockAuroraCustomColor3 })
@@ -687,6 +883,11 @@ public partial class SettingsWindow : Window
             DockAuroraCustomColor2 = ReadDockColor(DockAuroraCustomColor2, current.DockAuroraCustomColor2),
             DockAuroraCustomColor3 = ReadDockColor(DockAuroraCustomColor3, current.DockAuroraCustomColor3),
             DockAuroraMorphIntensity = DockAuroraMorphIntensitySlider.Value,
+            DockAppearanceAnimation = SelectedDockAppearanceAnimationKind(),
+            DockDisappearanceAnimation = SelectedDockDisappearanceAnimationKind(),
+            DockVisibilityAnimationSpeedPercent = DockVisibilityAnimationSpeedSlider.Value,
+            DockVisibilityAnimationIntensityPercent = DockVisibilityAnimationIntensitySlider.Value,
+            DockRespectReducedMotion = DockRespectReducedMotion.IsChecked == true,
             MonitorDevice = monitor,
             HorizontalPosition = Horizontal.Value,
             BottomOffset = Bottom.Value,
@@ -886,6 +1087,7 @@ public partial class SettingsWindow : Window
         {
             _dockOptionsAutoPlayed = false;
             CancelDockLaunchAnimationPreview();
+            CancelDockVisibilityPreview();
         }
         else if (enteringDockOptions)
         {

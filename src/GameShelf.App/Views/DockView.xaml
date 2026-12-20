@@ -32,7 +32,7 @@
         <SolidColorBrush x:Key="DockNavBorderBrush" Color="#25292D" />
 
         <ControlTemplate x:Key="DockIconTemplate" TargetType="Button">
-            <Grid>
+            <Grid x:Name="VisibilityItemHost">
                 <Canvas x:Name="LaunchBackOverlay" IsHitTestVisible="False" ClipToBounds="False" />
               <Grid x:Name="LaunchContentHost">
                 <Border x:Name="Face"
@@ -201,45 +201,57 @@
     </UserControl.Resources>
 
     <Grid x:Name="RootGrid">
-        <Grid x:Name="DockSceneHost">
-            <Canvas x:Name="Surface" Background="Transparent" ClipToBounds="True">
-                <Grid x:Name="Tray" Visibility="Collapsed">
-                    <Border x:Name="TraySurface" Background="{DynamicResource DockTrayBrush}" CornerRadius="16" />
-                    <Border x:Name="TrayOutline" BorderBrush="{DynamicResource DockTrayBorderBrush}"
-                            BorderThickness="1" CornerRadius="16" IsHitTestVisible="False" />
-                </Grid>
-                <Canvas x:Name="IconLayer" />
-                <Border x:Name="TitleHost" Background="{DynamicResource DockTitleBackgroundBrush}"
-                        BorderBrush="{DynamicResource DockTrayBorderBrush}"
-                        BorderThickness="1" CornerRadius="6" Padding="8,3"
-                        Visibility="Collapsed" IsHitTestVisible="False">
-                    <TextBlock x:Name="TitleText" Foreground="{DynamicResource DockTextBrush}"
-                               FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
-                               TextWrapping="NoWrap" />
+        <!--
+          VisibilityAmbientHost carries timed visibility-only Aurora/Liquid ambient visuals
+          behind the dock without touching DockAuroraScene's launch overlay.
+          DockVisibilityHost is the outer visibility-animation target (show/hide).
+          DockSceneHost remains the Aurora scene target; TrayVisibilityHost is the tray-only
+          visibility layer; VisibilityItemHost/LaunchContentHost inside each icon stay independent.
+        -->
+        <Grid x:Name="VisibilityAmbientHost" IsHitTestVisible="False" ClipToBounds="True" />
+        <Grid x:Name="DockVisibilityHost">
+            <Grid x:Name="DockSceneHost">
+                <Canvas x:Name="Surface" Background="Transparent" ClipToBounds="True">
+                    <Grid x:Name="Tray" Visibility="Collapsed">
+                        <Grid x:Name="TrayVisibilityHost">
+                            <Border x:Name="TraySurface" Background="{DynamicResource DockTrayBrush}" CornerRadius="16" />
+                            <Border x:Name="TrayOutline" BorderBrush="{DynamicResource DockTrayBorderBrush}"
+                                    BorderThickness="1" CornerRadius="16" IsHitTestVisible="False" />
+                        </Grid>
+                    </Grid>
+                    <Canvas x:Name="IconLayer" />
+                    <Border x:Name="TitleHost" Background="{DynamicResource DockTitleBackgroundBrush}"
+                            BorderBrush="{DynamicResource DockTrayBorderBrush}"
+                            BorderThickness="1" CornerRadius="6" Padding="8,3"
+                            Visibility="Collapsed" IsHitTestVisible="False">
+                        <TextBlock x:Name="TitleText" Foreground="{DynamicResource DockTextBrush}"
+                                   FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                   TextWrapping="NoWrap" />
+                    </Border>
+                    <Button x:Name="PreviousButton" Style="{StaticResource DockNavButtonStyle}"
+                            Content="‹" AutomationProperties.Name="Previous games"
+                            Click="PreviousButton_Click" />
+                    <Button x:Name="NextButton" Style="{StaticResource DockNavButtonStyle}"
+                            Content="›" AutomationProperties.Name="Next games"
+                            Click="NextButton_Click" />
+                </Canvas>
+                <Border x:Name="EmptyState" Background="{DynamicResource DockTitleBackgroundBrush}"
+                        BorderBrush="{DynamicResource DockTrayBorderBrush}" BorderThickness="1"
+                        CornerRadius="12" Padding="18,14" HorizontalAlignment="Center"
+                        VerticalAlignment="Center" Visibility="Collapsed">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock Text="No games on the dock" Foreground="{DynamicResource DockTextBrush}"
+                                   FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                        <TextBlock Text="Add or restore games in Settings." Foreground="{DynamicResource DockTextBrush}"
+                                   Opacity="0.8" FontSize="11" Margin="0,4,0,10"
+                                   HorizontalAlignment="Center" />
+                        <Button x:Name="EmptySettingsButton" Content="Add games in Settings"
+                                Style="{StaticResource DockActionButtonStyle}"
+                                AutomationProperties.Name="Add games in Settings"
+                                Click="EmptySettingsButton_Click" />
+                    </StackPanel>
                 </Border>
-                <Button x:Name="PreviousButton" Style="{StaticResource DockNavButtonStyle}"
-                        Content="‹" AutomationProperties.Name="Previous games"
-                        Click="PreviousButton_Click" />
-                <Button x:Name="NextButton" Style="{StaticResource DockNavButtonStyle}"
-                        Content="›" AutomationProperties.Name="Next games"
-                        Click="NextButton_Click" />
-            </Canvas>
-            <Border x:Name="EmptyState" Background="{DynamicResource DockTitleBackgroundBrush}"
-                    BorderBrush="{DynamicResource DockTrayBorderBrush}" BorderThickness="1"
-                    CornerRadius="12" Padding="18,14" HorizontalAlignment="Center"
-                    VerticalAlignment="Center" Visibility="Collapsed">
-                <StackPanel HorizontalAlignment="Center">
-                    <TextBlock Text="No games on the dock" Foreground="{DynamicResource DockTextBrush}"
-                               FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                    <TextBlock Text="Add or restore games in Settings." Foreground="{DynamicResource DockTextBrush}"
-                               Opacity="0.8" FontSize="11" Margin="0,4,0,10"
-                               HorizontalAlignment="Center" />
-                    <Button x:Name="EmptySettingsButton" Content="Add games in Settings"
-                            Style="{StaticResource DockActionButtonStyle}"
-                            AutomationProperties.Name="Add games in Settings"
-                            Click="EmptySettingsButton_Click" />
-                </StackPanel>
-            </Border>
+            </Grid>
         </Grid>
     </Grid>
 </UserControl>

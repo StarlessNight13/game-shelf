@@ -220,7 +220,8 @@
               <Slider x:Name="DockBackgroundCustomLuminositySlider" Minimum="0" Maximum="1" TickFrequency="0.01" IsSnapToTickEnabled="True" Value="0.5"
                       AutomationProperties.Name="Dock background luminosity" ValueChanged="Dock_ValueChanged" Margin="0,6,0,12"/>
             </StackPanel>
-            <TextBlock Text="Launch Animation" Margin="0,0,0,6"/>
+            <Separator Margin="0,20,0,16"/>
+            <TextBlock Text="Launch animation" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
             <ComboBox x:Name="DockLaunchAnimationSelector" MinHeight="32" AutomationProperties.Name="Launch animation" SelectionChanged="DockLaunchAnimation_Changed" Margin="0,0,0,8"/>
             <TextBlock x:Name="DockLaunchAnimationDescription" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" AutomationProperties.Name="Launch animation description"/>
             <StackPanel x:Name="DockLaunchAnimationSpeedOptions" Visibility="Collapsed">
@@ -313,6 +314,34 @@
             <Slider x:Name="DockBottomOffsetSlider" Minimum="0" Maximum="200" TickFrequency="1" IsSnapToTickEnabled="True" Value="12"
                     AutomationProperties.Name="Dock bottom offset" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
             <TextBlock Text="{Binding ElementName=DockBottomOffsetSlider, Path=Value, StringFormat={}{0:0} DIP}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <Separator Margin="0,20,0,16"/>
+            <TextBlock Text="Visibility animation" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
+            <TextBlock Text="Appearance animation" Margin="0,0,0,6"/>
+            <ComboBox x:Name="DockAppearanceAnimationSelector" MinHeight="32" AutomationProperties.Name="Appearance animation" SelectionChanged="DockVisibilityAnimation_Changed" Margin="0,0,0,6"/>
+            <TextBlock x:Name="DockAppearanceAnimationDescription" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" AutomationProperties.Name="Appearance animation description"/>
+            <Button x:Name="DockAppearancePreviewButton" Content="Preview Appearance" Click="DockAppearancePreview_Click" HorizontalAlignment="Left" Margin="0,0,0,16" AutomationProperties.Name="Preview Appearance animation"/>
+            <TextBlock Text="Disappearance animation" Margin="0,0,0,6"/>
+            <ComboBox x:Name="DockDisappearanceAnimationSelector" MinHeight="32" AutomationProperties.Name="Disappearance animation" SelectionChanged="DockVisibilityAnimation_Changed" Margin="0,0,0,6"/>
+            <TextBlock x:Name="DockDisappearanceAnimationDescription" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" AutomationProperties.Name="Disappearance animation description"/>
+            <Button x:Name="DockDisappearancePreviewButton" Content="Preview Disappearance" Click="DockDisappearancePreview_Click" HorizontalAlignment="Left" Margin="0,0,0,12" AutomationProperties.Name="Preview Disappearance animation"/>
+            <StackPanel x:Name="DockVisibilityAnimationSpeedOptions">
+              <DockPanel>
+                <TextBlock Text="Animation speed" VerticalAlignment="Center"/>
+                <TextBlock x:Name="DockVisibilityAnimationSpeedValue" Text="Normal (100%)" HorizontalAlignment="Right"/>
+              </DockPanel>
+              <Slider x:Name="DockVisibilityAnimationSpeedSlider" Minimum="50" Maximum="200" TickFrequency="5" IsSnapToTickEnabled="True" Value="100"
+                      AutomationProperties.Name="Visibility animation speed" ValueChanged="DockVisibilityAnimation_ValueChanged" Margin="0,6,0,12"/>
+            </StackPanel>
+            <StackPanel x:Name="DockVisibilityAnimationIntensityOptions">
+              <DockPanel>
+                <TextBlock Text="Animation intensity" VerticalAlignment="Center"/>
+                <TextBlock x:Name="DockVisibilityAnimationIntensityValue" Text="Medium (100%)" HorizontalAlignment="Right"/>
+              </DockPanel>
+              <Slider x:Name="DockVisibilityAnimationIntensitySlider" Minimum="50" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" Value="100"
+                      AutomationProperties.Name="Visibility animation intensity" ValueChanged="DockVisibilityAnimation_ValueChanged" Margin="0,6,0,12"/>
+            </StackPanel>
+            <CheckBox x:Name="DockRespectReducedMotion" Content="Respect system reduced motion" IsChecked="True" AutomationProperties.Name="Respect system reduced motion" Checked="DockVisibilityReducedMotion_Changed" Unchecked="DockVisibilityReducedMotion_Changed"/>
+            <TextBlock x:Name="DockVisibilityReducedMotionNote" Text="Visibility animations are suppressed because Windows reduced motion is on and this setting is enabled." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12" Visibility="Collapsed" AutomationProperties.Name="Visibility animation reduced motion note"/>
             <Button x:Name="ResetDockOptionsButton" Content="Reset Dock options" Click="ResetDock_Click" HorizontalAlignment="Left" Margin="0,12,0,0" AutomationProperties.Name="Reset Dock options"/>
             <Border Background="#141414" CornerRadius="8" Padding="8" Margin="0,12,0,0">
               <Viewbox MaxHeight="190" Stretch="Uniform" StretchDirection="DownOnly">

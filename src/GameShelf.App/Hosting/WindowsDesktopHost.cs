@@ -29,6 +29,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
     private string? _monitorDevice;
     private string? _preferredMonitorDevice;
     private int _generation;
+    private int _childGeneration;
     private double _lastDpiScale = 1.0;
     private bool _requestedDesktop, _disposed, _rebuild, _refreshing, _pendingRefresh;
     private string _refreshReason = "Desktop changed";
@@ -153,6 +154,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
             child.RegionFailed += Child_RegionFailed;
             _desktop = child;
             _surface = surface;
+            ++_childGeneration;
 
             if (child.HostedContent.View is ShelfView shelfView)
             {
@@ -181,7 +183,14 @@ public sealed class WindowsDesktopHost : IDesktopHost
 
             HookShell(surface.ProcessId);
             _activity = new(monitor, ActivityChanged);
-            if (!IsSuspended) child.Show();
+            if (!IsSuspended)
+            {
+                // Dock: place the hidden initial frame before the first visible frame; Shelf: no-op.
+                child.BeginInitialAppearanceIfSupported();
+                // Style/setup failure leaves the renderer's settled visible frame for the immediate
+                // Show path; a Dock is never left suspended-hidden by initial appearance setup.
+                if (!child.HostedContent.IsSuspended) child.Show();
+            }
             child.UpdateLayout();
             Position(child, surface, monitor); // Re-read DPI after moving to the target monitor.
             child.SetIconBounds(icons);
@@ -307,11 +316,17 @@ public sealed class WindowsDesktopHost : IDesktopHost
     private void ActivityChanged(bool paused)
     {
         if (_disposed || _desktop is not { } child) return;
+        // Native child generation guard: child interaction below (for example Show) may trigger
+        // synchronous host state changes; do not apply status/refresh to a replaced child.
+        var childGeneration = _childGeneration;
         IsSuspended = paused;
         if (paused)
         {
             _refresh.Stop();
-            child.SetSuspended(true);
+            // Dock: reversible activity suppression. The visual exit plays, native input is
+            // suppressed and the launch presentation (Aurora watcher, in-flight launch) keeps
+            // running. Non-Dock or unsafe windows keep the destructive suspend.
+            if (!child.TrySuppressForHostActivity()) child.SetSuspended(true);
         }
         else if (_rebuild || _surface is not { IsAlive: true } || !DesktopNative.IsWindow(child.Handle))
         {
@@ -319,9 +334,10 @@ public sealed class WindowsDesktopHost : IDesktopHost
         }
         else
         {
-            child.SetSuspended(false);
+            child.ResumeFromHostActivity();
             if (_pendingRefresh) ScheduleRefresh("Desktop returned after fullscreen", false);
         }
+        if (childGeneration != _childGeneration || !ReferenceEquals(_desktop, child)) return;
         if (Mode == DesktopHostMode.Desktop)
             SetStatus(paused ? "Desktop paused while a fullscreen app is visible" : $"Desktop mode on {_monitorDevice}");
     }
@@ -426,8 +442,9 @@ public sealed class WindowsDesktopHost : IDesktopHost
         var child = _desktop;
         _desktop = null;
         _surface = null;
+        ++_childGeneration;
         if (child is null) return;
-        child.Shelf.SetSuspended(false);
+        // The child is closed immediately; resuming it first would only flash a frame.
         child.SurfaceLost -= Child_SurfaceLost;
         child.DesktopDpiChanged -= Child_DpiChanged;
         child.RegionFailed -= Child_RegionFailed;

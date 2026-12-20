@@ -43,6 +43,20 @@ Require(defaults.DockBackground == DockBackgroundKind.Mica
     && defaults.DockBackgroundCustomTintColor == "#101214" && defaults.DockBackgroundCustomTintOpacity == 0.72
     && defaults.DockBackgroundCustomLuminosity == 0.5,
     "Default dock background must be Mica with #101214 custom/tint colors at 0.72 opacity and 0.5 luminosity.");
+Require(defaults.DockAppearanceAnimation == DockVisibilityAnimationKind.Unfold
+    && defaults.DockDisappearanceAnimation is null
+    && defaults.DockVisibilityAnimationSpeedPercent == 100
+    && defaults.DockVisibilityAnimationIntensityPercent == 100
+    && defaults.DockRespectReducedMotion,
+    "Default dock visibility animation settings must be Unfold / Reverse Appearance / 100% / 100% / respect reduced motion.");
+Require((int)DockVisibilityAnimationKind.Unfold == 0 && (int)DockVisibilityAnimationKind.Glide == 1
+    && (int)DockVisibilityAnimationKind.SpringRise == 2 && (int)DockVisibilityAnimationKind.Cascade == 3
+    && (int)DockVisibilityAnimationKind.MagneticAssembly == 4 && (int)DockVisibilityAnimationKind.LiquidFormation == 5
+    && (int)DockVisibilityAnimationKind.AuroraFormation == 6 && (int)DockVisibilityAnimationKind.Bloom == 7
+    && (int)DockVisibilityAnimationKind.CurtainReveal == 8 && (int)DockVisibilityAnimationKind.GlassFormation == 9
+    && (int)DockVisibilityAnimationKind.Materialize == 10 && (int)DockVisibilityAnimationKind.Wave == 11
+    && (int)DockVisibilityAnimationKind.None == 12,
+    "Dock visibility animation persistence values changed.");
 Require((int)DockBackgroundKind.Transparent == 0 && (int)DockBackgroundKind.Solid == 1
     && (int)DockBackgroundKind.Mica == 2 && (int)DockBackgroundKind.MicaAlt == 3
     && (int)DockBackgroundKind.Acrylic == 4 && (int)DockBackgroundKind.AcrylicThin == 5
@@ -95,6 +109,48 @@ try
         && dockLoaded.HorizontalPosition == 0.3 && dockLoaded.BubbleHorizontalPosition == 0.2,
         "Dock layout (value 2) and minimum dock preferences must round-trip without disturbing Shelf/Bubble placement.");
 
+    var visPath = Path.Combine(settingsRoot, "visibility.json");
+    var visStore = new JsonSettingsStore(visPath);
+    await visStore.LoadAsync();
+    var visSaved = new UserSettings
+    {
+        Layout = LayoutMode.Dock,
+        DockAppearanceAnimation = DockVisibilityAnimationKind.Cascade,
+        DockDisappearanceAnimation = DockVisibilityAnimationKind.Wave,
+        DockVisibilityAnimationSpeedPercent = 150,
+        DockVisibilityAnimationIntensityPercent = 75,
+        DockRespectReducedMotion = false
+    };
+    await visStore.SaveAsync(visSaved);
+    var visLoaded = (await visStore.LoadAsync()).Settings;
+    Require(visLoaded.DockAppearanceAnimation == DockVisibilityAnimationKind.Cascade
+        && visLoaded.DockDisappearanceAnimation == DockVisibilityAnimationKind.Wave
+        && Math.Abs(visLoaded.DockVisibilityAnimationSpeedPercent - 150) < 0.0001
+        && Math.Abs(visLoaded.DockVisibilityAnimationIntensityPercent - 75) < 0.0001
+        && !visLoaded.DockRespectReducedMotion,
+        "Dock visibility animation settings must round-trip.");
+    var reverseSaved = visSaved with { DockDisappearanceAnimation = null };
+    await visStore.SaveAsync(reverseSaved);
+    var reverseLoaded = (await visStore.LoadAsync()).Settings;
+    Require(reverseLoaded.DockDisappearanceAnimation is null && reverseLoaded.DockAppearanceAnimation == DockVisibilityAnimationKind.Cascade,
+        "Dock disappearance Reverse Appearance (null) must round-trip.");
+
+    foreach (var bad in new[]
+    {
+        visSaved with { DockAppearanceAnimation = (DockVisibilityAnimationKind)999 },
+        visSaved with { DockDisappearanceAnimation = (DockVisibilityAnimationKind)999 },
+        visSaved with { DockVisibilityAnimationSpeedPercent = 49 },
+        visSaved with { DockVisibilityAnimationSpeedPercent = 201 },
+        visSaved with { DockVisibilityAnimationSpeedPercent = double.NaN },
+        visSaved with { DockVisibilityAnimationIntensityPercent = 49 },
+        visSaved with { DockVisibilityAnimationIntensityPercent = 151 },
+        visSaved with { DockVisibilityAnimationIntensityPercent = double.PositiveInfinity },
+    })
+    {
+        try { bad.Validate(); throw new Exception("Invalid dock visibility animation settings were accepted."); }
+        catch (InvalidDataException) { }
+    }
+
     var legacyPath = Path.Combine(settingsRoot, "legacy.json");
     await File.WriteAllTextAsync(legacyPath, "{\"version\":1}");
     var legacy = (await new JsonSettingsStore(legacyPath).LoadAsync()).Settings;
@@ -104,6 +160,12 @@ try
     Require(legacy.DockIconSize == 40 && legacy.DockHorizontalPosition == 0.5 && legacy.DockBottomOffset == 12
         && legacy.DockBackground == DockBackgroundKind.Mica && !legacy.DockShadow && legacy.DockShadowOpacity == 0.5,
         "Legacy settings without dock fields must receive dock defaults.");
+    Require(legacy.DockAppearanceAnimation == DockVisibilityAnimationKind.Unfold
+        && legacy.DockDisappearanceAnimation is null
+        && legacy.DockVisibilityAnimationSpeedPercent == 100
+        && legacy.DockVisibilityAnimationIntensityPercent == 100
+        && legacy.DockRespectReducedMotion,
+        "Legacy settings without visibility animation fields must receive visibility defaults.");
 
     Require(legacy.BubbleAppearance == BubbleAppearance.Circle, "Legacy settings must default to Circle.");
     var oldBoardPath = Path.Combine(settingsRoot, "old-board.json");

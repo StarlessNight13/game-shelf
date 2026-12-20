@@ -1,5 +1,7 @@
 using System.Windows;
+using GameShelf.App.Presentation.DockVisibilityAnimations;
 using GameShelf.App.Views;
+using GameShelf.Core.Settings;
 
 namespace GameShelf.App.Hosting;
 
@@ -9,7 +11,7 @@ namespace GameShelf.App.Hosting;
 /// band from <see cref="GetInteractiveBounds"/>; transparent magnified reserve gutters
 /// stay outside the native input region.
 /// </summary>
-internal sealed class DockDesktopContentView : IDesktopContentView, IDisposable
+internal sealed class DockDesktopContentView : IDesktopContentView, IDockVisibilityAnimationHost, IDisposable
 {
     private readonly DockView _view;
     private bool _disposed;
@@ -18,6 +20,7 @@ internal sealed class DockDesktopContentView : IDesktopContentView, IDisposable
     {
         _view = view;
         _view.InteractiveBoundsInvalidated += ForwardInteractiveBoundsInvalidated;
+        _view.VisibilityAnimationChanged += ForwardVisibilityStateChanged;
     }
 
     public FrameworkElement View => _view;
@@ -51,13 +54,65 @@ internal sealed class DockDesktopContentView : IDesktopContentView, IDisposable
 
     public event EventHandler? InteractiveBoundsInvalidated;
 
+    // Visibility transitions belong to the renderer; the host only gates native input/region.
+    // Settings flow into the view's VisibilityAnimation spec directly (MainWindow), so the
+    // adapter has no settings surface of its own.
+
+    public bool IsVisibilityAnimationActive => _view.IsVisibilityAnimating;
+
+    /// <summary>
+    /// Input returns only when the dock is present, settled visible (not IdleIntermediate or
+    /// animating), and visible to hit testing. Consumes DockView's existing visibility state.
+    /// </summary>
+    public bool IsVisibilityInputReady =>
+        _view.VisibilityAnimationState == DockVisibilityAnimationState.IdleVisible;
+
+    /// <summary>
+    /// Conservative host input gate consuming DockView.IsVisibilityInputSafe and its
+    /// VisibilityAnimationChanged notifications. Native desktop input is released early only
+    /// for Glide's verified 0.90 tail (EaseOutCubic ~0.999, under 0.2 DIP residual travel, no
+    /// secondary layers, inside the host's 8-DIP padding). Other definitions may report
+    /// foundation IsVisibilityInputSafe under 1 but remain blocked until IdleVisible.
+    /// </summary>
+    public bool IsVisibilityInputSafe
+    {
+        get
+        {
+            if (_disposed || !_view.IsVisibilityInputSafe) return false;
+            var state = _view.VisibilityAnimationState;
+            if (state == DockVisibilityAnimationState.IdleVisible) return true;
+            return state == DockVisibilityAnimationState.AnimatingAppear
+                && _view.VisibilityAnimation.AppearanceKind == DockVisibilityAnimationKind.Glide;
+        }
+    }
+
+    public bool IsVisibilityFullyHidden => _view.IsVisibilityFullyHidden;
+
+    public event EventHandler? VisibilityStateChanged;
+
+    public void BeginAppearance(bool initialAttach)
+    {
+        if (initialAttach) _view.PrepareForShow();
+        _view.RequestShowDock();
+    }
+
+    /// <summary>Returns false while a launch presentation owns the scene and defers the hide.</summary>
+    public bool BeginDisappearance() => _view.RequestHideDock();
+
+    /// <summary>Host adapter path for an immediate settled visible frame (never hidden bounds).</summary>
+    public void ShowImmediately() => _view.CompleteVisibilityToVisible();
+
     private void ForwardInteractiveBoundsInvalidated(object? sender, EventArgs e) =>
         InteractiveBoundsInvalidated?.Invoke(this, EventArgs.Empty);
+
+    private void ForwardVisibilityStateChanged(object? sender, EventArgs e) =>
+        VisibilityStateChanged?.Invoke(this, EventArgs.Empty);
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         _view.InteractiveBoundsInvalidated -= ForwardInteractiveBoundsInvalidated;
+        _view.VisibilityAnimationChanged -= ForwardVisibilityStateChanged;
     }
 }

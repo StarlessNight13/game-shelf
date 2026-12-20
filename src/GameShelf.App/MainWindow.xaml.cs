@@ -20,6 +20,7 @@ using GameShelf.Core.Settings;
 using GameShelf.App.Settings;
 using GameShelf.App.Background;
 using GameShelf.App.Presentation;
+using GameShelf.App.Presentation.DockVisibilityAnimations;
 using GameShelf.App.Controls;
 
 namespace GameShelf.App;
@@ -249,7 +250,9 @@ public partial class MainWindow : Window
         _hasLastHostDesktopMode = true;
         _lastHostDesktopMode = desktop;
         if (hostChanged || modeChanged || waitingForDesktop || _host.IsSuspended) CloseShelfFilterPanel();
-        if (hostChanged || modeChanged || waitingForDesktop || _host.IsSuspended) CancelAllAuroraWatchers();
+        // A fullscreen pause keeps an in-flight Aurora window watcher and launch alive: the
+        // newly appeared fullscreen window is what completes it. Only a host/mode change cancels.
+        if (hostChanged || modeChanged || waitingForDesktop) CancelAllAuroraWatchers();
 
         if (!desktop && !waitingForDesktop && !IsVisible && !_closing) ShowControls();
         if (_layoutMode == LayoutMode.Shelf)
@@ -608,6 +611,9 @@ public partial class MainWindow : Window
         view.ShadowEnabled = settings.DockShadow;
         view.ShadowOpacity = settings.DockShadowOpacity;
         view.LaunchAnimation = DockLaunchAnimationSpec.From(settings);
+        // Appearance/disappearance kind (null disappearance = Reverse Appearance), speed,
+        // intensity and reduced-motion policy apply to the live Dock immediately.
+        view.VisibilityAnimation = DockVisibilityAnimationSpec.From(settings);
     }
 
     private async Task SaveRuntimePreferencesAsync(bool library = false, bool mode = false, bool monitor = false)
@@ -1120,6 +1126,7 @@ public partial class MainWindow : Window
             ShadowEnabled = Preferences.DockShadow,
             ShadowOpacity = Preferences.DockShadowOpacity,
             LaunchAnimation = GameShelf.App.Presentation.LaunchAnimations.DockLaunchAnimationSpec.From(Preferences),
+            VisibilityAnimation = DockVisibilityAnimationSpec.From(Preferences),
             AvailableWidth = workArea.Width
         };
         ConfigureDockView(view);
@@ -1155,7 +1162,8 @@ public partial class MainWindow : Window
                     BackgroundSpec = DockBackgroundSpec.From(Preferences),
                     ShadowEnabled = Preferences.DockShadow,
                     ShadowOpacity = Preferences.DockShadowOpacity,
-                    LaunchAnimation = GameShelf.App.Presentation.LaunchAnimations.DockLaunchAnimationSpec.From(Preferences)
+                    LaunchAnimation = GameShelf.App.Presentation.LaunchAnimations.DockLaunchAnimationSpec.From(Preferences),
+                    VisibilityAnimation = DockVisibilityAnimationSpec.From(Preferences)
                 };
                 view.SetGames(_games, artworkDirectory, _cachedArtwork);
                 ConfigureDockView(view);

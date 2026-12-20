@@ -5,10 +5,12 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using GameShelf.App.Background;
 using GameShelf.App.Hosting;
 using GameShelf.App.Presentation;
+using GameShelf.App.Presentation.DockVisibilityAnimations;
 using GameShelf.App.Presentation.LaunchAnimations;
 using GameShelf.App.Settings;
 using GameShelf.App.Updates;
@@ -35,6 +37,8 @@ internal static class Program
                 ProjectionAndPlacement();
                 DockPreviewLayoutContracts();
                 DockLaunchAnimationPreviewContracts();
+                DockVisibilityPreviewContracts();
+                DockPreviewPixelContracts();
                 DockBackgroundSwatchContracts();
                 await CoordinatorAsync(root);
                 await DockSettingsAsync(root);
@@ -60,6 +64,10 @@ internal static class Program
     }
 
     private static void Check(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+    private static bool Near(double left, double right) => Math.Abs(left - right) < 0.0001;
+    private static bool NearSize(Size left, Size right) => Near(left.Width, right.Width) && Near(left.Height, right.Height);
+    private static bool NearRect(Rect left, Rect right) =>
+        Near(left.X, right.X) && Near(left.Y, right.Y) && Near(left.Width, right.Width) && Near(left.Height, right.Height);
     private static async Task FailsAsync<T>(Func<Task> action) where T : Exception
     { try { await action(); } catch (T) { return; } throw new InvalidOperationException("Expected " + typeof(T).Name); }
 
@@ -363,6 +371,665 @@ internal static class Program
         Check(!preview.Connected && preview.LaunchAnimationBaseSize == 64,
             "The Separated preview update must clamp the base size to the engine range.");
         preview.CancelLaunchAnimationPreview();
+    }
+
+    private static void DockVisibilityPreviewContracts()
+    {
+        // Settings helper: accurate descriptions and qualitative labels that keep the numeric percent.
+        Check(DockVisibilityAnimationSettingsHelper.DescriptionFor(DockVisibilityAnimationKind.Unfold)
+                .Contains("center", StringComparison.OrdinalIgnoreCase)
+            && DockVisibilityAnimationSettingsHelper.DescriptionFor(DockVisibilityAnimationKind.Unfold)
+                .Contains("clip", StringComparison.OrdinalIgnoreCase)
+            && !DockVisibilityAnimationSettingsHelper.DescriptionFor(DockVisibilityAnimationKind.Unfold)
+                .Contains("scal", StringComparison.OrdinalIgnoreCase),
+            "Unfold must be described as a center clip reveal, not a scale.");
+        Check(DockVisibilityAnimationSettingsHelper.DescriptionFor(DockVisibilityAnimationKind.Glide)
+                .Contains("slide", StringComparison.OrdinalIgnoreCase)
+            && !DockVisibilityAnimationSettingsHelper.DescriptionFor(DockVisibilityAnimationKind.Glide)
+                .Contains("screen edge", StringComparison.OrdinalIgnoreCase),
+            "Glide must be described as sliding into place, matching the implemented effect.");
+        Check(DockVisibilityAnimationSettingsHelper.EffectiveDescription(DockVisibilityAnimationKind.None, null)
+                .Contains("Reverse Appearance", StringComparison.Ordinal),
+            "Reverse Appearance must stay explicit in the effective description.");
+        Check(DockVisibilityAnimationSettingsHelper.DescribeSpeed(100) == "Normal (100%)"
+            && DockVisibilityAnimationSettingsHelper.DescribeSpeed(150) == "Fast (150%)"
+            && DockVisibilityAnimationSettingsHelper.DescribeSpeed(75) == "Slow (75%)"
+            && DockVisibilityAnimationSettingsHelper.DescribeIntensity(100) == "Medium (100%)"
+            && DockVisibilityAnimationSettingsHelper.DescribeIntensity(75) == "Gentle (75%)"
+            && DockVisibilityAnimationSettingsHelper.DescribeIntensity(125) == "Strong (125%)",
+            "Visibility speed/intensity labels must show Normal/Medium defaults and retain the numeric percent.");
+        Check(!DockVisibilityAnimationSettingsHelper.Animates(DockVisibilityAnimationKind.None, null)
+            && !DockVisibilityAnimationSettingsHelper.Animates(DockVisibilityAnimationKind.None, DockVisibilityAnimationKind.None)
+            && DockVisibilityAnimationSettingsHelper.Animates(DockVisibilityAnimationKind.None, DockVisibilityAnimationKind.Glide)
+            && DockVisibilityAnimationSettingsHelper.Animates(DockVisibilityAnimationKind.Unfold, null),
+            "Reverse Appearance resolving to None must count as no animation; only explicit kinds animate.");
+        // Selector choices, names and descriptions come from the shared visibility catalog.
+        var appearanceSelector = new ComboBox();
+        DockVisibilityAnimationSettingsHelper.PopulateAppearanceSelector(appearanceSelector);
+        var appearanceChoices = appearanceSelector.Items.OfType<ComboBoxItem>().ToArray();
+        Check(appearanceChoices.Select(item => item.Tag as string)
+                .SequenceEqual(DockVisibilityAnimationCatalog.AllKinds.Select(kind => kind.ToString()))
+            && appearanceChoices.Select(item => item.Content as string)
+                .SequenceEqual(DockVisibilityAnimationCatalog.AllKinds.Select(DockVisibilityAnimationCatalog.DisplayName))
+            && DockVisibilityAnimationSettingsHelper.DescriptionFor(DockVisibilityAnimationKind.CurtainReveal)
+                == DockVisibilityAnimationCatalog.DescriptionFor(DockVisibilityAnimationKind.CurtainReveal)
+            && DockVisibilityAnimationSettingsHelper.DescriptionFor(DockVisibilityAnimationKind.CurtainReveal)
+                .Contains("upward", StringComparison.OrdinalIgnoreCase)
+            && DockVisibilityAnimationSettingsHelper.DescriptionFor(DockVisibilityAnimationKind.CurtainReveal)
+                .Contains("bottom", StringComparison.OrdinalIgnoreCase)
+            && !DockVisibilityAnimationSettingsHelper.DescriptionFor(DockVisibilityAnimationKind.CurtainReveal)
+                .Contains("center outward", StringComparison.OrdinalIgnoreCase),
+            "Visibility selector choices, names and descriptions must derive from the shared catalog (Curtain Reveal bottom-to-top).");
+        var disappearanceSelector = new ComboBox();
+        DockVisibilityAnimationSettingsHelper.PopulateDisappearanceSelector(disappearanceSelector);
+        var disappearanceChoices = disappearanceSelector.Items.OfType<ComboBoxItem>().ToArray();
+        Check(disappearanceChoices.Length == DockVisibilityAnimationCatalog.AllKinds.Count + 1
+            && disappearanceChoices[0].Tag as string == DockVisibilityAnimationSettingsHelper.ReverseAppearanceTag
+            && disappearanceChoices.Skip(1).Select(item => item.Tag as string)
+                .SequenceEqual(DockVisibilityAnimationCatalog.AllKinds.Select(kind => kind.ToString()))
+            && disappearanceChoices.Skip(1).Select(item => item.Content as string)
+                .SequenceEqual(DockVisibilityAnimationCatalog.AllKinds.Select(DockVisibilityAnimationCatalog.DisplayName)),
+            "Disappearance choices must lead with Reverse Appearance and derive the remaining names/order from the shared catalog.");
+
+        // Isolated illustration: the same DockVisibilityAnimationController used by the live Dock
+        // plays bounded previews without a dock window, launch or desktop interaction.
+        var preview = new DockSettingsPreview();
+        preview.ReducedMotionOverrideForTesting = false;
+        var spec = new DockVisibilityAnimationSpec
+        {
+            AppearanceKind = DockVisibilityAnimationKind.Glide,
+            DisappearanceKind = null,
+            SpeedPercent = 150,
+            IntensityPercent = 75,
+            RespectReducedMotion = true
+        };
+        Check(Enum.GetValues<DockVisibilityAnimationKind>()
+                .Where(kind => kind != DockVisibilityAnimationKind.None)
+                .All(DockVisibilityAnimationCatalog.IsImplemented),
+            "Every non-None Dock visibility animation kind must be registered as a real style.");
+        Check(preview.IconVisibilityHostsForTesting.Count == DockPreviewLayout.ItemCount
+            && preview.IconVisibilityHostsForTesting.All(host => preview.PreviewSceneForTesting.Children.Contains(host))
+            && preview.PreviewSceneForTesting.Children.Contains(preview.TrayVisibilityHostForTesting),
+            "The preview tray and all five icons must be real children of the visibility scene.");
+        var previewGeometry = preview.CaptureVisibilityGeometryForTesting();
+        var previewLayout = DockPreviewLayout.Calculate(preview.IconSize, preview.HorizontalPosition, preview.BottomOffset);
+        var expectedContent = previewLayout.Tray;
+        foreach (var item in previewLayout.Items) expectedContent = Rect.Union(expectedContent, item.Bounds);
+        var expectedBaseline = DockPreviewLayout.ViewportHeight - DockPreviewLayout.BaselineInset;
+        var expectedLayout = new Rect(expectedContent.Left, expectedContent.Top, expectedContent.Width,
+            Math.Max(expectedContent.Bottom, expectedBaseline) - expectedContent.Top);
+        Check(previewGeometry.TrayBounds is { } trayBounds
+            && Math.Abs(trayBounds.X) < 0.0001 && Math.Abs(trayBounds.Y) < 0.0001
+            && Math.Abs(trayBounds.Width - previewLayout.Tray.Width) < 0.0001
+            && Math.Abs(trayBounds.Height - previewLayout.Tray.Height) < 0.0001,
+            "The preview geometry must capture TrayBounds in the tray target's local coordinates.");
+        Check(Math.Abs(previewGeometry.VisibleContentBounds.Left - expectedContent.Left) < 0.0001
+            && Math.Abs(previewGeometry.VisibleContentBounds.Top - expectedContent.Top) < 0.0001
+            && Math.Abs(previewGeometry.VisibleContentBounds.Width - expectedContent.Width) < 0.0001
+            && Math.Abs(previewGeometry.VisibleContentBounds.Height - expectedContent.Height) < 0.0001
+            && Math.Abs(previewGeometry.LayoutBounds.Left - expectedLayout.Left) < 0.0001
+            && Math.Abs(previewGeometry.LayoutBounds.Top - expectedLayout.Top) < 0.0001
+            && Math.Abs(previewGeometry.LayoutBounds.Width - expectedLayout.Width) < 0.0001
+            && Math.Abs(previewGeometry.LayoutBounds.Height - expectedLayout.Height) < 0.0001
+            && Math.Abs(previewGeometry.LayoutBounds.Bottom - expectedBaseline) < 0.0001
+            && previewGeometry.LayoutBounds.Left > 0 && previewGeometry.LayoutBounds.Top > 0
+            && previewGeometry.LayoutBounds.Height < DockPreviewLayout.ViewportHeight * 0.5,
+            "Preview LayoutBounds must be dock-equivalent scene-coordinate bounds aligned to the tray/items and actual baseline.");
+        var springContext = new DockVisibilityAnimationContext(DockVisibilityAnimationKind.SpringRise,
+            DockVisibilityDirection.Appear, spec, previewGeometry, isPreview: true)
+        {
+            HighContrast = false,
+            LiquidMorphAvailable = true
+        };
+        var springStart = DockVisibilityAnimationCatalog.GetOrFallback(DockVisibilityAnimationKind.SpringRise)
+            .GetFrame(0, springContext);
+        Check(springStart.TranslateY > 0 && springStart.TranslateY < 120,
+            "SpringRise preview travel must be dock-scale, not based on the full 800x280 viewport.");
+        var unfoldContext = new DockVisibilityAnimationContext(DockVisibilityAnimationKind.Unfold,
+            DockVisibilityDirection.Appear, spec, previewGeometry, isPreview: true)
+        {
+            HighContrast = false,
+            LiquidMorphAvailable = true
+        };
+        var unfoldMid = DockVisibilityAnimationCatalog.GetOrFallback(DockVisibilityAnimationKind.Unfold)
+            .GetFrame(0.5, unfoldContext);
+        Check(unfoldMid.Clip is { } unfoldClip
+            && unfoldClip.Top >= previewGeometry.LayoutBounds.Top - 0.0001
+            && unfoldClip.Bottom <= previewGeometry.LayoutBounds.Bottom + 0.0001
+            && unfoldClip.Left >= previewGeometry.LayoutBounds.Left - 0.0001
+            && unfoldClip.Right <= previewGeometry.LayoutBounds.Right + 0.0001
+            && Math.Abs((unfoldClip.Left + unfoldClip.Right) / 2 - (previewGeometry.LayoutBounds.Left + previewGeometry.LayoutBounds.Width / 2)) < 0.0001
+            && Math.Abs((unfoldClip.Top + unfoldClip.Bottom) / 2 - (previewGeometry.LayoutBounds.Top + previewGeometry.LayoutBounds.Height / 2)) < 0.0001,
+            "Unfold preview clip origin must sit over the dock in _scene coordinates, not at the viewport center/top.");
+        preview.Measure(new Size(DockPreviewLayout.ViewportWidth, DockPreviewLayout.ViewportHeight));
+        preview.Arrange(new Rect(0, 0, DockPreviewLayout.ViewportWidth, DockPreviewLayout.ViewportHeight));
+        var previewChildren = preview.Children.Cast<UIElement>().ToArray();
+        var visibilityAmbientIndex = Array.IndexOf(previewChildren, preview.PreviewVisibilityAmbientHostForTesting);
+        var sceneIndex = Array.IndexOf(previewChildren, preview.PreviewSceneForTesting);
+        var launchAmbientIndex = Array.IndexOf(previewChildren, preview.PreviewAmbientHostForTesting);
+        Check(visibilityAmbientIndex >= 0 && sceneIndex >= 0 && launchAmbientIndex >= 0
+            && visibilityAmbientIndex < sceneIndex && launchAmbientIndex > sceneIndex,
+            "Visibility ambient must be a separate layer behind _scene while launch ambient stays above unchanged.");
+        var visibilityAmbientBounds = preview.VisibilityAmbientHostBoundsForTesting;
+        Check(Math.Abs(visibilityAmbientBounds.Left - previewLayout.Tray.Left) < 0.0001
+            && Math.Abs(visibilityAmbientBounds.Width - previewLayout.Tray.Width) < 0.0001
+            && Math.Abs(visibilityAmbientBounds.Bottom - previewLayout.Tray.Bottom) < 0.0001
+            && visibilityAmbientBounds.Height >= previewLayout.Tray.Height,
+            "Visibility ambient must be anchored to the actual tray placement and baseline.");
+        // Tray content must be measured/arranged in host-local space at the actual tray
+        // slot size, never inherited from the full 800x280 scene measurement slot.
+        var trayVisual = preview.TrayVisualForTesting;
+        var trayHost = preview.TrayVisibilityHostForTesting;
+        var expectedTraySize = new Size(previewLayout.Tray.Width, previewLayout.Tray.Height);
+        var fullViewportSize = new Size(DockPreviewLayout.ViewportWidth, DockPreviewLayout.ViewportHeight);
+        Check(preview.ClipToBounds,
+            "Outer preview must clip animated content to its illustration viewport.");
+        Check(NearSize(trayVisual.RenderSize, expectedTraySize)
+            && Near(trayVisual.ActualWidth, expectedTraySize.Width)
+            && Near(trayVisual.ActualHeight, expectedTraySize.Height)
+            && NearSize(trayHost.RenderSize, expectedTraySize)
+            && !NearSize(trayVisual.RenderSize, fullViewportSize)
+            && !NearSize(trayHost.RenderSize, fullViewportSize)
+            && NearRect(preview.TrayHostArrangedRectForTesting, previewLayout.Tray)
+            && NearRect(preview.TrayLocalArrangedRectForTesting, new Rect(0, 0, expectedTraySize.Width, expectedTraySize.Height)),
+            "The tray visual must render at local (0,0,trayWidth,trayHeight), aligned to the actual tray slot, not the 800x280 viewport measurement.");
+        // Compact arrangement: changing icon size and arranging in a smaller slot must still
+        // constrain tray content to the new actual local tray geometry through real invalidation.
+        var initialIconSize = preview.IconSize;
+        var initialHorizontal = preview.HorizontalPosition;
+        var initialBottomOffset = preview.BottomOffset;
+        var initialConnected = preview.Connected;
+        preview.IconSize = UserSettings.MinimumDockIconSize;
+        preview.Measure(new Size(320, 160));
+        preview.Arrange(new Rect(0, 0, 320, 160));
+        var compactLayout = DockPreviewLayout.Calculate(preview.IconSize, preview.HorizontalPosition, preview.BottomOffset);
+        var compactTraySize = new Size(compactLayout.Tray.Width, compactLayout.Tray.Height);
+        Check(!NearSize(compactTraySize, expectedTraySize)
+            && NearSize(trayVisual.RenderSize, compactTraySize)
+            && Near(trayVisual.ActualWidth, compactTraySize.Width)
+            && Near(trayVisual.ActualHeight, compactTraySize.Height)
+            && NearSize(trayHost.RenderSize, compactTraySize)
+            && !NearSize(trayVisual.RenderSize, fullViewportSize)
+            && !NearSize(trayVisual.RenderSize, new Size(320, 160))
+            && NearRect(preview.TrayHostArrangedRectForTesting, compactLayout.Tray)
+            && NearRect(preview.TrayLocalArrangedRectForTesting, new Rect(0, 0, compactTraySize.Width, compactTraySize.Height)),
+            "Compact preview arrangement must advance layout and measure/arrange tray content at its actual local tray size and origin.");
+        preview.IconSize = initialIconSize;
+        preview.Measure(fullViewportSize);
+        preview.Arrange(new Rect(0, 0, fullViewportSize.Width, fullViewportSize.Height));
+        Check(NearSize(trayVisual.RenderSize, expectedTraySize)
+            && NearSize(trayHost.RenderSize, expectedTraySize)
+            && NearRect(preview.TrayHostArrangedRectForTesting, previewLayout.Tray),
+            "Restoring the normal preview arrangement must restore the local tray geometry.");
+
+        // Geometry changes that keep the same tray size (horizontal position, bottom offset,
+        // Connected style) must still advance the scene/tray arrange slot.
+        preview.HorizontalPosition = 0;
+        preview.Measure(fullViewportSize);
+        preview.Arrange(new Rect(0, 0, fullViewportSize.Width, fullViewportSize.Height));
+        var leftPositionLayout = DockPreviewLayout.Calculate(preview.IconSize, preview.HorizontalPosition, preview.BottomOffset);
+        Check(leftPositionLayout.Tray.Left < compactLayout.Tray.Left - 1
+            && NearRect(preview.TrayHostArrangedRectForTesting, leftPositionLayout.Tray)
+            && NearSize(trayHost.RenderSize, new Size(leftPositionLayout.Tray.Width, leftPositionLayout.Tray.Height))
+            && NearSize(trayVisual.RenderSize, new Size(leftPositionLayout.Tray.Width, leftPositionLayout.Tray.Height)),
+            "Moving the Dock horizontally must re-arrange the tray host at its new scene slot.");
+        preview.HorizontalPosition = 1;
+        preview.Measure(fullViewportSize);
+        preview.Arrange(new Rect(0, 0, fullViewportSize.Width, fullViewportSize.Height));
+        var rightPositionLayout = DockPreviewLayout.Calculate(preview.IconSize, preview.HorizontalPosition, preview.BottomOffset);
+        Check(rightPositionLayout.Tray.Left > leftPositionLayout.Tray.Left + 1
+            && NearRect(preview.TrayHostArrangedRectForTesting, rightPositionLayout.Tray)
+            && NearSize(trayHost.RenderSize, new Size(rightPositionLayout.Tray.Width, rightPositionLayout.Tray.Height)),
+            "Moving the Dock to the right extreme must re-arrange the tray host at its new scene slot.");
+        preview.HorizontalPosition = initialHorizontal;
+        preview.BottomOffset = UserSettings.MaximumDockBottomOffset;
+        preview.Measure(fullViewportSize);
+        preview.Arrange(new Rect(0, 0, fullViewportSize.Width, fullViewportSize.Height));
+        var raisedLayout = DockPreviewLayout.Calculate(preview.IconSize, preview.HorizontalPosition, preview.BottomOffset);
+        Check(raisedLayout.Tray.Bottom < previewLayout.Tray.Bottom - 1
+            && NearSize(new Size(raisedLayout.Tray.Width, raisedLayout.Tray.Height), expectedTraySize)
+            && NearRect(preview.TrayHostArrangedRectForTesting, raisedLayout.Tray)
+            && NearSize(trayHost.RenderSize, expectedTraySize)
+            && NearSize(trayVisual.RenderSize, expectedTraySize)
+            && NearRect(preview.TrayLocalArrangedRectForTesting, new Rect(0, 0, expectedTraySize.Width, expectedTraySize.Height)),
+            "Changing the bottom offset must re-arrange the same-size tray at the raised scene slot without changing local geometry.");
+        preview.BottomOffset = initialBottomOffset;
+        preview.Connected = true;
+        preview.Measure(fullViewportSize);
+        preview.Arrange(new Rect(0, 0, fullViewportSize.Width, fullViewportSize.Height));
+        var connectedLayout = DockPreviewLayout.Calculate(preview.IconSize, preview.HorizontalPosition, 0);
+        Check(connectedLayout.Tray.Bottom > previewLayout.Tray.Bottom + 1
+            && NearRect(preview.TrayHostArrangedRectForTesting, connectedLayout.Tray)
+            && NearSize(trayHost.RenderSize, expectedTraySize)
+            && NearSize(trayVisual.RenderSize, expectedTraySize)
+            && preview.VisibilityTrayCornerRadiusForTesting == new CornerRadius(expectedTraySize.Height / 2, expectedTraySize.Height / 2, 0, 0),
+            "Switching to Connected must re-arrange the tray slot and apply its squared-bottom radii.");
+        preview.Connected = initialConnected;
+        preview.Measure(fullViewportSize);
+        preview.Arrange(new Rect(0, 0, fullViewportSize.Width, fullViewportSize.Height));
+        Check(NearSize(trayVisual.RenderSize, expectedTraySize)
+            && NearRect(preview.TrayHostArrangedRectForTesting, previewLayout.Tray)
+            && preview.VisibilityTrayCornerRadiusForTesting == new CornerRadius(expectedTraySize.Height / 2),
+            "Restoring Separate geometry must restore the tray slot and rounded radii.");
+        var none = preview.PlayVisibilityPreview(
+            spec with { AppearanceKind = DockVisibilityAnimationKind.None }, DockVisibilityDirection.Appear);
+        Check(none.Outcome == DockVisibilityPreviewOutcome.Instant
+            && !preview.IsVisibilityPreviewActive && preview.VisibilityPreviewPlayCount == 0,
+            "None must not start a visibility preview.");
+        preview.ReducedMotionOverrideForTesting = true;
+        var suppressed = preview.PlayVisibilityPreview(spec, DockVisibilityDirection.Appear);
+        Check(suppressed.Outcome == DockVisibilityPreviewOutcome.Suppressed
+            && !preview.IsVisibilityPreviewActive && preview.VisibilityPreviewPlayCount == 0,
+            "Reduced motion must suppress the visibility preview when the setting respects it.");
+        preview.ReducedMotionOverrideForTesting = false;
+
+        // Every registered style plays through the real renderer (no fallback/no-op) and
+        // tears down outer, tray, per-icon and ambient layers cleanly, including multi-track
+        // Aurora/Liquid/Cascade/Unfold definitions.
+        var previousLiquidOverride = DockAuroraScene.LiquidMorphCapabilityOverrideForTesting;
+        DockAuroraScene.LiquidMorphCapabilityOverrideForTesting = true;
+        try
+        {
+            foreach (var kind in Enum.GetValues<DockVisibilityAnimationKind>()
+                         .Where(kind => kind != DockVisibilityAnimationKind.None))
+            {
+                var playsBefore = preview.VisibilityPreviewPlayCount;
+                var played = preview.PlayVisibilityPreview(spec with { AppearanceKind = kind }, DockVisibilityDirection.Appear);
+                Check(played.Outcome == DockVisibilityPreviewOutcome.Played && played.Kind == kind
+                    && preview.IsVisibilityPreviewActive
+                    && preview.VisibilityPreviewPlayCount == playsBefore + 1
+                    && preview.ActiveVisibilityPreviewKind == kind
+                    && preview.VisibilityPreviewEffectiveKindForTesting == kind
+                    && !preview.VisibilityPreviewUsedFallbackForTesting
+                    && preview.VisibilityPreviewState == DockVisibilityAnimationState.AnimatingAppear,
+                    $"The {kind} appearance preview must play its registered style, not a fallback or no-op.");
+                if (kind == DockVisibilityAnimationKind.Unfold)
+                {
+                    preview.AdvanceVisibilityPreviewForTesting(TimeSpan.FromMilliseconds(20));
+                    Check(preview.PreviewSceneForTesting.RenderTransform is not null
+                        && preview.TrayVisibilityHostForTesting.RenderTransform is not null
+                        && preview.IconVisibilityHostsForTesting.All(host => host.RenderTransform is not null),
+                        "The Unfold preview must drive the outer scene, tray host and every per-icon host independently.");
+                    Check(NearSize(trayVisual.RenderSize, expectedTraySize)
+                        && NearSize(trayHost.RenderSize, expectedTraySize)
+                        && NearRect(preview.TrayLocalArrangedRectForTesting,
+                            new Rect(0, 0, expectedTraySize.Width, expectedTraySize.Height)),
+                        "Visibility animation must not change the tray's measured/arranged local geometry.");
+                }
+                if (!SystemParameters.HighContrast
+                    && DockVisibilityAnimationCatalog.TryGet(kind, out var definition) && definition.UsesAmbientLayer)
+                {
+                    var sawAmbientFrame = false;
+                    for (var step = 0; step < 120 && preview.IsVisibilityPreviewActive; step++)
+                    {
+                        preview.AdvanceVisibilityPreviewForTesting(TimeSpan.FromMilliseconds(15));
+                        if (preview.VisibilityPreviewAmbientFrameForTesting.IsInactive) continue;
+                        sawAmbientFrame = true;
+                        Check(preview.PreviewVisibilityAmbientHostForTesting.Children.Count > 0
+                            && preview.PreviewAmbientHostForTesting.Children.Count == 0,
+                            $"The {kind} preview must render its timed visibility ambient layer behind the scene, without using the launch ambient host.");
+                        break;
+                    }
+                    Check(sawAmbientFrame, $"The {kind} preview must produce a mid-transition ambient frame.");
+                }
+                preview.CancelVisibilityAnimationPreview();
+                Check(!preview.IsVisibilityPreviewActive
+                    && preview.AreVisibilitySceneLayersRestoredForTesting
+                    && preview.VisibilityPreviewState == DockVisibilityAnimationState.IdleVisible
+                    && Math.Abs(preview.VisibilityPreviewProgress - 1) < 0.0001,
+                    $"Cancelling the {kind} preview must restore the scene, tray, per-icon and ambient layers.");
+            }
+        }
+        finally
+        {
+            DockAuroraScene.LiquidMorphCapabilityOverrideForTesting = previousLiquidOverride;
+        }
+
+        var restoredLayout = DockPreviewLayout.Calculate(preview.IconSize, preview.HorizontalPosition, preview.BottomOffset);
+        var restoredTraySize = new Size(restoredLayout.Tray.Width, restoredLayout.Tray.Height);
+        Check(NearSize(trayVisual.RenderSize, restoredTraySize)
+            && NearSize(trayHost.RenderSize, restoredTraySize)
+            && NearRect(preview.TrayHostArrangedRectForTesting, restoredLayout.Tray)
+            && NearRect(preview.TrayLocalArrangedRectForTesting, new Rect(0, 0, restoredTraySize.Width, restoredTraySize.Height))
+            && preview.AreVisibilitySceneLayersRestoredForTesting,
+            "Visibility preview cleanup must preserve the tray's local render geometry and restored host state.");
+        var appear = preview.PlayVisibilityPreview(spec, DockVisibilityDirection.Appear);
+        var afterAppearPlay = preview.VisibilityPreviewPlayCount;
+        Check(appear.Outcome == DockVisibilityPreviewOutcome.Played && appear.Kind == DockVisibilityAnimationKind.Glide
+            && preview.IsVisibilityPreviewActive && afterAppearPlay >= 1
+            && preview.ActiveVisibilityPreviewKind == DockVisibilityAnimationKind.Glide
+            && preview.VisibilityPreviewState == DockVisibilityAnimationState.AnimatingAppear,
+            "The appearance preview must run the shared visibility controller on the isolated illustration.");
+        var disappear = preview.PlayVisibilityPreview(spec, DockVisibilityDirection.Disappear);
+        Check(disappear.Outcome == DockVisibilityPreviewOutcome.Played && disappear.Kind == DockVisibilityAnimationKind.Glide
+            && preview.IsVisibilityPreviewActive && preview.VisibilityPreviewPlayCount == afterAppearPlay + 1
+            && preview.VisibilityPreviewState == DockVisibilityAnimationState.AnimatingDisappear,
+            "The disappearance preview must run the shared visibility controller on the isolated illustration.");
+        preview.CancelVisibilityAnimationPreview();
+        Check(!preview.IsVisibilityPreviewActive && preview.IsPreviewSceneRestored
+            && preview.AreVisibilitySceneLayersRestoredForTesting
+            && preview.VisibilityPreviewState == DockVisibilityAnimationState.IdleVisible
+            && Math.Abs(preview.VisibilityPreviewProgress - 1) < 0.0001,
+            "Cancelling a visibility preview must restore the illustration scene to visible.");
+        // A launch-animation preview owns the same scene; starting one stops the visibility preview.
+        Check(preview.PlayVisibilityPreview(spec, DockVisibilityDirection.Disappear).Outcome == DockVisibilityPreviewOutcome.Played
+            && preview.IsVisibilityPreviewActive,
+            "Disappearance preview must restart before the scene-ownership check.");
+        Check(preview.PlayLaunchAnimationPreview(
+                new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.Ripple, ColorHex = "#112233" })
+            && !preview.IsVisibilityPreviewActive && preview.IsPreviewSceneRestored
+            && preview.AreVisibilitySceneLayersRestoredForTesting,
+            "Starting a launch-animation preview must cancel and restore a running visibility preview.");
+        preview.CancelLaunchAnimationPreview();
+        // A suppressed launch preview (None or reduced motion) must not steal the scene
+        // from an unrelated visibility preview.
+        Check(preview.PlayVisibilityPreview(spec, DockVisibilityDirection.Appear).Outcome == DockVisibilityPreviewOutcome.Played
+            && preview.IsVisibilityPreviewActive,
+            "Visibility preview must restart before the suppressed-launch ownership check.");
+        Check(!preview.PlayLaunchAnimationPreview(new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.None })
+            && preview.IsVisibilityPreviewActive
+            && preview.ActiveVisibilityPreviewKind == DockVisibilityAnimationKind.Glide,
+            "A None launch preview must not cancel an active visibility preview.");
+        preview.CancelLaunchAnimationPreview();
+        preview.CancelVisibilityAnimationPreview();
+        // Cancelling an inactive/suppressed launch preview must leave an active
+        // visibility preview's scene transform and tracks untouched.
+        preview.CancelVisibilityAnimationPreview();
+        preview.ReducedMotionOverrideForTesting = false;
+        Check(preview.PlayVisibilityPreview(spec, DockVisibilityDirection.Appear).Outcome == DockVisibilityPreviewOutcome.Played
+            && preview.IsVisibilityPreviewActive,
+            "Visibility preview must start before inactive launch cleanup.");
+        preview.AdvanceVisibilityPreviewForTesting(TimeSpan.FromMilliseconds(40));
+        var visibilityTransform = preview.PreviewSceneForTesting.RenderTransform;
+        var visibilityProgress = preview.VisibilityPreviewProgress;
+        Check(visibilityTransform is not null,
+            "Active visibility preview must have a scene transform before inactive launch cleanup.");
+        preview.CancelLaunchAnimationPreview();
+        Check(preview.IsVisibilityPreviewActive
+            && preview.ActiveVisibilityPreviewKind == DockVisibilityAnimationKind.Glide
+            && ReferenceEquals(preview.PreviewSceneForTesting.RenderTransform, visibilityTransform)
+            && Math.Abs(preview.VisibilityPreviewProgress - visibilityProgress) < 0.0001
+            && !preview.IsLaunchAnimationActive,
+            "Inactive launch cleanup must not reset or cancel an active visibility preview.");
+        preview.CancelVisibilityAnimationPreview();
+        // Reduced motion with an explicit visibility override must survive unrelated
+        // Dock control updates that invoke launch-preview cancellation.
+        preview.ReducedMotionOverrideForTesting = true;
+        var overrideSpec = spec with { RespectReducedMotion = false };
+        Check(preview.PlayVisibilityPreview(overrideSpec, DockVisibilityDirection.Appear).Outcome == DockVisibilityPreviewOutcome.Played
+            && preview.IsVisibilityPreviewActive,
+            "Visibility preview must play when its setting overrides system reduced motion.");
+        preview.AdvanceVisibilityPreviewForTesting(TimeSpan.FromMilliseconds(40));
+        var overrideTransform = preview.PreviewSceneForTesting.RenderTransform;
+        Check(overrideTransform is not null,
+            "Visibility override preview must have a scene transform before unrelated updates.");
+        preview.SetLaunchAnimationReducedMotion(true);
+        preview.CancelLaunchAnimationPreview();
+        preview.SetLaunchAnimationSpec(new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.None });
+        Check(preview.IsVisibilityPreviewActive
+            && preview.ActiveVisibilityPreviewKind == DockVisibilityAnimationKind.Glide
+            && ReferenceEquals(preview.PreviewSceneForTesting.RenderTransform, overrideTransform),
+            "Suppressed/inactive launch cleanup under reduced motion must keep the overriding visibility preview active and intact.");
+        preview.ReducedMotionOverrideForTesting = false;
+        preview.CancelVisibilityAnimationPreview();
+        Check(!preview.IsVisibilityPreviewActive && preview.AreVisibilitySceneLayersRestoredForTesting,
+            "Cancelling the reduced-motion-override visibility preview must restore all layers.");
+        preview.ReducedMotionOverrideForTesting = false;
+        Check(preview.PlayVisibilityPreview(spec, DockVisibilityDirection.Appear).Outcome == DockVisibilityPreviewOutcome.Played
+            && preview.IsVisibilityPreviewActive,
+            "Visibility preview must restart before the respectful reduced-motion check.");
+        preview.ReducedMotionOverrideForTesting = true;
+        Check(!preview.IsVisibilityPreviewActive && preview.AreVisibilitySceneLayersRestoredForTesting,
+            "Reduced motion must still cancel a visibility preview that respects it.");
+        preview.ReducedMotionOverrideForTesting = false;
+
+        // A truly active launch/Aurora preview still tears down its own scene/ambient layers.
+        Check(preview.PlayLaunchAnimationPreview(new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.AuroraDissolve })
+            && preview.IsLaunchAnimationActive && preview.ActiveAmbientLayerCount == 1,
+            "Aurora launch preview must start before the active-teardown check.");
+        preview.CancelLaunchAnimationPreview();
+        Check(!preview.IsLaunchAnimationActive && preview.ActiveAmbientLayerCount == 0
+            && preview.IsPreviewSceneRestored && preview.AreVisibilitySceneLayersRestoredForTesting,
+            "Cancelling a truly active Aurora launch preview must still tear down its scene and ambient layers.");
+
+        // Preview tray corner radii and transparent/high-contrast sheen suppression match
+        // the live Dock's visibility tray applier contract.
+        var previousBackgroundSpec = preview.BackgroundSpec;
+        var previousConnected = preview.Connected;
+        preview.Connected = false;
+        preview.BackgroundSpec = previousBackgroundSpec with { Kind = DockBackgroundKind.Solid };
+        var separateTrayHeight = DockPreviewLayout.Calculate(preview.IconSize, preview.HorizontalPosition, preview.BottomOffset).Tray.Height;
+        var separateRadius = new CornerRadius(separateTrayHeight / 2);
+        Check(preview.VisibilityTrayCornerRadiusForTesting == separateRadius
+            && preview.VisibilityTraySheenSuppressedForTesting == SystemParameters.HighContrast,
+            "Separate preview tray must expose its rounded corner radius and suppress sheen only in high contrast.");
+        var sheenPlaysBefore = preview.VisibilityPreviewPlayCount;
+        Check(preview.PlayVisibilityPreview(spec with { AppearanceKind = DockVisibilityAnimationKind.GlassFormation }, DockVisibilityDirection.Appear).Outcome == DockVisibilityPreviewOutcome.Played
+            && preview.VisibilityPreviewPlayCount == sheenPlaysBefore + 1,
+            "Glass Formation preview must start before the tray sheen check.");
+        var sawSheenBorder = false;
+        for (var step = 0; step < 40 && preview.IsVisibilityPreviewActive && !sawSheenBorder; step++)
+        {
+            preview.AdvanceVisibilityPreviewForTesting(TimeSpan.FromMilliseconds(10));
+            var trayPanel = (Panel)preview.TrayVisibilityHostForTesting;
+            var sheen = trayPanel.Children.OfType<Border>().FirstOrDefault();
+            if (sheen is null) continue;
+            sawSheenBorder = true;
+            Check(sheen.CornerRadius == separateRadius,
+                "Preview tray sheen must use the actual Separate tray corner radius.");
+        }
+        if (!SystemParameters.HighContrast)
+            Check(sawSheenBorder, "Opaque preview tray must allow visibility sheen.");
+        else
+            Check(!sawSheenBorder, "High-contrast preview tray must suppress visibility sheen.");
+        preview.CancelVisibilityAnimationPreview();
+
+        preview.BackgroundSpec = previousBackgroundSpec with { Kind = DockBackgroundKind.Transparent };
+        Check(preview.VisibilityTraySheenSuppressedForTesting,
+            "Transparent preview tray must suppress visibility sheen.");
+        Check(preview.PlayVisibilityPreview(spec with { AppearanceKind = DockVisibilityAnimationKind.GlassFormation }, DockVisibilityDirection.Appear).Outcome == DockVisibilityPreviewOutcome.Played,
+            "Glass Formation preview must restart for the transparent-sheen check.");
+        var transparentSheenSeen = false;
+        for (var step = 0; step < 50 && preview.IsVisibilityPreviewActive; step++)
+        {
+            preview.AdvanceVisibilityPreviewForTesting(TimeSpan.FromMilliseconds(10));
+            var trayPanel = (Panel)preview.TrayVisibilityHostForTesting;
+            if (trayPanel.Children.OfType<Border>().Any()) transparentSheenSeen = true;
+        }
+        Check(!transparentSheenSeen, "Transparent preview tray must never receive a specular sheen overlay.");
+        preview.CancelVisibilityAnimationPreview();
+
+        preview.Connected = true;
+        preview.BackgroundSpec = previousBackgroundSpec with { Kind = DockBackgroundKind.Solid };
+        var connectedTrayHeight = DockPreviewLayout.Calculate(preview.IconSize, preview.HorizontalPosition, 0).Tray.Height;
+        var connectedRadius = new CornerRadius(connectedTrayHeight / 2, connectedTrayHeight / 2, 0, 0);
+        Check(preview.VisibilityTrayCornerRadiusForTesting == connectedRadius,
+            "Connected preview tray must expose its squared-bottom corner radii.");
+        if (!SystemParameters.HighContrast)
+        {
+            Check(preview.PlayVisibilityPreview(spec with { AppearanceKind = DockVisibilityAnimationKind.GlassFormation }, DockVisibilityDirection.Appear).Outcome == DockVisibilityPreviewOutcome.Played,
+                "Glass Formation preview must restart for the Connected-sheen radius check.");
+            var sawConnectedSheen = false;
+            for (var step = 0; step < 40 && preview.IsVisibilityPreviewActive && !sawConnectedSheen; step++)
+            {
+                preview.AdvanceVisibilityPreviewForTesting(TimeSpan.FromMilliseconds(10));
+                var trayPanel = (Panel)preview.TrayVisibilityHostForTesting;
+                var sheen = trayPanel.Children.OfType<Border>().FirstOrDefault();
+                if (sheen is null) continue;
+                sawConnectedSheen = true;
+                Check(sheen.CornerRadius == connectedRadius,
+                    "Preview tray sheen must use the actual Connected tray corner radii.");
+            }
+            Check(sawConnectedSheen, "Connected opaque preview tray must allow visibility sheen with its corner radii.");
+            preview.CancelVisibilityAnimationPreview();
+        }
+        preview.Connected = previousConnected;
+        preview.BackgroundSpec = previousBackgroundSpec;
+        preview.CancelVisibilityAnimationPreview();
+
+        // Unload tears the controller down and restores the scene.
+        Check(preview.PlayVisibilityPreview(spec, DockVisibilityDirection.Appear).Outcome == DockVisibilityPreviewOutcome.Played
+            && preview.IsVisibilityPreviewActive,
+            "Appearance preview must restart before the unload check.");
+        preview.HandlePreviewUnloaded();
+        Check(!preview.IsVisibilityPreviewActive && preview.IsPreviewSceneRestored
+            && preview.AreVisibilitySceneLayersRestoredForTesting,
+            "Unloading the illustration must cancel and restore a visibility preview.");
+    }
+
+    private static void DockPreviewPixelContracts()
+    {
+        // Pixel-level detached WPF regression for the actual Settings Viewbox composition.
+        // The tray must draw inside its local layout slot; the old bug rendered a huge tray
+        // starting around the center icon and extending to the right viewport edge.
+        foreach (var style in new[] { DockStyle.Separate, DockStyle.Connected })
+        {
+            var preview = new DockSettingsPreview();
+            preview.ReducedMotionOverrideForTesting = false;
+            preview.Update(new UserSettings
+            {
+                DockStyle = style,
+                DockBackground = DockBackgroundKind.Solid,
+                DockShadow = false,
+                DockIconSize = UserSettings.DefaultDockIconSize,
+                DockHorizontalPosition = UserSettings.DefaultDockHorizontalPosition,
+                DockBottomOffset = UserSettings.DefaultDockBottomOffset
+            });
+            var viewbox = new Viewbox
+            {
+                MaxHeight = 190,
+                Stretch = Stretch.Uniform,
+                StretchDirection = StretchDirection.DownOnly,
+                Child = preview
+            };
+            var root = new Border
+            {
+                Width = 640,
+                Height = 190,
+                Padding = new Thickness(8),
+                Background = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x14)),
+                Child = viewbox
+            };
+            var layout = DockPreviewLayout.Calculate(preview.IconSize, preview.HorizontalPosition,
+                style == DockStyle.Connected ? 0 : preview.BottomOffset);
+            var tray = layout.Tray;
+            var traySize = new Size(tray.Width, tray.Height);
+            var trayBrush = (SolidColorBrush)DockAppearance.ResolveBackground(
+                DockBackgroundSpec.From(new UserSettings { DockBackground = DockBackgroundKind.Solid }));
+            var trayColor = trayBrush.Color;
+
+            var bitmap = RenderDetachedPreview(root, 640, 190);
+            Check(NearSize(preview.TrayVisualForTesting.RenderSize, traySize)
+                && NearSize(preview.TrayVisibilityHostForTesting.RenderSize, traySize)
+                && NearRect(preview.TrayHostArrangedRectForTesting, tray),
+                $"{style} Viewbox preview must lay out the tray visual at its local tray size and actual slot.");
+            AssertTrayPixels(bitmap, preview.TransformToAncestor(root), layout, trayColor, $"{style} rest");
+
+            // Visibility preview using the sheen/blur/ambient AuroraFormation style:
+            // play through natural completion, run a layout/render cycle, then re-check.
+            Check(preview.PlayVisibilityPreview(new DockVisibilityAnimationSpec
+                {
+                    AppearanceKind = DockVisibilityAnimationKind.AuroraFormation,
+                    RespectReducedMotion = false,
+                    SpeedPercent = 100,
+                    IntensityPercent = 100
+                }, DockVisibilityDirection.Appear).Outcome == DockVisibilityPreviewOutcome.Played,
+                $"{style} Viewbox preview must start an Aurora Formation visibility preview before the pixel check.");
+            preview.AdvanceVisibilityPreviewForTesting(TimeSpan.FromSeconds(2));
+            Check(!preview.IsVisibilityPreviewActive && preview.AreVisibilitySceneLayersRestoredForTesting
+                && NearSize(preview.TrayVisualForTesting.RenderSize, traySize)
+                && NearRect(preview.TrayLocalArrangedRectForTesting, new Rect(0, 0, traySize.Width, traySize.Height)),
+                $"{style} Aurora visibility completion must restore tray geometry and layers.");
+            bitmap = RenderDetachedPreview(root, 640, 190);
+            AssertTrayPixels(bitmap, preview.TransformToAncestor(root), layout, trayColor, $"{style} after visibility");
+
+            // Launch/Aurora preview (Aurora Liquid Morph): complete the shared fade,
+            // run a layout/render cycle, then re-check.
+            var previousLiquid = DockAuroraScene.LiquidMorphCapabilityOverrideForTesting;
+            DockAuroraScene.LiquidMorphCapabilityOverrideForTesting = true;
+            try
+            {
+                Check(preview.PlayLaunchAnimationPreview(new DockLaunchAnimationSpec
+                    {
+                        Kind = DockLaunchAnimationKind.AuroraLiquidMorph,
+                        ColorHex = "#112233"
+                    }),
+                    $"{style} Viewbox preview must start an Aurora launch preview before the pixel check.");
+                Check(preview.CompleteLaunchAnimationPreviewForTesting(),
+                    $"{style} launch preview completion must begin its shared fade.");
+                preview.AuroraSceneForTesting.ForceFinishFadeForTesting();
+                preview.CancelLaunchAnimationPreview();
+            }
+            finally
+            {
+                DockAuroraScene.LiquidMorphCapabilityOverrideForTesting = previousLiquid;
+            }
+            Check(!preview.IsLaunchAnimationActive && preview.ActiveAmbientLayerCount == 0
+                && preview.IsPreviewSceneRestored && preview.AreVisibilitySceneLayersRestoredForTesting
+                && NearSize(preview.TrayVisualForTesting.RenderSize, traySize)
+                && NearRect(preview.TrayLocalArrangedRectForTesting, new Rect(0, 0, traySize.Width, traySize.Height)),
+                $"{style} launch preview completion must restore tray geometry and layers.");
+            bitmap = RenderDetachedPreview(root, 640, 190);
+            AssertTrayPixels(bitmap, preview.TransformToAncestor(root), layout, trayColor, $"{style} after launch");
+        }
+    }
+
+    private static RenderTargetBitmap RenderDetachedPreview(FrameworkElement root, int width, int height)
+    {
+        root.Measure(new Size(width, height));
+        root.Arrange(new Rect(0, 0, width, height));
+        root.UpdateLayout();
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(root);
+        return bitmap;
+    }
+
+    private static Color ReadDetachedPixel(RenderTargetBitmap bitmap, GeneralTransform transform, Point previewPoint)
+    {
+        var point = transform.Transform(previewPoint);
+        var x = (int)Math.Round(point.X);
+        var y = (int)Math.Round(point.Y);
+        if (x < 0 || y < 0 || x >= bitmap.PixelWidth || y >= bitmap.PixelHeight) return Colors.Transparent;
+        var pixel = new byte[4];
+        bitmap.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+        return Color.FromArgb(pixel[3], pixel[2], pixel[1], pixel[0]);
+    }
+
+    private static bool NearColor(Color left, Color right, int tolerance) =>
+        Math.Abs(left.A - right.A) <= tolerance
+        && Math.Abs(left.R - right.R) <= tolerance
+        && Math.Abs(left.G - right.G) <= tolerance
+        && Math.Abs(left.B - right.B) <= tolerance;
+
+    private static void AssertTrayPixels(RenderTargetBitmap bitmap, GeneralTransform transform,
+        DockPreviewResult layout, Color trayColor, string label)
+    {
+        var tray = layout.Tray;
+        var expected = new[]
+        {
+            new Point(tray.Left + 40, tray.Bottom - 4),
+            new Point(tray.Left + tray.Width / 2, tray.Bottom - 4),
+            new Point(tray.Right - 40, tray.Bottom - 4)
+        };
+        var forbidden = new[]
+        {
+            new Point(tray.Right + 20, tray.Bottom - 10),
+            new Point(DockPreviewLayout.ViewportWidth - 16, tray.Top + 12),
+            new Point(tray.Left - 20, tray.Bottom - 10),
+            new Point(tray.Left + tray.Width / 2, tray.Top - 10)
+        };
+        foreach (var point in expected)
+        {
+            var pixel = ReadDetachedPixel(bitmap, transform, point);
+            Check(NearColor(pixel, trayColor, 10),
+                $"{label}: expected opaque tray pixels at preview {point}, got {pixel}.");
+        }
+        foreach (var point in forbidden)
+        {
+            var pixel = ReadDetachedPixel(bitmap, transform, point);
+            Check(!NearColor(pixel, trayColor, 18),
+                $"{label}: found misplaced tray pixels at forbidden preview {point}: {pixel}.");
+        }
     }
 
     private static void DockBackgroundSwatchContracts()
@@ -1234,6 +1901,169 @@ internal static class Program
                 "Apply did not preview the Dock/Aurora draft.");
             Check(session.Current.Layout == LayoutMode.Dock && session.Current.MonitorDevice == "fixture-monitor",
                 "Apply did not preserve Dock as the selected layout and chosen display.");
+            // Visibility animation controls: real isolated previews through the shared controller.
+            var statusText = (TextBlock)editor.FindName("Status");
+            var visAppearance = (ComboBox)editor.FindName("DockAppearanceAnimationSelector");
+            var visDisappearance = (ComboBox)editor.FindName("DockDisappearanceAnimationSelector");
+            var visSpeed = (Slider)editor.FindName("DockVisibilityAnimationSpeedSlider");
+            var visIntensity = (Slider)editor.FindName("DockVisibilityAnimationIntensitySlider");
+            var visReduced = (CheckBox)editor.FindName("DockRespectReducedMotion");
+            var visAppearanceDesc = (TextBlock)editor.FindName("DockAppearanceAnimationDescription");
+            var visDisappearanceDesc = (TextBlock)editor.FindName("DockDisappearanceAnimationDescription");
+            var visReducedNote = (TextBlock)editor.FindName("DockVisibilityReducedMotionNote");
+            var visAppearancePreview = (Button)editor.FindName("DockAppearancePreviewButton");
+            var visDisappearancePreview = (Button)editor.FindName("DockDisappearancePreviewButton");
+            var visSpeedOptions = (StackPanel)editor.FindName("DockVisibilityAnimationSpeedOptions");
+            var visIntensityOptions = (StackPanel)editor.FindName("DockVisibilityAnimationIntensityOptions");
+            var visSpeedValue = (TextBlock)editor.FindName("DockVisibilityAnimationSpeedValue");
+            var visIntensityValue = (TextBlock)editor.FindName("DockVisibilityAnimationIntensityValue");
+            Check((visAppearance.SelectedItem as ComboBoxItem)?.Tag as string == nameof(DockVisibilityAnimationKind.Unfold)
+                && (visDisappearance.SelectedItem as ComboBoxItem)?.Tag as string == DockVisibilityAnimationSettingsHelper.ReverseAppearanceTag,
+                "Visibility animation controls did not load defaults.");
+            Check(visSpeedValue.Text == "Normal (100%)" && visIntensityValue.Text == "Medium (100%)"
+                && visSpeed.Value == 100 && visIntensity.Value == 100
+                && visSpeedOptions.Visibility == Visibility.Visible && visIntensityOptions.Visibility == Visibility.Visible,
+                "Visibility speed/intensity must show Normal/Medium at 100% while retaining the numeric settings.");
+            // Reverse Appearance resolving to None means nothing animates.
+            visAppearance.SelectedIndex = (int)DockVisibilityAnimationKind.None;
+            Check((visDisappearance.SelectedItem as ComboBoxItem)?.Tag as string == DockVisibilityAnimationSettingsHelper.ReverseAppearanceTag
+                && visSpeedOptions.Visibility == Visibility.Collapsed
+                && visIntensityOptions.Visibility == Visibility.Collapsed,
+                "Reverse Appearance of None must hide the visibility speed and intensity sliders.");
+            // An explicit disappearance kind still animates while appearance is None.
+            visDisappearance.SelectedIndex = (int)DockVisibilityAnimationKind.Glide + 1;
+            Check(visSpeedOptions.Visibility == Visibility.Visible && visIntensityOptions.Visibility == Visibility.Visible,
+                "An explicit disappearance kind must show the visibility speed and intensity sliders.");
+            visDisappearance.SelectedIndex = 0; // Reverse Appearance
+            visAppearance.SelectedIndex = (int)DockVisibilityAnimationKind.Cascade;
+            visSpeed.Value = 150;
+            visIntensity.Value = 75;
+            Check(visAppearanceDesc.Text.Contains("staggered", StringComparison.OrdinalIgnoreCase)
+                && visDisappearanceDesc.Text.Contains("Reverse Appearance", StringComparison.Ordinal)
+                && visSpeedValue.Text == "Fast (150%)" && visIntensityValue.Text == "Gentle (75%)",
+                "Visibility descriptions did not update.");
+            // Shared Aurora controls also appear for visibility Aurora/Liquid styles,
+            // without duplicating controls or requiring an Aurora launch animation.
+            launchSelector.SelectedIndex = (int)DockLaunchAnimationKind.SpringBounce;
+            visAppearance.SelectedIndex = (int)DockVisibilityAnimationKind.AuroraFormation;
+            visDisappearance.SelectedIndex = 0;
+            Check(auroraOptions.Visibility == Visibility.Visible && morphOptions.Visibility == Visibility.Collapsed,
+                "A visibility Aurora style must reuse the shared Aurora controls even when the launch style does not use them.");
+            auroraColorMode.SelectedIndex = (int)DockAuroraColorMode.CustomColors;
+            Check(auroraCustomColors.Visibility == Visibility.Visible,
+                "Custom Aurora colors must be available when a visibility style uses the shared palette.");
+            visAppearance.SelectedIndex = (int)DockVisibilityAnimationKind.Unfold;
+            visDisappearance.SelectedIndex = (int)DockVisibilityAnimationKind.LiquidFormation + 1;
+            Check(auroraOptions.Visibility == Visibility.Visible,
+                "A visibility Liquid style on either direction must reuse the shared Aurora controls.");
+            visAppearance.SelectedIndex = (int)DockVisibilityAnimationKind.Unfold;
+            visDisappearance.SelectedIndex = 0;
+            Check(auroraOptions.Visibility == Visibility.Collapsed && morphOptions.Visibility == Visibility.Collapsed
+                && auroraCustomColors.Visibility == Visibility.Collapsed,
+                "Shared Aurora controls must hide when neither the launch nor visibility style uses the palette.");
+            launchSelector.SelectedIndex = (int)saved.DockLaunchAnimation;
+            // Reduced motion suppresses visibility previews and says why.
+            editor.SetDockLaunchAnimationReducedMotionForTesting(true);
+            Check(visReducedNote.Visibility == Visibility.Visible && !visAppearancePreview.IsEnabled && !visDisappearancePreview.IsEnabled,
+                "Visibility reduced-motion note/buttons did not react to the reduced-motion override.");
+            var reducedBefore = preview.VisibilityPreviewPlayCount;
+            visAppearancePreview.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(preview.VisibilityPreviewPlayCount == reducedBefore && !preview.IsVisibilityPreviewActive
+                && statusText.Text.Contains("reduced motion", StringComparison.OrdinalIgnoreCase),
+                "Reduced motion must suppress visibility previews and say why.");
+            editor.SetDockLaunchAnimationReducedMotionForTesting(false);
+            Check(visReducedNote.Visibility == Visibility.Collapsed && visAppearancePreview.IsEnabled && visDisappearancePreview.IsEnabled,
+                "Turning reduced motion off must re-enable the visibility controls and hide the note.");
+            // Visibility reduced-motion override survives unrelated Dock control edits:
+            // inactive launch cleanup must not cancel/reset the active visibility preview.
+            visReduced.IsChecked = false;
+            editor.SetDockLaunchAnimationReducedMotionForTesting(true);
+            visAppearance.SelectedIndex = (int)DockVisibilityAnimationKind.Glide;
+            visDisappearance.SelectedIndex = 0;
+            Check(visReducedNote.Visibility == Visibility.Collapsed && visAppearancePreview.IsEnabled,
+                "Unchecking Respect reduced motion must keep visibility preview controls enabled under reduced motion.");
+            visAppearancePreview.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(preview.IsVisibilityPreviewActive && preview.ActiveVisibilityPreviewKind == DockVisibilityAnimationKind.Glide
+                && preview.PreviewSceneForTesting.RenderTransform is not null,
+                "Visibility preview with reduced-motion override must play under reduced motion.");
+            var overrideTransform = preview.PreviewSceneForTesting.RenderTransform;
+            var overrideProgress = preview.VisibilityPreviewProgress;
+            var previousBackgroundIndex = backgroundSelector.SelectedIndex;
+            backgroundSelector.SelectedIndex = (int)DockBackgroundKind.Solid;
+            Check(preview.IsVisibilityPreviewActive && preview.ActiveVisibilityPreviewKind == DockVisibilityAnimationKind.Glide
+                && ReferenceEquals(preview.PreviewSceneForTesting.RenderTransform, overrideTransform)
+                && Math.Abs(preview.VisibilityPreviewProgress - overrideProgress) < 0.0001,
+                "Changing an unrelated Dock control under reduced motion must keep the overriding visibility preview active and intact.");
+            backgroundSelector.SelectedIndex = previousBackgroundIndex;
+            Check(preview.IsVisibilityPreviewActive
+                && ReferenceEquals(preview.PreviewSceneForTesting.RenderTransform, overrideTransform),
+                "Restoring the unrelated Dock control must also leave the overriding visibility preview intact.");
+            preview.CancelVisibilityAnimationPreview();
+            visReduced.IsChecked = true;
+            editor.SetDockLaunchAnimationReducedMotionForTesting(false);
+            Check(!preview.IsVisibilityPreviewActive && preview.AreVisibilitySceneLayersRestoredForTesting,
+                "Cancelling the reduced-motion-override visibility preview must restore the illustration.");
+            // Dedicated appearance/disappearance buttons run and tear down independent
+            // previews for every non-None style, including multi-track definitions.
+            foreach (var kind in Enum.GetValues<DockVisibilityAnimationKind>()
+                         .Where(kind => kind != DockVisibilityAnimationKind.None))
+            {
+                visAppearance.SelectedIndex = (int)kind;
+                visDisappearance.SelectedIndex = 0; // Reverse Appearance
+                var kindPlays = preview.VisibilityPreviewPlayCount;
+                visAppearancePreview.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(preview.IsVisibilityPreviewActive && preview.ActiveVisibilityPreviewKind == kind
+                    && preview.VisibilityPreviewEffectiveKindForTesting == kind
+                    && !preview.VisibilityPreviewUsedFallbackForTesting
+                    && preview.VisibilityPreviewPlayCount == kindPlays + 1
+                    && preview.VisibilityPreviewState == DockVisibilityAnimationState.AnimatingAppear
+                    && statusText.Text.Contains(DockVisibilityAnimationCatalog.DisplayName(kind), StringComparison.Ordinal),
+                    $"The appearance button must play the registered {kind} style in the illustration.");
+                visDisappearancePreview.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(preview.IsVisibilityPreviewActive && preview.ActiveVisibilityPreviewKind == kind
+                    && preview.VisibilityPreviewPlayCount == kindPlays + 2
+                    && preview.VisibilityPreviewState == DockVisibilityAnimationState.AnimatingDisappear
+                    && statusText.Text.Contains("Reverse Appearance", StringComparison.Ordinal),
+                    $"The disappearance button must play the reverse-appearance {kind} timeline in the illustration.");
+                preview.CancelVisibilityAnimationPreview();
+                Check(!preview.IsVisibilityPreviewActive && preview.AreVisibilitySceneLayersRestoredForTesting,
+                    $"Tearing down the {kind} button preview must restore the illustration scene, tray, icons and ambient layer.");
+            }
+            // The implemented Glide effect runs the shared controller on the isolated illustration.
+            visAppearance.SelectedIndex = (int)DockVisibilityAnimationKind.Glide;
+            visDisappearance.SelectedIndex = 0; // Reverse Appearance -> Glide
+            var glidePlays = preview.VisibilityPreviewPlayCount;
+            visAppearancePreview.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(preview.IsVisibilityPreviewActive && preview.ActiveVisibilityPreviewKind == DockVisibilityAnimationKind.Glide
+                && preview.VisibilityPreviewPlayCount == glidePlays + 1
+                && preview.VisibilityPreviewState == DockVisibilityAnimationState.AnimatingAppear
+                && statusText.Text.Contains("Glide", StringComparison.Ordinal),
+                "The appearance preview must play the shared Glide renderer in the illustration.");
+            visDisappearancePreview.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(preview.IsVisibilityPreviewActive && preview.ActiveVisibilityPreviewKind == DockVisibilityAnimationKind.Glide
+                && preview.VisibilityPreviewPlayCount == glidePlays + 2
+                && preview.VisibilityPreviewState == DockVisibilityAnimationState.AnimatingDisappear
+                && statusText.Text.Contains("Reverse Appearance", StringComparison.Ordinal),
+                "The disappearance preview must play the reverse-appearance Glide timeline in the illustration.");
+            // Leaving Dock options tears the preview down and restores the illustration.
+            editor.ShowCategory(SettingsCategory.General);
+            Check(!preview.IsVisibilityPreviewActive && preview.IsPreviewSceneRestored
+                && preview.AreVisibilitySceneLayersRestoredForTesting,
+                "Leaving Dock options must cancel and restore the visibility preview.");
+            editor.ShowCategory(SettingsCategory.DockOptions);
+            // Restore the draft state used by the Apply assertions below.
+            visAppearance.SelectedIndex = (int)DockVisibilityAnimationKind.Cascade;
+            visDisappearance.SelectedIndex = 0;
+            visSpeed.Value = 150;
+            visIntensity.Value = 75;
+            ((Button)editor.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(applications == 2
+                && session.Current.DockAppearanceAnimation == DockVisibilityAnimationKind.Cascade
+                && session.Current.DockDisappearanceAnimation is null
+                && Math.Abs(session.Current.DockVisibilityAnimationSpeedPercent - 150) < 0.0001
+                && Math.Abs(session.Current.DockVisibilityAnimationIntensityPercent - 75) < 0.0001
+                && session.Current.DockRespectReducedMotion,
+                "Apply did not preview Dock visibility animation settings.");
             Check(session.Current.Layout == saved.Layout
                 && session.Current.HorizontalPosition == saved.HorizontalPosition
                 && session.Current.BottomOffset == saved.BottomOffset
@@ -1264,16 +2094,32 @@ internal static class Program
                 && preview.LaunchAnimationSpec.Kind == new UserSettings().DockLaunchAnimation
                 && preview.LaunchAnimationPlayCount == resetPlays + 1 && preview.IsLaunchAnimationActive,
                 "Reset Dock options did not restore and replay the default launch animation.");
+            Check((visAppearance.SelectedItem as ComboBoxItem)?.Tag as string == nameof(DockVisibilityAnimationKind.Unfold)
+                && (visDisappearance.SelectedItem as ComboBoxItem)?.Tag as string == DockVisibilityAnimationSettingsHelper.ReverseAppearanceTag
+                && Math.Abs(visSpeed.Value - UserSettings.DefaultDockVisibilityAnimationSpeedPercent) < 0.0001
+                && Math.Abs(visIntensity.Value - UserSettings.DefaultDockVisibilityAnimationIntensityPercent) < 0.0001
+                && visReduced.IsChecked == true
+                && visSpeedValue.Text == "Normal (100%)" && visIntensityValue.Text == "Medium (100%)"
+                && !preview.IsVisibilityPreviewActive && preview.IsPreviewSceneRestored
+                && statusText.Text.Contains("Visibility animation reset to Unfold / Reverse Appearance", StringComparison.Ordinal),
+                "Reset Dock options did not restore visibility animation defaults.");
+            // A running visibility preview is torn down on unload and leaves the illustration visible.
+            visAppearance.SelectedIndex = (int)DockVisibilityAnimationKind.Glide;
+            visAppearancePreview.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(preview.IsVisibilityPreviewActive,
+                "The visibility preview must restart before the unload check.");
             editor.SettingsWindow_Unloaded(editor, new RoutedEventArgs());
-            Check(!preview.IsLaunchAnimationActive && preview.ActiveLaunchAnimationCount == 0,
-                "Unloading Settings did not cancel the launch animation preview.");
+            Check(!preview.IsLaunchAnimationActive && preview.ActiveLaunchAnimationCount == 0
+                && !preview.IsVisibilityPreviewActive && preview.IsPreviewSceneRestored
+                && preview.AreVisibilitySceneLayersRestoredForTesting,
+                "Unloading Settings did not cancel the launch and visibility animation previews.");
         }
         finally
         {
             editor.Close();
             await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         }
-        Check(applications == 2 && !session.IsPreviewing,
+        Check(applications == 3 && !session.IsPreviewing,
             "Closing the Dock editor did not restore the preview.");
         Check(session.Current.DockIconSize == saved.DockIconSize
             && session.Current.DockHorizontalPosition == saved.DockHorizontalPosition

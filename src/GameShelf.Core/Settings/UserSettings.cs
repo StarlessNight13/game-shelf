@@ -42,6 +42,12 @@ public sealed record UserSettings
     public const double MinimumDockAuroraMorphIntensity = 0.5;
     public const double MaximumDockAuroraMorphIntensity = 1.5;
     public const double DefaultDockAuroraMorphIntensity = 1.0;
+    public const double MinimumDockVisibilityAnimationSpeedPercent = 50;
+    public const double MaximumDockVisibilityAnimationSpeedPercent = 200;
+    public const double DefaultDockVisibilityAnimationSpeedPercent = 100;
+    public const double MinimumDockVisibilityAnimationIntensityPercent = 50;
+    public const double MaximumDockVisibilityAnimationIntensityPercent = 150;
+    public const double DefaultDockVisibilityAnimationIntensityPercent = 100;
     public const string DefaultDockAuroraCustomColor1 = "#FF4D6D";
     public const string DefaultDockAuroraCustomColor2 = "#4D8BFF";
     public const string DefaultDockAuroraCustomColor3 = "#45E0B0";
@@ -112,6 +118,16 @@ public sealed record UserSettings
     public string DockAuroraCustomColor3 { get; init; } = DefaultDockAuroraCustomColor3;
     /// <summary>Liquid Morph deformation amplitude multiplier.</summary>
     public double DockAuroraMorphIntensity { get; init; } = DefaultDockAuroraMorphIntensity;
+    /// <summary>Dock appearance (show) visibility animation; appearance only.</summary>
+    public DockVisibilityAnimationKind DockAppearanceAnimation { get; init; } = DockVisibilityAnimationKind.Unfold;
+    /// <summary>Dock disappearance (hide) visibility animation; null means reverse Appearance.</summary>
+    public DockVisibilityAnimationKind? DockDisappearanceAnimation { get; init; }
+    /// <summary>Visibility animation speed as percent (100 = normal). Applies to Appearance and Disappearance.</summary>
+    public double DockVisibilityAnimationSpeedPercent { get; init; } = DefaultDockVisibilityAnimationSpeedPercent;
+    /// <summary>Visibility animation intensity as percent (100 = medium). Applies to Appearance and Disappearance.</summary>
+    public double DockVisibilityAnimationIntensityPercent { get; init; } = DefaultDockVisibilityAnimationIntensityPercent;
+    /// <summary>When true, Dock visibility animations are suppressed if Windows reduced motion is enabled.</summary>
+    public bool DockRespectReducedMotion { get; init; } = true;
     public bool LaunchAtLogon { get; init; }
     public string[] GameOrder { get; init; } = [];
     public string[] HiddenGames { get; init; } = [];
@@ -140,6 +156,10 @@ public sealed record UserSettings
             || !double.IsFinite(DockAuroraGlowHeight) || DockAuroraGlowHeight is < MinimumDockAuroraGlowHeight or > MaximumDockAuroraGlowHeight
             || !double.IsFinite(DockAuroraMorphIntensity) || DockAuroraMorphIntensity is < MinimumDockAuroraMorphIntensity or > MaximumDockAuroraMorphIntensity
             || !IsHexColor(DockAuroraCustomColor1) || !IsHexColor(DockAuroraCustomColor2) || !IsHexColor(DockAuroraCustomColor3)
+            || !Enum.IsDefined(DockAppearanceAnimation)
+            || (DockDisappearanceAnimation is { } disappearance && !Enum.IsDefined(disappearance))
+            || !double.IsFinite(DockVisibilityAnimationSpeedPercent) || DockVisibilityAnimationSpeedPercent is < MinimumDockVisibilityAnimationSpeedPercent or > MaximumDockVisibilityAnimationSpeedPercent
+            || !double.IsFinite(DockVisibilityAnimationIntensityPercent) || DockVisibilityAnimationIntensityPercent is < MinimumDockVisibilityAnimationIntensityPercent or > MaximumDockVisibilityAnimationIntensityPercent
             || MonitorDevice is { Length: > 128 } || MonitorDevice?.Any(char.IsControl) == true)
             throw new InvalidDataException("Unsupported settings values.");
         if (!Enum.IsDefined(DockBackground) || !IsHexColor(DockBackgroundCustomColor) || !IsHexColor(DockBackgroundCustomTintColor)
