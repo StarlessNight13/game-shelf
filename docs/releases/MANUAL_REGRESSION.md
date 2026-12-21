@@ -860,6 +860,10 @@ Validation: XAML XML parsing, control-reference inspection and `git diff --check
 - [ ] Preview/Save/Cancel, individual/group reset, restart/legacy settings, physical input and desktop host regions after resizing. Hosting background only with verified secondary display.
 
 
+## Dock sizing compilation fix (2026-12-21)
+
+Fixed the four reported CS0103 errors in `DockView.xaml.cs` by importing `GameShelf.App.Presentation.LiquidDock`, where the new height property's `LiquidDockMetrics` type is declared. Imports in the sibling partial-class file do not apply to this file. Source/type-reference inspection and `git diff --check` passed on Linux. Windows restore/Release build and App Dock background checks remain pending because Windows and the .NET SDK are unavailable here. No application launch, desktop interaction or capture performed.
+
 ## Silent in-app updates (2026-12-21)
 
 Implemented: **Update and restart** verifies the staged package again, runs Inno Setup with `/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART`, pins the existing installation directory, writes a sibling `*.install.log` and requests app restart after successful installation. The updater-only installer Run entry now executes in silent mode; ordinary installs retain their optional launch checkbox. A new capability marker prevents older restart-only packages (whose Run entry skips silent mode) from being offered for in-app installation; those releases use manual updating. Old app versions retain visible Setup until upgraded. Standard per-user installation/normal-profile restrictions and settings rollback before exit remain. No automatic checks or unattended update schedule added.

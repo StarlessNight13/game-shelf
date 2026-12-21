@@ -11,6 +11,7 @@ using GameShelf.App.Artwork;
 using GameShelf.App.Presentation;
 using GameShelf.App.Presentation.DockVisibilityAnimations;
 using GameShelf.App.Presentation.LaunchAnimations;
+using GameShelf.App.Presentation.LiquidDock;
 using GameShelfCoreCatalog = GameShelf.Core.Catalog;
 using GameShelf.Core.Settings;
 
