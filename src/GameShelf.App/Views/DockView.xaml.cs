@@ -145,6 +145,28 @@ public sealed partial class DockView : UserControl
 
     public bool CanEditGames { get; set; }
 
+    private double _dockWidth = UserSettings.DefaultDockWidth;
+    public double DockWidth
+    {
+        get => _dockWidth;
+        set
+        {
+            var width = double.IsFinite(value)
+                ? Math.Clamp(value, UserSettings.MinimumDockWidth, UserSettings.MaximumDockWidth)
+                : UserSettings.DefaultDockWidth;
+            if (Math.Abs(width - _dockWidth) < 0.0001) return;
+            _dockWidth = width;
+            UpdateLiquidMetricsAndWindow(resetSimulation: true, refreshStyle: true);
+            RetargetLiquidMotion();
+        }
+    }
+
+    public double DockHeight
+    {
+        get => _iconSize * LiquidDockMetrics.ReferenceStageHeight / LiquidDockMetrics.ReferenceIconSize;
+        set => IconSize = value * LiquidDockMetrics.ReferenceIconSize / LiquidDockMetrics.ReferenceStageHeight;
+    }
+
     /// <summary>Configured base icon size, clamped to the supported 32–64 DIP range.</summary>
     public double IconSize
     {

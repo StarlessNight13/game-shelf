@@ -137,7 +137,8 @@ public partial class SettingsWindow : Window
         if (unsupportedSaved) Status.Text += " Saved layout is a planned mode currently shown as Shelf.";
         Horizontal.Value = current.HorizontalPosition;
         Bottom.Value = current.BottomOffset;
-        DockIconSizeSlider.Value = current.DockIconSize;
+        DockWidthSlider.Value = current.DockWidth;
+        DockHeightSlider.Value = current.DockHeight;
         DockHorizontalPositionSlider.Value = current.DockHorizontalPosition;
         DockBottomOffsetSlider.Value = current.DockBottomOffset;
         DockStyleSelector.SelectedIndex = (int)current.DockStyle;
@@ -219,7 +220,8 @@ public partial class SettingsWindow : Window
             "ItemSize" => Defaults.ShelfItemScale * 100,
             "Horizontal" => Defaults.HorizontalPosition,
             "Bottom" => Defaults.BottomOffset,
-            "DockIconSizeSlider" => Defaults.DockIconSize,
+            "DockWidthSlider" => Defaults.DockWidth,
+            "DockHeightSlider" => Defaults.DockHeight,
             "DockHorizontalPositionSlider" => Defaults.DockHorizontalPosition,
             "DockBottomOffsetSlider" => Defaults.DockBottomOffset,
             "DockBackgroundCustomOpacitySlider" => Defaults.DockBackgroundCustomOpacity,
@@ -261,7 +263,8 @@ public partial class SettingsWindow : Window
                 SelectDockAnchorMode(Defaults.DockAnchorMode);
                 break;
             case "DockPlacement":
-                DockIconSizeSlider.Value = Defaults.DockIconSize;
+                DockWidthSlider.Value = Defaults.DockWidth;
+                DockHeightSlider.Value = Defaults.DockHeight;
                 DockHorizontalPositionSlider.Value = Defaults.DockHorizontalPosition;
                 DockMonitors.SelectedIndex = 0;
                 break;
@@ -316,7 +319,8 @@ public partial class SettingsWindow : Window
 
     private void ResetDock_Click(object sender, RoutedEventArgs e)
     {
-        DockIconSizeSlider.Value = UserSettings.DefaultDockIconSize;
+        DockWidthSlider.Value = UserSettings.DefaultDockWidth;
+        DockHeightSlider.Value = UserSettings.DefaultDockHeight;
         DockHorizontalPositionSlider.Value = UserSettings.DefaultDockHorizontalPosition;
         DockBottomOffsetSlider.Value = UserSettings.DefaultDockBottomOffset;
         DockStyleSelector.SelectedIndex = 0;
@@ -752,7 +756,8 @@ public partial class SettingsWindow : Window
             DesktopMode = Desktop.IsChecked == true,
             AutomaticArtwork = AutomaticArtwork.IsChecked == true,
             Layout = LayoutDock.IsChecked == true ? LayoutMode.Dock : LayoutMode.Shelf,
-            DockIconSize = DockIconSizeSlider.Value,
+            DockWidth = DockWidthSlider.Value,
+            DockHeight = DockHeightSlider.Value,
             DockHorizontalPosition = DockHorizontalPositionSlider.Value,
             DockBottomOffset = DockBottomOffsetSlider.Value,
             DockStyle = DockStyleSelector.SelectedIndex == 1 ? DockStyle.Connected : DockStyle.Separate,

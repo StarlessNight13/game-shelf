@@ -1526,10 +1526,12 @@ internal static class Program
                 && auroraColor2.Text == saved.DockAuroraCustomColor2
                 && auroraColor3.Text == saved.DockAuroraCustomColor3,
                 "Untouched externally stored Dock colors must keep their alpha in the settings fields.");
-            ((Slider)editor.FindName("DockIconSizeSlider")).Value = 52;
+            ((Slider)editor.FindName("DockHeightSlider")).Value = 364;
+            ((Slider)editor.FindName("DockWidthSlider")).Value = 1600;
+            Check(editor.FindName("DockIconSizeSlider") is null, "The retired icon size control must be absent.");
             ((Button)editor.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var untouched = session.Current;
-            Check(applications == 1 && untouched.DockIconSize == 52
+            Check(applications == 1 && untouched.DockHeight == 364 && untouched.DockWidth == 1600
                 && untouched.DockBackgroundCustomColor == saved.DockBackgroundCustomColor
                 && untouched.DockBackgroundCustomTintColor == saved.DockBackgroundCustomTintColor
                 && untouched.DockLaunchAnimationColor == saved.DockLaunchAnimationColor
@@ -1543,7 +1545,7 @@ internal static class Program
             ((Slider)editor.FindName("DockBottomOffsetSlider")).Value = 21;
             ((Button)editor.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var edited = session.Current;
-            Check(applications == 2 && edited.DockIconSize == 52 && edited.DockBottomOffset == 21
+            Check(applications == 2 && edited.DockHeight == 364 && edited.DockWidth == 1600 && edited.DockBottomOffset == 21
                 && edited.DockBackgroundCustomColor == "#AABBCC"
                 && edited.DockLaunchAnimationColor == "#112233"
                 && edited.DockAuroraCustomColor1 == "#DDEEFF"

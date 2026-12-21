@@ -847,3 +847,14 @@ Validation: source/call-site review and `git diff --check` passed on Linux. Wind
 
 - [ ] Windows restore/Release build, App Dock `--background --dock-only` and Settings `--background` for shared animation consumers.
 - [ ] Authorized before/after Windows screenshots/playback: Aurora Liquid Morph preview and real launch show Dock morphing plus only one taskbar Aurora glow, no independent overlapping blobs. Verify overlapping launches, successful completion, failure/cancellation, pause/unload, reduced motion and GPU fallback still restore cleanly.
+
+
+## Dock width and height controls (2026-12-21)
+
+Replaced the icon-size slider with width/height sliders and individual/group resets. Height scales icons/proportions and includes the reserved hover/animation envelope. Width independently sets the viewport up to the monitor work area, removing the fixed reference-stage cap; overflowing libraries scroll. Missing dimensions inherit the legacy icon-size proportions. Preview/Save/Cancel use the new persisted dimensions and reposition the live host on resize. Shelf remains unchanged.
+
+Validation: XAML XML parsing, control-reference inspection and `git diff --check` passed on Linux. Added Core storage/range/migration, Settings draft forwarding and detached Dock sizing regressions. Windows/.NET SDK unavailable, so restore/Release build and Core, Settings `--background`, App `--background --dock-only` checks were not run. Hosting background unavailable (Windows/secondary display unverified). No interactive desktop test or captures performed.
+
+- [ ] Windows restore/Release build; Core, Settings background and App Dock background suites.
+- [ ] Authorized Windows before/after screenshots: width/height, both cover/anchor modes, small/large libraries, scrolling ends, DPI, monitor bounds and hover/animation clearance.
+- [ ] Preview/Save/Cancel, individual/group reset, restart/legacy settings, physical input and desktop host regions after resizing. Hosting background only with verified secondary display.

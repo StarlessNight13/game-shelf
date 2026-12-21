@@ -1221,7 +1221,7 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
     {
         ArgumentNullException.ThrowIfNull(settings);
         Connected = settings.DockStyle == DockStyle.Connected;
-        Update(settings.DockIconSize, settings.DockHorizontalPosition, settings.DockBottomOffset,
+        Update(settings.DockHeight / 7, settings.DockHorizontalPosition, settings.DockBottomOffset,
             DockBackgroundSpec.From(settings), settings.DockShadow, settings.DockShadowOpacity);
     }
 

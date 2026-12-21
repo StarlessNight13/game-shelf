@@ -618,6 +618,10 @@ public partial class MainWindow : Window
 
         if (newLayout == LayoutMode.Dock)
         {
+            if (_previewDock is not null)
+                placementChanged |= _previewDock.DockWidth != settings.DockWidth || _previewDock.DockHeight != settings.DockHeight;
+            if (_desktopDock?.TryGetTarget(out var sizedDock) == true)
+                placementChanged |= sizedDock.DockWidth != settings.DockWidth || sizedDock.DockHeight != settings.DockHeight;
             if (_previewDock is not null) ApplyDockAppearance(_previewDock, settings);
             if (_desktopDock?.TryGetTarget(out var dock) == true) ApplyDockAppearance(dock, settings);
             _runningService?.SetLibrary(_games);
@@ -666,7 +670,8 @@ public partial class MainWindow : Window
         // Reference modes drive the live Liquid Dock appearance. Persisted legacy style,
         // background, tray-shadow and bottom-offset values stay untouched in storage and
         // are still forwarded for compatibility, but no longer control the rendered dock.
-        view.IconSize = settings.DockIconSize;
+        view.DockWidth = settings.DockWidth;
+        view.DockHeight = settings.DockHeight;
         view.AnchorMode = settings.DockAnchorMode;
         view.CoverMode = settings.DockCoverMode;
         view.HorizontalPosition = settings.DockHorizontalPosition;
@@ -1213,7 +1218,8 @@ public partial class MainWindow : Window
         var view = new DockView
         {
             CanEditGames = _settings?.Loaded.CanSave == true,
-            IconSize = Preferences.DockIconSize,
+            DockWidth = Preferences.DockWidth,
+            DockHeight = Preferences.DockHeight,
             AnchorMode = Preferences.DockAnchorMode,
             CoverMode = Preferences.DockCoverMode,
             HorizontalPosition = Preferences.DockHorizontalPosition,
@@ -1262,7 +1268,8 @@ public partial class MainWindow : Window
                 var view = new DockView
                 {
                     CanEditGames = _settings?.Loaded.CanSave == true,
-                    IconSize = Preferences.DockIconSize,
+                    DockWidth = Preferences.DockWidth,
+                    DockHeight = Preferences.DockHeight,
                     AnchorMode = Preferences.DockAnchorMode,
                     CoverMode = Preferences.DockCoverMode,
                     HorizontalPosition = Preferences.DockHorizontalPosition,

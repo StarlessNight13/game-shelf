@@ -126,10 +126,8 @@ public sealed partial class DockView
     private void UpdateLiquidMetricsAndWindow(bool resetSimulation, bool refreshStyle)
     {
         var scale = _iconSize / LiquidDockMetrics.ReferenceIconSize;
-        var desiredWidth = LiquidDockMetrics.ReferenceStageWidth * scale;
+        var desiredWidth = _dockWidth;
         var available = double.IsFinite(_availableWidth) && _availableWidth > 0 ? _availableWidth : desiredWidth;
-        if (double.IsFinite(desiredWidth) && desiredWidth > 0 && desiredWidth > available)
-            scale = Math.Max(LiquidMinimumUsableScale, available / LiquidDockMetrics.ReferenceStageWidth);
         if (!double.IsFinite(scale) || scale <= 0)
             scale = LiquidMinimumUsableScale;
         var effectiveIcon = scale * LiquidDockMetrics.ReferenceIconSize;
@@ -143,10 +141,9 @@ public sealed partial class DockView
         var previousStart = _windowStart;
         var previousCount = _windowCount;
         var previousGameCount = _metricsGameCount;
-        // Never grow past the chosen reference stage width, but once width pressure
-        // would push scale below the readable floor keep that floor and clip/scroll the
-        // viewport horizontally instead of shrinking the whole stage arbitrarily.
-        var stageWidth = Math.Min(LiquidDockMetrics.ReferenceStageWidth * scale, available);
+        // Height determines proportional icon geometry; width independently sets the
+        // scroll viewport without squeezing icons when the library or display changes.
+        var stageWidth = Math.Min(desiredWidth, available);
         if (!double.IsFinite(stageWidth) || stageWidth <= 0)
             stageWidth = Math.Max(1, desiredWidth);
         var metrics = new LiquidDockMetrics

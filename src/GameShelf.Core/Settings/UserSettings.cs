@@ -19,6 +19,12 @@ public sealed record UserSettings
     public const double MinimumDockIconSize = 32;
     public const double MaximumDockIconSize = 64;
     public const double DefaultDockIconSize = 40;
+    public const double DefaultDockWidth = 1040;
+    public const double MinimumDockWidth = 320;
+    public const double MaximumDockWidth = 7680;
+    public const double DefaultDockHeight = 280;
+    public const double MinimumDockHeight = 224;
+    public const double MaximumDockHeight = 448;
     public const double DefaultDockHorizontalPosition = 0.5;
     public const double DefaultDockBottomOffset = 12;
     public const bool DefaultDockShadow = false;
@@ -83,8 +89,14 @@ public sealed record UserSettings
     public BoardWidgetSettings BoardWidgets { get; init; } = new();
     public double BubbleHorizontalPosition { get; init; } = 1;
     public double BubbleVerticalPosition { get; init; } = 0;
-    /// <summary>Dock base icon size in DIPs; spacing and magnification scale from it.</summary>
+    /// <summary>Legacy size retained for loading older settings; no longer exposed in Settings.</summary>
     public double DockIconSize { get; init; } = DefaultDockIconSize;
+    private double? _dockHeight;
+    private double? _dockWidth;
+    /// <summary>Dock motion envelope height in DIPs; icons scale proportionally.</summary>
+    public double DockHeight { get => _dockHeight ?? DockIconSize * 7; init => _dockHeight = value; }
+    /// <summary>Horizontal viewport in DIPs, bounded by the selected work area.</summary>
+    public double DockWidth { get => _dockWidth ?? DefaultDockWidth * DockIconSize / DefaultDockIconSize; init => _dockWidth = value; }
     /// <summary>Dock center across the selected monitor's work area, normalized to 0–1.</summary>
     public double DockHorizontalPosition { get; init; } = DefaultDockHorizontalPosition;
     /// <summary>Distance in DIPs between the dock and the selected work area's bottom edge.</summary>
@@ -149,6 +161,8 @@ public sealed record UserSettings
             || !double.IsFinite(BubbleHorizontalPosition) || BubbleHorizontalPosition is < 0 or > 1
             || !double.IsFinite(BubbleVerticalPosition) || BubbleVerticalPosition is < 0 or > 1
             || !double.IsFinite(DockIconSize) || DockIconSize is < MinimumDockIconSize or > MaximumDockIconSize
+            || !double.IsFinite(DockWidth) || DockWidth is < MinimumDockWidth or > MaximumDockWidth
+            || !double.IsFinite(DockHeight) || DockHeight is < MinimumDockHeight or > MaximumDockHeight
             || !double.IsFinite(DockHorizontalPosition) || DockHorizontalPosition is < 0 or > 1
             || !double.IsFinite(DockBottomOffset) || DockBottomOffset is < 0 or > MaximumDockBottomOffset
             || !double.IsFinite(DockShadowOpacity) || DockShadowOpacity is < MinimumDockShadowOpacity or > MaximumDockShadowOpacity

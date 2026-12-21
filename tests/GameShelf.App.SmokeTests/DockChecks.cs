@@ -579,24 +579,24 @@ internal static class DockChecks
             "The default 1040/40 Dock reference stage must remain exact.");
         reference.AvailableWidth = 1600;
         Require(reference.LiquidMetrics.StageWidth == 1040 && reference.LiquidMetrics.Scale == 1.0,
-            "A wider viewport must not grow the chosen reference stage beyond 1040.");
-        reference.AvailableWidth = 1040;
-        reference.IconSize = 32;
+            "A wider display must preserve the configured Dock width.");
+        reference.DockHeight = 224;
         Require(reference.LiquidMetrics.Scale == 0.8
-            && Math.Abs(reference.LiquidMetrics.StageWidth - 832) < 0.01
-            && Math.Abs(reference.LiquidMetrics.StageHeight - 224) < 0.01,
-            "Icon size 32 at the reference width must retain its normal 832x224 stage.");
+            && reference.LiquidMetrics.StageWidth == 1040
+            && reference.LiquidMetrics.StageHeight == 224,
+            "Changing height must scale icons without changing the viewport width.");
+        reference.DockWidth = 1664;
         reference.AvailableWidth = 1664;
-        reference.IconSize = 64;
+        reference.DockHeight = 448;
         Require(reference.LiquidMetrics.Scale == 1.6
-            && Math.Abs(reference.LiquidMetrics.StageWidth - 1664) < 0.01
-            && Math.Abs(reference.LiquidMetrics.StageHeight - 448) < 0.01,
-            "Icon size 64 with a matching viewport must retain its normal 1664x448 stage.");
+            && reference.LiquidMetrics.StageWidth == 1664
+            && reference.LiquidMetrics.StageHeight == 448,
+            "Explicit width and height must independently size the Dock.");
         reference.AvailableWidth = 1040;
-        Require(reference.LiquidMetrics.Scale == 1.0
-            && Math.Abs(reference.LiquidMetrics.StageWidth - 1040) < 0.01
-            && Math.Abs(reference.LiquidMetrics.StageHeight - 280) < 0.01,
-            "Icon size 64 under the 1040 width cap must keep the previous fitted result.");
+        Require(reference.LiquidMetrics.Scale == 1.6
+            && reference.LiquidMetrics.StageWidth == 1040
+            && reference.LiquidMetrics.StageHeight == 448,
+            "The monitor width cap must preserve height and icon proportions.");
 
         var smallLibrary = Enumerable.Range(0, 8)
             .Select(i => new GameEntry($"resp-small-{i}", $"Small {i}", "Fixture", "#384F63"))
@@ -752,6 +752,15 @@ internal static class DockChecks
 
     private static void CheckLiquidViewportRegressions()
     {
+        var sized = new DockView { AvailableWidth = 1920, DockWidth = 1600, DockHeight = 350 };
+        Require(sized.LiquidMetrics.StageWidth == 1600 && sized.LiquidMetrics.StageHeight == 350
+            && sized.LiquidMetrics.IconSize == 50, "Dock height must scale icons while width sets the viewport.");
+        sized.DockWidth = 1800;
+        Require(sized.LiquidMetrics.StageWidth == 1800 && sized.LiquidMetrics.IconSize == 50,
+            "Widening the Dock must show more space without resizing icons.");
+        sized.AvailableWidth = 800;
+        Require(sized.LiquidMetrics.StageWidth == 800 && sized.LiquidMetrics.IconSize == 50,
+            "The monitor must bound width without changing the configured height/icon scale.");
         const int count = 1050;
         var games = Enumerable.Range(0, count)
             .Select(i => new GameEntry($"lib-{i:0000}", $"Library {i}", "Fixture",
