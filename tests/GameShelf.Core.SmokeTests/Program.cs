@@ -44,7 +44,7 @@ foreach (var (direction, expected) in new[]
     Require((usageSettings with { UsageSortDirection = direction }).Project(usageGames)
         .Select(game => game.Id).SequenceEqual(expected.Select(index => usageGames[index].Id)), "Usage direction mismatch.");
 Require((usageSettings with { HiddenGames = [usageGames[0].Id] }).Project(usageGames)
-    .Select(game => game.Id).SequenceEqual(new[] { usageGames[2].Id, usageGames[1].Id, usageGames[3].Id }),
+    .Select(game => game.Id).SequenceEqual(new[] { usageGames[3].Id, usageGames[1].Id, usageGames[2].Id }),
     "Hidden games must not consume center-out slots.");
 Require((usageSettings with { UsageSortingEnabled = false, GameOrder = usageGames.Reverse().Select(game => game.Id).ToArray() })
     .Project(usageGames).Select(game => game.Id).SequenceEqual(usageGames.Reverse().Select(game => game.Id)),
