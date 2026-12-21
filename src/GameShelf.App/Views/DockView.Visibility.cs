@@ -285,17 +285,8 @@ public sealed partial class DockView
             if (w > 0 && h > 0) Add(new Rect(left, top, w, h));
         }
 
-        AddCanvasElement(Tray);
-
-        // Use the motion snapshot's untransformed Surface-local faces directly instead of
-        // TransformToAncestor(this), which would include DockVisibilityHost's own RenderTransform.
-        var faces = _renderedFaces.Count > 0 ? _renderedFaces : _targetFaces;
-        for (var i = 0; i < faces.Count; i++)
-        {
-            var face = faces[i];
-            if (face.Size > 0)
-                Add(new Rect(face.Left + _originX, face.Top, face.Size, face.Size));
-        }
+        if (GetLiquidDockBounds() is { } dockBounds)
+            Add(dockBounds);
 
         AddCanvasElement(TitleHost);
         AddCanvasElement(PreviousButton);
@@ -352,17 +343,32 @@ public sealed partial class DockView
         return _visibilityItemHostsCache;
     }
 
-    private bool ShouldSuppressTraySheen()
+    private Geometry? GetTraySheenGeometry()
     {
-        if (_highContrast) return true;
-        if (_backgroundSpec.Kind == DockBackgroundKind.Transparent) return true;
-        return TraySurface.Background switch
+        var snapshot = LiquidRenderer.Snapshot;
+        if (snapshot?.Contour is not { } contour || LiquidRenderer.RenderSize.Width <= 0
+            || LiquidRenderer.RenderSize.Height <= 0) return null;
+        var geometry = GameShelf.App.Presentation.LiquidDock.LiquidDockGeometryBuilder
+            .BuildClosedSilhouetteGeometry(contour);
+        if (geometry is null || contour.StageWidth <= 0 || contour.StageHeight <= 0) return null;
+        // Match the renderer's stage-to-DIP mapping, then its placement inside the tray host.
+        var placement = LiquidRenderer.TransformToAncestor(TrayVisibilityHost);
+        var origin = placement.Transform(new Point(0, 0));
+        var x = placement.Transform(new Point(1, 0));
+        var y = placement.Transform(new Point(0, 1));
+        var result = geometry.Clone();
+        result.Transform = new TransformGroup { Children =
         {
-            null => true,
-            SolidColorBrush solid => solid.Color.A == 0 || solid.Opacity <= 0.005,
-            var brush => brush.Opacity <= 0.005
-        };
+            new ScaleTransform(LiquidRenderer.RenderSize.Width / contour.StageWidth,
+                LiquidRenderer.RenderSize.Height / contour.StageHeight),
+            new MatrixTransform(new Matrix(x.X - origin.X, x.Y - origin.Y,
+                y.X - origin.X, y.Y - origin.Y, origin.X, origin.Y))
+        }};
+        result.Freeze();
+        return result;
     }
+
+    private bool ShouldSuppressTraySheen() => _highContrast || LiquidRenderer.Snapshot is null;
 
     private bool ReducedMotionEnabledBySettings()
         => _visibilityAnimation.RespectReducedMotion && !SystemParameters.ClientAreaAnimation;

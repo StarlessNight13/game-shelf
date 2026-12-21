@@ -158,7 +158,13 @@ internal static class Program
         File.Delete(selectionPath);
         await cache.SaveAsync(id, ArtworkFace.Cover, bytes, ArtworkFit.CenterCrop);
         var facePath = Directory.GetFiles(root, "*.image", SearchOption.AllDirectories).Single();
+        var validInspection = await cache.InspectAsync(id);
+        Check(validInspection is { HasCover: true, HasSpine: true, SpineMatchesCover: true, SpineIsDerived: true, HasError: false },
+            "InspectAsync failed to report valid cached cover and derived spine.");
         File.WriteAllBytes(facePath, [1, 2, 3]);
+        var brokenInspection = await cache.InspectAsync(id);
+        Check(brokenInspection is { HasCover: false, HasError: true },
+            "InspectAsync failed to detect a tampered blob.");
         Check((await cache.LoadAsync(id)) is { Cover: null, HasError: true }, "Broken cache must use fallback.");
         await ExpectAsync<InvalidDataException>(() => Task.Run(() => ArtworkImage.Decode(CreateImage(5000, 1, 1))));
         await ExpectAsync<InvalidDataException>(() => Task.Run(() => ArtworkImage.Decode([137, 80, 78, 71, 13, 10, 26, 10, 0])));

@@ -54,9 +54,10 @@ internal sealed record ExplorerDesktopSurface(nint Root, nint IconView, nint Ico
         foreach (AutomationElement icon in icons)
         {
             var rect = icon.Current.BoundingRectangle;
-            if (!icon.Current.IsOffscreen && (rect.IsEmpty || rect.Width <= 0 || rect.Height <= 0))
+            var invalid = rect.IsEmpty || rect.Width <= 0 || rect.Height <= 0;
+            if (invalid && !icon.Current.IsOffscreen)
                 throw new InvalidOperationException("A visible desktop icon's position is unavailable.");
-            if (!rect.IsEmpty && rect.Width > 0 && rect.Height > 0)
+            if (!invalid)
             {
                 rect.Inflate(4, 4);
                 bounds.Add(rect);

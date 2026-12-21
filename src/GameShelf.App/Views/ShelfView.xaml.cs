@@ -49,17 +49,21 @@ public partial class ShelfView : UserControl
     {
         InitializeComponent();
         UpdateGeometry();
-        LayoutUpdated += UpdateNoResultsArea;
         SizeChanged += InteractiveVisual_SizeChanged;
         ShelfRow.SizeChanged += InteractiveVisual_SizeChanged;
         MenuPresenter.SizeChanged += InteractiveVisual_SizeChanged;
-        Viewport.ScrollChanged += (_, _) => InvalidateInteractiveBounds();
+        Viewport.ScrollChanged += (_, _) =>
+        {
+            UpdateNoResultsArea();
+            InvalidateInteractiveBounds();
+        };
         Cases.ItemContainerGenerator.ItemsChanged += (_, _) => InvalidateInteractiveVisuals();
         Cases.ItemContainerGenerator.StatusChanged += (_, _) => InvalidateInteractiveVisuals();
         Loaded += (_, _) =>
         {
             ViewportTemplateDescriptor.AddValueChanged(Viewport, ViewportTemplate_Changed);
             InvalidateInteractiveVisuals();
+            if (NoResults.Visibility == Visibility.Visible) UpdateNoResultsArea();
         };
         Unloaded += (_, _) =>
         {
@@ -77,6 +81,7 @@ public partial class ShelfView : UserControl
     public void SetNoResults(bool visible)
     {
         NoResults.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (visible) UpdateNoResultsArea();
         InvalidateInteractiveBounds();
     }
     private void ClearFilters_Click(object sender, RoutedEventArgs e) => ClearFiltersRequested?.Invoke(this, EventArgs.Empty);
@@ -140,8 +145,7 @@ public partial class ShelfView : UserControl
         {
             _launchStates[gameId] = state;
             _pinnedLaunchId = gameId;
-            foreach (var item in Cases.Items.Cast<GameCasePresentation>())
-                if (item.Game.Id == gameId) item.LaunchState = state;
+            if (_presentations.TryGetValue(gameId, out var item)) item.LaunchState = state;
             CancelFeedbackTimer(gameId);
             if (state != CaseLaunchState.Launching) ScheduleFeedbackClear(gameId);
         }
@@ -174,8 +178,7 @@ public partial class ShelfView : UserControl
         if (_pinnedLaunchId == gameId)
             _pinnedLaunchId = _launchStates.FirstOrDefault(pair => pair.Value == CaseLaunchState.Launching).Key
                 ?? _launchStates.Keys.FirstOrDefault();
-        foreach (var item in Cases.Items.Cast<GameCasePresentation>())
-            if (item.Game.Id == gameId) item.LaunchState = CaseLaunchState.None;
+        if (_presentations.TryGetValue(gameId, out var item)) item.LaunchState = CaseLaunchState.None;
     }
 
     private void PruneLaunchFeedback(IReadOnlyList<GameEntry> games)
@@ -198,7 +201,7 @@ public partial class ShelfView : UserControl
         _feedbackTimers.Clear();
         _launchStates.Clear();
         _pinnedLaunchId = null;
-        foreach (var item in Cases.Items.Cast<GameCasePresentation>()) item.LaunchState = CaseLaunchState.None;
+        foreach (var item in _presentations.Values) item.LaunchState = CaseLaunchState.None;
         _lastPointer = null;
         if (reconcile) ReconcilePointer();
     }
@@ -207,7 +210,9 @@ public partial class ShelfView : UserControl
     {
         var shelf = (ShelfView)sender;
         var scale = (double)e.NewValue;
-        shelf.ShelfRow.LayoutTransform = new ScaleTransform(scale, scale);
+        var transform = new ScaleTransform(scale, scale);
+        transform.Freeze();
+        shelf.ShelfRow.LayoutTransform = transform;
         shelf.UpdateGeometry();
         shelf.InvalidateInteractiveBounds();
     }
@@ -235,6 +240,7 @@ public partial class ShelfView : UserControl
         MenuPresenter.Width = board is null ? double.NaN : BoardWidth(_unfilteredVisibleCount ?? Cases.Items.Count, board);
         // Keep the case headroom, viewport padding and scrollbar usable at every item and board size.
         Height = (ShelfMetrics.RowHeight + boardHeight) * ItemScale + ShelfMetrics.ViewHeight - ShelfMetrics.RowHeight;
+        UpdateNoResultsArea();
         var size = new Size(PreferredWidth, Height);
         if (size == _notifiedPreferredSize) return;
         _notifiedPreferredSize = size;
@@ -300,9 +306,10 @@ public partial class ShelfView : UserControl
         return bounds;
     }
 
-    private void UpdateNoResultsArea(object? sender, EventArgs e)
+    private void UpdateNoResultsArea()
     {
-        var presenter = FindDescendant<ScrollContentPresenter>(Viewport);
+        if (NoResults.Visibility != Visibility.Visible) return;
+        var presenter = _interactiveViewport ?? FindDescendant<ScrollContentPresenter>(Viewport);
         if (presenter is null || MenuPresenter.RenderSize.Height <= 0) return;
         var viewport = presenter.TransformToAncestor(this).TransformBounds(new Rect(presenter.RenderSize));
         var board = MenuPresenter.TransformToAncestor(this).TransformBounds(new Rect(MenuPresenter.RenderSize));
@@ -320,7 +327,11 @@ public partial class ShelfView : UserControl
 
     private void InvalidateInteractiveBounds() => InteractiveBoundsInvalidated?.Invoke(this, EventArgs.Empty);
 
-    private void InteractiveVisual_SizeChanged(object sender, SizeChangedEventArgs e) => InvalidateInteractiveBounds();
+    private void InteractiveVisual_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (NoResults.Visibility == Visibility.Visible) UpdateNoResultsArea();
+        InvalidateInteractiveBounds();
+    }
     private void InteractiveVisual_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) => InvalidateInteractiveBounds();
     private void ViewportTemplate_Changed(object? sender, EventArgs e) => InvalidateInteractiveVisuals();
     private void InteractiveVisual_Unloaded(object sender, RoutedEventArgs e)
@@ -514,10 +525,17 @@ public partial class ShelfView : UserControl
             Cases.TranslatePoint(new Point(Cases.ActualWidth, Cases.ActualHeight), this));
         rowBounds.Inflate(2, 0);
         if (!rowBounds.Contains(pointer)) return null;
+        if (_activeCase is { IsVisible: true } activeCase)
+        {
+            var activeBounds = activeCase.TransformToAncestor(this).TransformBounds(new Rect(activeCase.RenderSize));
+            activeBounds.Inflate(2, 0);
+            if (activeBounds.Contains(pointer)) return activeCase;
+        }
         // Share the invalidated identity cache used by native bounds. Always read
         // current transforms: width animation, centering and scrolling move seams.
         foreach (var gameCase in _interactiveCases)
         {
+            if (ReferenceEquals(gameCase, _activeCase)) continue;
             var bounds = gameCase.TransformToAncestor(this).TransformBounds(new Rect(gameCase.RenderSize));
             bounds.Inflate(2, 0);
             if (bounds.Contains(pointer)) return gameCase;
@@ -551,8 +569,8 @@ public partial class ShelfView : UserControl
     {
         if (!IsSuspended && _pinnedLaunchId is not null && _launchStates.ContainsKey(_pinnedLaunchId))
         {
-            var item = Cases.Items.Cast<GameCasePresentation>().FirstOrDefault(item => item.Game.Id == _pinnedLaunchId);
-            if (item is not null) gameCase = FindDescendantCase(Cases.ItemContainerGenerator.ContainerFromItem(item));
+            if (_presentations.TryGetValue(_pinnedLaunchId, out var item))
+                gameCase = FindDescendantCase(Cases.ItemContainerGenerator.ContainerFromItem(item));
         }
         if (IsSuspended) return;
         if (ReferenceEquals(_activeCase, gameCase)) return;
@@ -599,7 +617,7 @@ public partial class ShelfView : UserControl
         Add("Artwork…", () => Request(GameAction.Artwork));
         Add("Toggle favorite", () => Request(GameAction.ToggleFavorite), CanEditGames);
         menu.Items.Add(new Separator());
-        var index = Cases.Items.Cast<GameCasePresentation>().ToList().FindIndex(item => item.Game.Id == game.Id);
+        var index = _presentations.TryGetValue(game.Id, out var pres) ? Cases.Items.IndexOf(pres) : -1;
         Add("Move left", () => Request(GameAction.MoveLeft), CanEditGames && !IsFilterActive && index > 0);
         Add("Move right", () => Request(GameAction.MoveRight), CanEditGames && !IsFilterActive && index < Cases.Items.Count - 1);
         menu.Items.Add(new Separator());
@@ -609,6 +627,7 @@ public partial class ShelfView : UserControl
         HwndSource? menuHost = null;
         menu.Closed += (_, _) =>
         {
+            if (ReferenceEquals(gameCase.ContextMenu, menu)) gameCase.ContextMenu = null;
             ReleaseDesktopMenuForeground(menuHost, deferDispose: true);
             if (!ReferenceEquals(_actions, menu)) return;
             _outsideClick?.Dispose();

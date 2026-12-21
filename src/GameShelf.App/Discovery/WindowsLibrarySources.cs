@@ -18,10 +18,38 @@ public static class WindowsLibrarySources
     {
         var separator = gameId.IndexOf(':');
         if (separator < 1) return null;
-        var source = Source(gameId[..separator], manual, steamRoots, epicManifests);
+        var sourceId = gameId[..separator];
+        var identity = gameId[(separator + 1)..];
+        if (sourceId == "steam")
+        {
+            var roots = steamRoots is { Count: > 0 } ? steamRoots : SteamRoots();
+            return await new SteamLibrarySource(roots).FindByAppIdAsync(identity, cancellationToken).ConfigureAwait(false);
+        }
+        if (sourceId == "xbox")
+        {
+            var bang = identity.IndexOf('!');
+            if (bang > 0)
+            {
+                var family = identity[..bang];
+                var packages = WindowsStorePackageReader.TryReadByFamilyName(family);
+                if (packages is not null)
+                {
+                    var targeted = await new GameLibraryCatalog([new XboxLibrarySource(new StaticPackageReader(packages))])
+                        .RefreshAsync(cancellationToken).ConfigureAwait(false);
+                    return targeted.Games.FirstOrDefault(game => game.Id == gameId);
+                }
+            }
+        }
+        var source = Source(sourceId, manual, steamRoots, epicManifests);
         if (source is null) return null;
         var snapshot = await new GameLibraryCatalog([source]).RefreshAsync(cancellationToken).ConfigureAwait(false);
         return snapshot.Games.FirstOrDefault(game => game.Id == gameId);
+    }
+
+    private sealed class StaticPackageReader(IReadOnlyList<InstalledPackage> packages) : IInstalledPackageReader
+    {
+        public Task<IReadOnlyList<InstalledPackage>> ReadAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(packages);
     }
 
     private static IGameLibrarySource? Source(string id, ManualGameLibrarySource manual,

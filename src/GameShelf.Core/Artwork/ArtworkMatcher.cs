@@ -9,11 +9,20 @@ public static partial class ArtworkMatcher
     public static ArtworkGame? Match(string title, IReadOnlyList<ArtworkGame> games)
     {
         var normalized = Normalize(title);
-        var unique = games.DistinctBy(game => game.Id).ToArray();
-        var exact = unique.Where(game => Normalize(game.Name) == normalized).ToArray();
-        if (exact.Length != 0) return exact.Length == 1 ? exact[0] : null;
-        var ranked = unique.Where(game => Distinctions(Normalize(game.Name)) == Distinctions(normalized))
-            .Select(game => (Game: game, Score: Similarity(normalized, Normalize(game.Name))))
+        var unique = games.DistinctBy(game => game.Id)
+            .Select(game => (Game: game, Normalized: Normalize(game.Name))).ToArray();
+        ArtworkGame? exactMatch = null;
+        var exactCount = 0;
+        for (var i = 0; i < unique.Length; i++)
+        {
+            if (unique[i].Normalized != normalized) continue;
+            exactMatch = unique[i].Game;
+            if (++exactCount > 1) return null;
+        }
+        if (exactCount == 1) return exactMatch;
+        var targetDistinctions = Distinctions(normalized);
+        var ranked = unique.Where(item => Distinctions(item.Normalized) == targetDistinctions)
+            .Select(item => (Game: item.Game, Score: Similarity(normalized, item.Normalized)))
             .OrderByDescending(item => item.Score).ThenBy(item => item.Game.Id).ToArray();
         return ranked.Length > 0 && ranked[0].Score >= 0.92
             && (ranked.Length == 1 || ranked[0].Score - ranked[1].Score >= 0.10) ? ranked[0].Game : null;
@@ -38,13 +47,16 @@ public static partial class ArtworkMatcher
     private static double Similarity(string a, string b)
     {
         if (a.Length == 0 || b.Length == 0) return 0;
-        var previous = Enumerable.Range(0, b.Length + 1).ToArray();
+        var previous = new int[b.Length + 1];
+        var current = new int[b.Length + 1];
+        for (var j = 0; j <= b.Length; j++) previous[j] = j;
         for (var i = 1; i <= a.Length; i++)
         {
-            var current = new int[b.Length + 1]; current[0] = i;
-            for (var j = 1; j <= b.Length; j++) current[j] = Math.Min(Math.Min(current[j - 1] + 1, previous[j] + 1),
-                previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
-            previous = current;
+            current[0] = i;
+            for (var j = 1; j <= b.Length; j++)
+                current[j] = Math.Min(Math.Min(current[j - 1] + 1, previous[j] + 1),
+                    previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+            (previous, current) = (current, previous);
         }
         return 1 - (double)previous[b.Length] / Math.Max(a.Length, b.Length);
     }

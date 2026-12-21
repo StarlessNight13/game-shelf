@@ -33,8 +33,8 @@
     </Style>
     <Style TargetType="settings:SettingsPage">
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="settings:SettingsPage">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0">
-          <StackPanel Margin="0,0,0,32"><TextBlock x:Name="PageHeading" Text="{TemplateBinding Header}" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,20"/>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="12">
+          <StackPanel><TextBlock x:Name="PageHeading" Text="{TemplateBinding Header}" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,20"/>
             <ContentPresenter ContentSource="Content"/>
           </StackPanel>
         </ScrollViewer>
@@ -42,6 +42,12 @@
           <Trigger Property="Header" Value="{x:Null}"><Setter TargetName="PageHeading" Property="Visibility" Value="Collapsed"/></Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="SectionHeading" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="18"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Margin" Value="0,24,0,10"/>
+      <Setter Property="AutomationProperties.HeadingLevel" Value="Level2"/>
     </Style>
     <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Padding" Value="12,6"/></Style>
     <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}"><Setter Property="Margin" Value="0,0,0,12"/></Style>
@@ -54,7 +60,7 @@
       <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
   </Window.Resources>
-  <Grid Margin="20">
+  <Grid Margin="8">
     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition Width="192"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -72,8 +78,9 @@
             <CheckBox x:Name="Desktop" Content="Open on the desktop"/>
             <TextBlock Text="The shelf lives behind application windows. Fullscreen applications suspend the widget and automatic artwork requests. Turn this off to use the diagnostic preview window." TextWrapping="Wrap" Margin="0,0,0,20" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
             <CheckBox x:Name="Startup" Content="Launch at Windows logon"/>
-            <TextBlock Text="Apply previews changes while this dialog stays open. Save keeps them; Cancel or closing restores the previous settings." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Text="Preview shows changes while this dialog stays open. Save keeps them; Cancel or closing restores the previous settings." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
             <Separator Margin="0,20,0,16"/>
+            <Button x:Name="ResetGeneralOptions" Content="Reset General options" Tag="General" Click="ResetOptions_Click" HorizontalAlignment="Left" Margin="0,8,0,12" AutomationProperties.Name="Reset General options to defaults"/>
             <TextBlock Text="Updates" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
             <TextBlock x:Name="UpdateVersion" Margin="0,0,0,8"/>
             <TextBlock Text="Check and download updates only when you choose. Downloads are unsigned." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8"/>
@@ -89,22 +96,9 @@
           </StackPanel>
         </settings:SettingsPage>
         <Grid x:Name="ShelfOptionsPane" Visibility="Collapsed">
-          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
           <TextBlock Text="Shelf options" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,12"/>
-          <Expander Grid.Row="1" Header="Shelf preview" IsExpanded="True" HorizontalContentAlignment="Stretch" Margin="0,0,0,12">
-            <Border x:Name="ShelfPreviewBorder" Padding="12" Background="#16181B" Margin="0,4,0,0" AutomationProperties.Name="Shelf preview">
-              <StackPanel>
-                <ComboBox x:Name="ShelfPreviewMode" SelectedIndex="0" AutomationProperties.Name="Shelf preview state"
-                          SelectionChanged="ShelfPreviewMode_Changed" HorizontalAlignment="Left" MinWidth="128" Margin="0,0,0,8">
-                  <ComboBoxItem Content="Idle"/><ComboBoxItem Content="Expanded"/><ComboBoxItem Content="Menu"/>
-                </ComboBox>
-                <Viewbox MaxHeight="205" HorizontalAlignment="Center" StretchDirection="DownOnly">
-                  <settings:BoardShelfPreview x:Name="ShelfPreview" Width="440" IsHitTestVisible="False" KeyboardNavigation.TabNavigation="None"/>
-                </Viewbox>
-              </StackPanel>
-            </Border>
-          </Expander>
-        <settings:SettingsPage Grid.Row="2" x:Name="ShelfLayoutPage">
+        <settings:SettingsPage Grid.Row="1" x:Name="ShelfLayoutPage">
           <StackPanel>
             <TextBlock Text="Display" Margin="0,0,0,6"/>
             <ComboBox x:Name="Monitors" AutomationProperties.Name="Preferred monitor" SelectionChanged="Monitors_Changed" Margin="0,0,0,20"/>
@@ -112,13 +106,22 @@
               <TextBlock Text="Item size" VerticalAlignment="Center"/>
               <TextBlock Text="{Binding ElementName=ItemSize, Path=Value, StringFormat={}{0:0}%}" HorizontalAlignment="Right"/>
             </DockPanel>
-            <Slider x:Name="ItemSize" Minimum="50" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" Value="100" AutomationProperties.Name="Shelf item size" Margin="0,8,0,8" ValueChanged="ItemSize_Changed"/>
-            <Button Content="Reset size to 100%" Click="ResetItemSize_Click" HorizontalAlignment="Left" Margin="0,0,0,8"/>
-            <TextBlock Text="Scales the spines and covers. Apply to preview on the desktop or Save to keep the change." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,20"/>
+            <DockPanel LastChildFill="True">
+              <Button x:Name="ResetItemSize" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=ItemSize}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset shelf item size to default" AutomationProperties.Name="Reset shelf item size"/>
+              <Slider x:Name="ItemSize" Minimum="50" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" Value="100" AutomationProperties.Name="Shelf item size" Margin="0,8,0,8"/>
+            </DockPanel>
+            <TextBlock Text="Scales the spines and covers. Choose Preview to see changes on the desktop or Save to keep the change." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,20"/>
             <TextBlock Text="Horizontal position (left to right)"/>
-            <Slider x:Name="Horizontal" Minimum="0" Maximum="1" TickFrequency="0.1" AutomationProperties.Name="Horizontal position" Margin="0,8,0,20"/>
+            <DockPanel LastChildFill="True">
+              <Button x:Name="ResetHorizontal" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=Horizontal}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset horizontal position to default" AutomationProperties.Name="Reset horizontal position"/>
+              <Slider x:Name="Horizontal" Minimum="0" Maximum="1" TickFrequency="0.1" AutomationProperties.Name="Horizontal position" Margin="0,8,0,20"/>
+            </DockPanel>
             <TextBlock Text="Distance above the taskbar work area (0–200)"/>
-            <Slider x:Name="Bottom" Minimum="0" Maximum="200" TickFrequency="10" AutomationProperties.Name="Bottom offset" Margin="0,8,0,20"/>
+            <DockPanel LastChildFill="True">
+              <Button x:Name="ResetBottom" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=Bottom}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset bottom offset to default" AutomationProperties.Name="Reset bottom offset"/>
+              <Slider x:Name="Bottom" Minimum="0" Maximum="200" TickFrequency="10" AutomationProperties.Name="Bottom offset" Margin="0,8,0,20"/>
+            </DockPanel>
+            <Button x:Name="ResetShelfOptions" Content="Reset Shelf options" Tag="Shelf" Click="ResetOptions_Click" HorizontalAlignment="Left" Margin="0,8,0,12" AutomationProperties.Name="Reset Shelf options to defaults"/>
             <TextBlock Text="The physical DVD shelf uses the horizontal reference layout." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
           </StackPanel>
         </settings:SettingsPage>
@@ -127,8 +130,40 @@
           <StackPanel>
             <TextBlock Text="Display" Margin="0,0,0,6"/>
             <ComboBox x:Name="DockMonitors" MinHeight="32" AutomationProperties.Name="Preferred monitor" SelectionChanged="Monitors_Changed" Margin="0,0,0,20"/>
-            <TextBlock Text="Adjust the Dock size and position on your selected monitor." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
-            <TextBlock Text="Dock Style"/>
+            <TextBlock Text="Choose the Dock appearance, size and position. Use Preview to see unsaved changes on your desktop." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
+            <TextBlock Text="Dock appearance" Style="{StaticResource SectionHeading}"/>
+            <TextBlock Text="Covers" Margin="0,0,0,4"/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+              <RadioButton x:Name="DockCoverModeLiquidBleed" GroupName="DockCoverMode" Content="Liquid Bleed" IsChecked="True" Margin="0,4,16,4" Checked="DockLiquidMode_Checked" AutomationProperties.Name="Cover mode Liquid Bleed"/>
+              <RadioButton x:Name="DockCoverModeCircles" GroupName="DockCoverMode" Content="Circles" Margin="0,4,16,4" Checked="DockLiquidMode_Checked" AutomationProperties.Name="Cover mode Circles"/>
+            </StackPanel>
+            <TextBlock Text="Anchor" Margin="0,0,0,4"/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+              <RadioButton x:Name="DockAnchorModeFloating" GroupName="DockAnchorMode" Content="Floating" Margin="0,4,16,4" Checked="DockLiquidMode_Checked" AutomationProperties.Name="Anchor mode Floating"/>
+              <RadioButton x:Name="DockAnchorModeEdgeConnected" GroupName="DockAnchorMode" Content="Edge-Connected" IsChecked="True" Margin="0,4,16,4" Checked="DockLiquidMode_Checked" AutomationProperties.Name="Anchor mode Edge-Connected"/>
+
+            </StackPanel>
+            <TextBlock Text="Edge-connected sits flush with the selected work-area edge. Floating leaves a gap above it." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
+            <Button x:Name="ResetDockAppearanceOptions" Content="Reset Dock appearance" Tag="DockAppearance" Click="ResetOptions_Click" HorizontalAlignment="Left" Margin="0,8,0,12" AutomationProperties.Name="Reset Dock appearance to defaults"/>
+            <TextBlock Text="Size and position" Style="{StaticResource SectionHeading}"/>
+            <TextBlock Text="Dock icon size"/>
+            <DockPanel LastChildFill="True">
+              <Button x:Name="ResetDockIconSizeSlider" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=DockIconSizeSlider}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset dock icon size to default" AutomationProperties.Name="Reset dock icon size"/>
+              <Slider x:Name="DockIconSizeSlider" Minimum="32" Maximum="64" TickFrequency="1" IsSnapToTickEnabled="True" Value="40"
+                    AutomationProperties.Name="Dock icon size" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
+            </DockPanel>
+            <TextBlock Text="{Binding ElementName=DockIconSizeSlider, Path=Value, StringFormat={}{0:0} DIP}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Text="Horizontal position (left to right)" Margin="0,12,0,0"/>
+            <DockPanel LastChildFill="True">
+              <Button x:Name="ResetDockHorizontalPositionSlider" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=DockHorizontalPositionSlider}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset dock horizontal position to default" AutomationProperties.Name="Reset dock horizontal position"/>
+              <Slider x:Name="DockHorizontalPositionSlider" Minimum="0" Maximum="1" TickFrequency="0.05" Value="0.5"
+                    AutomationProperties.Name="Dock horizontal position" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
+            </DockPanel>
+            <TextBlock Text="{Binding ElementName=DockHorizontalPositionSlider, Path=Value, StringFormat={}{0:P0}}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <Button x:Name="ResetDockPlacementOptions" Content="Reset size and position" Tag="DockPlacement" Click="ResetOptions_Click" HorizontalAlignment="Left" Margin="0,8,0,12" AutomationProperties.Name="Reset size and position to defaults"/>
+            <StackPanel x:Name="LegacyDockSurfaceOptions" Visibility="Collapsed" IsEnabled="False">
+            <TextBlock Text="Legacy Dock Style and Background" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
+            <TextBlock Text="Dock Style" Margin="0,0,0,0"/>
             <ComboBox x:Name="DockStyleSelector" SelectedIndex="0" MinHeight="32" SelectionChanged="DockStyle_Changed" AutomationProperties.Name="Dock Style" Margin="0,6,0,8">
               <ComboBoxItem Content="Separate"/>
               <ComboBoxItem Content="Connected"/>
@@ -197,8 +232,11 @@
                 <TextBlock Text="Opacity" VerticalAlignment="Center"/>
                 <TextBlock Text="{Binding ElementName=DockBackgroundCustomOpacitySlider, Path=Value, StringFormat={}{0:P0}}" HorizontalAlignment="Right"/>
               </DockPanel>
+              <DockPanel LastChildFill="True">
+              <Button x:Name="ResetDockBackgroundCustomOpacitySlider" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=DockBackgroundCustomOpacitySlider}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset dock background custom opacity to default" AutomationProperties.Name="Reset dock background custom opacity"/>
               <Slider x:Name="DockBackgroundCustomOpacitySlider" Minimum="0" Maximum="1" TickFrequency="0.01" IsSnapToTickEnabled="True" Value="0.72"
                       AutomationProperties.Name="Dock background custom opacity" ValueChanged="Dock_ValueChanged" Margin="0,6,0,12"/>
+            </DockPanel>
             </StackPanel>
             <StackPanel x:Name="DockCustomAcrylicOptions" Visibility="Collapsed" Margin="0,0,0,4">
               <TextBlock Text="Tint color" Margin="0,0,0,6"/>
@@ -211,17 +249,25 @@
                 <TextBlock Text="Tint opacity" VerticalAlignment="Center"/>
                 <TextBlock Text="{Binding ElementName=DockBackgroundCustomTintOpacitySlider, Path=Value, StringFormat={}{0:P0}}" HorizontalAlignment="Right"/>
               </DockPanel>
+              <DockPanel LastChildFill="True">
+              <Button x:Name="ResetDockBackgroundCustomTintOpacitySlider" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=DockBackgroundCustomTintOpacitySlider}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset dock background tint opacity to default" AutomationProperties.Name="Reset dock background tint opacity"/>
               <Slider x:Name="DockBackgroundCustomTintOpacitySlider" Minimum="0" Maximum="1" TickFrequency="0.01" IsSnapToTickEnabled="True" Value="0.72"
                       AutomationProperties.Name="Dock background tint opacity" ValueChanged="Dock_ValueChanged" Margin="0,6,0,12"/>
+            </DockPanel>
               <DockPanel>
                 <TextBlock Text="Luminosity" VerticalAlignment="Center"/>
                 <TextBlock Text="{Binding ElementName=DockBackgroundCustomLuminositySlider, Path=Value, StringFormat={}{0:P0}}" HorizontalAlignment="Right"/>
               </DockPanel>
+              <DockPanel LastChildFill="True">
+              <Button x:Name="ResetDockBackgroundCustomLuminositySlider" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=DockBackgroundCustomLuminositySlider}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset dock background luminosity to default" AutomationProperties.Name="Reset dock background luminosity"/>
               <Slider x:Name="DockBackgroundCustomLuminositySlider" Minimum="0" Maximum="1" TickFrequency="0.01" IsSnapToTickEnabled="True" Value="0.5"
                       AutomationProperties.Name="Dock background luminosity" ValueChanged="Dock_ValueChanged" Margin="0,6,0,12"/>
+            </DockPanel>
             </StackPanel>
-            <Separator Margin="0,20,0,16"/>
-            <TextBlock Text="Launch animation" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
+            </StackPanel>
+            <TextBlock Text="Launch animation" Style="{StaticResource SectionHeading}"/>
+            <Expander Header="When a game launches" HorizontalContentAlignment="Stretch" Margin="0,0,0,12">
+              <StackPanel Margin="12">
             <ComboBox x:Name="DockLaunchAnimationSelector" MinHeight="32" AutomationProperties.Name="Launch animation" SelectionChanged="DockLaunchAnimation_Changed" Margin="0,0,0,8"/>
             <TextBlock x:Name="DockLaunchAnimationDescription" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" AutomationProperties.Name="Launch animation description"/>
             <StackPanel x:Name="DockLaunchAnimationSpeedOptions" Visibility="Collapsed">
@@ -229,16 +275,22 @@
                 <TextBlock Text="Speed" VerticalAlignment="Center"/>
                 <TextBlock Text="{Binding ElementName=DockLaunchAnimationSpeedSlider, Path=Value, StringFormat={}{0:0.00}x}" HorizontalAlignment="Right"/>
               </DockPanel>
+              <DockPanel LastChildFill="True">
+              <Button x:Name="ResetDockLaunchAnimationSpeedSlider" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=DockLaunchAnimationSpeedSlider}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset launch animation speed to default" AutomationProperties.Name="Reset launch animation speed"/>
               <Slider x:Name="DockLaunchAnimationSpeedSlider" Minimum="0.5" Maximum="2" TickFrequency="0.05" IsSnapToTickEnabled="True" Value="1"
                       AutomationProperties.Name="Launch animation speed" ValueChanged="DockLaunchAnimation_ValueChanged" Margin="0,6,0,12"/>
+            </DockPanel>
             </StackPanel>
             <StackPanel x:Name="DockLaunchAnimationIntensityOptions" Visibility="Collapsed">
               <DockPanel>
                 <TextBlock Text="Intensity" VerticalAlignment="Center"/>
                 <TextBlock Text="{Binding ElementName=DockLaunchAnimationIntensitySlider, Path=Value, StringFormat={}{0:0.00}}" HorizontalAlignment="Right"/>
               </DockPanel>
+              <DockPanel LastChildFill="True">
+              <Button x:Name="ResetDockLaunchAnimationIntensitySlider" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=DockLaunchAnimationIntensitySlider}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset launch animation intensity to default" AutomationProperties.Name="Reset launch animation intensity"/>
               <Slider x:Name="DockLaunchAnimationIntensitySlider" Minimum="0.5" Maximum="1.5" TickFrequency="0.05" IsSnapToTickEnabled="True" Value="1"
                       AutomationProperties.Name="Launch animation intensity" ValueChanged="DockLaunchAnimation_ValueChanged" Margin="0,6,0,12"/>
+            </DockPanel>
             </StackPanel>
             <StackPanel x:Name="DockLaunchAnimationColorOptions" Visibility="Collapsed" Margin="0,0,0,4">
               <TextBlock Text="Effect color" Margin="0,0,0,6"/>
@@ -247,6 +299,86 @@
                 <TextBox x:Name="DockLaunchAnimationColor" MaxLength="9" AutomationProperties.Name="Launch animation effect color" TextChanged="DockLaunchAnimation_TextChanged"/>
               </DockPanel>
             </StackPanel>
+
+            <StackPanel x:Name="DockLaunchAnimationMorphOptions" Visibility="Collapsed" Margin="0,0,0,4">
+              <DockPanel>
+                <TextBlock Text="Morph intensity" VerticalAlignment="Center"/>
+                <TextBlock Text="{Binding ElementName=DockAuroraMorphIntensitySlider, Path=Value, StringFormat={}{0:0.00}}" HorizontalAlignment="Right"/>
+              </DockPanel>
+              <DockPanel LastChildFill="True">
+              <Button x:Name="ResetDockAuroraMorphIntensitySlider" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=DockAuroraMorphIntensitySlider}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset aurora morph intensity to default" AutomationProperties.Name="Reset aurora morph intensity"/>
+              <Slider x:Name="DockAuroraMorphIntensitySlider" Minimum="0.5" Maximum="1.5" TickFrequency="0.05" IsSnapToTickEnabled="True" Value="1"
+                      AutomationProperties.Name="Aurora morph intensity" ValueChanged="DockAurora_ValueChanged" Margin="0,6,0,12"/>
+            </DockPanel>
+            </StackPanel>
+            <Button x:Name="PreviewLaunchAnimation" Content="Preview animation" Click="PreviewLaunchAnimation_Click" HorizontalAlignment="Left" Margin="0,0,0,12" AutomationProperties.Name="Preview launch animation"/>
+            <Button x:Name="ResetLaunchAnimationOptions" Content="Reset launch animation" Tag="LaunchAnimation" Click="ResetOptions_Click" HorizontalAlignment="Left" Margin="0,8,0,12" AutomationProperties.Name="Reset launch animation to defaults"/>
+            <TextBlock x:Name="DockLaunchAnimationReducedMotionNote" Text="Launch animations are suppressed because Windows reduced motion is on." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" Visibility="Collapsed" AutomationProperties.Name="Launch animation reduced motion note"/>
+              </StackPanel>
+            </Expander>
+            <StackPanel x:Name="LegacyDockShadowOptions" Visibility="Collapsed" IsEnabled="False">
+            <CheckBox x:Name="DockShadow" Content="Tray shadow" IsChecked="False"
+                      Checked="DockShadow_Toggled" Unchecked="DockShadow_Toggled"/>
+            <StackPanel x:Name="DockShadowOptions" Margin="0,-6,0,12">
+              <TextBlock Text="Shadow opacity"/>
+              <DockPanel LastChildFill="True">
+              <Button x:Name="ResetDockShadowSlider" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=DockShadowSlider}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset dock shadow opacity to default" AutomationProperties.Name="Reset dock shadow opacity"/>
+              <Slider x:Name="DockShadowSlider" Minimum="0" Maximum="1" TickFrequency="0.05" IsSnapToTickEnabled="True" Value="0.5"
+                      AutomationProperties.Name="Dock shadow opacity" ValueChanged="Dock_ValueChanged" Margin="0,6,0,4"/>
+            </DockPanel>
+              <TextBlock Text="{Binding ElementName=DockShadowSlider, Path=Value, StringFormat={}{0:P0}}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            </StackPanel>
+            <TextBlock Text="The shadow is omitted while the Connected style is selected." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
+            </StackPanel>
+            <StackPanel x:Name="LegacyDockBottomOffsetOptions" Visibility="Collapsed" IsEnabled="False">
+            <TextBlock Text="Distance above the bottom of the work area" Margin="0,12,0,0"/>
+            <DockPanel LastChildFill="True">
+              <Button x:Name="ResetDockBottomOffsetSlider" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=DockBottomOffsetSlider}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset dock bottom offset to default" AutomationProperties.Name="Reset dock bottom offset"/>
+              <Slider x:Name="DockBottomOffsetSlider" Minimum="0" Maximum="200" TickFrequency="1" IsSnapToTickEnabled="True" Value="12"
+                    AutomationProperties.Name="Dock bottom offset" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
+            </DockPanel>
+            <TextBlock Text="{Binding ElementName=DockBottomOffsetSlider, Path=Value, StringFormat={}{0:0} DIP}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            </StackPanel>
+            <TextBlock Text="Visibility animation" Style="{StaticResource SectionHeading}"/>
+            <Expander Header="When the Dock appears or disappears" HorizontalContentAlignment="Stretch" Margin="0,0,0,12">
+              <StackPanel Margin="12">
+            <TextBlock Text="Appearance animation" Margin="0,0,0,6"/>
+            <ComboBox x:Name="DockAppearanceAnimationSelector" MinHeight="32" AutomationProperties.Name="Appearance animation" SelectionChanged="DockVisibilityAnimation_Changed" Margin="0,0,0,6"/>
+            <TextBlock x:Name="DockAppearanceAnimationDescription" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" AutomationProperties.Name="Appearance animation description"/>
+            <Button x:Name="PreviewAppearanceAnimation" Content="Preview animation" Click="PreviewAppearanceAnimation_Click" HorizontalAlignment="Left" Margin="0,0,0,12" AutomationProperties.Name="Preview appearance animation"/>
+            <TextBlock Text="Disappearance animation" Margin="0,0,0,6"/>
+            <ComboBox x:Name="DockDisappearanceAnimationSelector" MinHeight="32" AutomationProperties.Name="Disappearance animation" SelectionChanged="DockVisibilityAnimation_Changed" Margin="0,0,0,6"/>
+            <TextBlock x:Name="DockDisappearanceAnimationDescription" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" AutomationProperties.Name="Disappearance animation description"/>
+            <Button x:Name="PreviewDisappearanceAnimation" Content="Preview animation" Click="PreviewDisappearanceAnimation_Click" HorizontalAlignment="Left" Margin="0,0,0,12" AutomationProperties.Name="Preview disappearance animation"/>
+            <StackPanel x:Name="DockVisibilityAnimationSpeedOptions">
+              <DockPanel>
+                <TextBlock Text="Animation speed" VerticalAlignment="Center"/>
+                <TextBlock x:Name="DockVisibilityAnimationSpeedValue" Text="Normal (100%)" HorizontalAlignment="Right"/>
+              </DockPanel>
+              <DockPanel LastChildFill="True">
+              <Button x:Name="ResetDockVisibilityAnimationSpeedSlider" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=DockVisibilityAnimationSpeedSlider}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset visibility animation speed to default" AutomationProperties.Name="Reset visibility animation speed"/>
+              <Slider x:Name="DockVisibilityAnimationSpeedSlider" Minimum="50" Maximum="200" TickFrequency="5" IsSnapToTickEnabled="True" Value="100"
+                      AutomationProperties.Name="Visibility animation speed" ValueChanged="DockVisibilityAnimation_ValueChanged" Margin="0,6,0,12"/>
+            </DockPanel>
+            </StackPanel>
+            <StackPanel x:Name="DockVisibilityAnimationIntensityOptions">
+              <DockPanel>
+                <TextBlock Text="Animation intensity" VerticalAlignment="Center"/>
+                <TextBlock x:Name="DockVisibilityAnimationIntensityValue" Text="Medium (100%)" HorizontalAlignment="Right"/>
+              </DockPanel>
+              <DockPanel LastChildFill="True">
+              <Button x:Name="ResetDockVisibilityAnimationIntensitySlider" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=DockVisibilityAnimationIntensitySlider}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset visibility animation intensity to default" AutomationProperties.Name="Reset visibility animation intensity"/>
+              <Slider x:Name="DockVisibilityAnimationIntensitySlider" Minimum="50" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" Value="100"
+                      AutomationProperties.Name="Visibility animation intensity" ValueChanged="DockVisibilityAnimation_ValueChanged" Margin="0,6,0,12"/>
+            </DockPanel>
+            </StackPanel>
+            <CheckBox x:Name="DockRespectReducedMotion" Content="Respect system reduced motion" IsChecked="True" AutomationProperties.Name="Respect system reduced motion" Checked="DockVisibilityReducedMotion_Changed" Unchecked="DockVisibilityReducedMotion_Changed"/>
+            <Button x:Name="ResetVisibilityAnimationOptions" Content="Reset visibility animation" Tag="VisibilityAnimation" Click="ResetOptions_Click" HorizontalAlignment="Left" Margin="0,8,0,12" AutomationProperties.Name="Reset visibility animation to defaults"/>
+            <TextBlock x:Name="DockVisibilityReducedMotionNote" Text="Visibility animations are suppressed because Windows reduced motion is on and this setting is enabled." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12" Visibility="Collapsed" AutomationProperties.Name="Visibility animation reduced motion note"/>
+              </StackPanel>
+            </Expander>
+            <Expander Header="Aurora lighting" HorizontalContentAlignment="Stretch" Margin="0,0,0,12"
+                      Visibility="{Binding ElementName=DockLaunchAnimationAuroraOptions, Path=Visibility}">
             <StackPanel x:Name="DockLaunchAnimationAuroraOptions" Visibility="Collapsed" Margin="0,0,0,4">
               <TextBlock Text="Color mode" Margin="0,0,0,6"/>
               <ComboBox x:Name="DockAuroraColorModeSelector" MinHeight="32" AutomationProperties.Name="Aurora color mode" SelectionChanged="DockAurora_SelectionChanged" Margin="0,0,0,8"/>
@@ -272,89 +404,33 @@
                 <TextBlock Text="Brightness" VerticalAlignment="Center"/>
                 <TextBlock Text="{Binding ElementName=DockAuroraBrightnessSlider, Path=Value, StringFormat={}{0:0.00}}" HorizontalAlignment="Right"/>
               </DockPanel>
+              <DockPanel LastChildFill="True">
+              <Button x:Name="ResetDockAuroraBrightnessSlider" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=DockAuroraBrightnessSlider}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset aurora brightness to default" AutomationProperties.Name="Reset aurora brightness"/>
               <Slider x:Name="DockAuroraBrightnessSlider" Minimum="0.5" Maximum="1.5" TickFrequency="0.05" IsSnapToTickEnabled="True" Value="1"
                       AutomationProperties.Name="Aurora brightness" ValueChanged="DockAurora_ValueChanged" Margin="0,6,0,12"/>
+            </DockPanel>
               <DockPanel>
                 <TextBlock Text="Glow height" VerticalAlignment="Center"/>
                 <TextBlock Text="{Binding ElementName=DockAuroraGlowHeightSlider, Path=Value, StringFormat={}{0:0} DIP}" HorizontalAlignment="Right"/>
               </DockPanel>
+              <DockPanel LastChildFill="True">
+              <Button x:Name="ResetDockAuroraGlowHeightSlider" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=DockAuroraGlowHeightSlider}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset aurora glow height to default" AutomationProperties.Name="Reset aurora glow height"/>
               <Slider x:Name="DockAuroraGlowHeightSlider" Minimum="40" Maximum="140" TickFrequency="1" IsSnapToTickEnabled="True" Value="80"
                       AutomationProperties.Name="Aurora glow height" ValueChanged="DockAurora_ValueChanged" Margin="0,6,0,12"/>
+            </DockPanel>
               <TextBlock Text="Color movement" Margin="0,0,0,6"/>
               <ComboBox x:Name="DockAuroraColorMovementSelector" MinHeight="32" AutomationProperties.Name="Aurora color movement" SelectionChanged="DockAurora_SelectionChanged" Margin="0,0,0,12"/>
+              <Button x:Name="ResetAuroraOptions" Content="Reset Aurora lighting" Tag="Aurora" Click="ResetOptions_Click" HorizontalAlignment="Left" Margin="0,8,0,12" AutomationProperties.Name="Reset Aurora lighting to defaults"/>
             </StackPanel>
-            <StackPanel x:Name="DockLaunchAnimationMorphOptions" Visibility="Collapsed" Margin="0,0,0,4">
-              <DockPanel>
-                <TextBlock Text="Morph intensity" VerticalAlignment="Center"/>
-                <TextBlock Text="{Binding ElementName=DockAuroraMorphIntensitySlider, Path=Value, StringFormat={}{0:0.00}}" HorizontalAlignment="Right"/>
-              </DockPanel>
-              <Slider x:Name="DockAuroraMorphIntensitySlider" Minimum="0.5" Maximum="1.5" TickFrequency="0.05" IsSnapToTickEnabled="True" Value="1"
-                      AutomationProperties.Name="Aurora morph intensity" ValueChanged="DockAurora_ValueChanged" Margin="0,6,0,12"/>
-            </StackPanel>
-            <TextBlock x:Name="DockLaunchAnimationReducedMotionNote" Text="Launch animation previews are paused because Windows reduced motion is on." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" Visibility="Collapsed" AutomationProperties.Name="Launch animation reduced motion note"/>
-            <Button x:Name="DockLaunchAnimationReplay" Content="Replay preview" Click="ReplayDockLaunchAnimation_Click" HorizontalAlignment="Left" AutomationProperties.Name="Replay launch animation" Margin="0,0,0,12"/>
-            <CheckBox x:Name="DockShadow" Content="Tray shadow" IsChecked="False"
-                      Checked="DockShadow_Toggled" Unchecked="DockShadow_Toggled"/>
-            <StackPanel x:Name="DockShadowOptions" Margin="0,-6,0,12">
-              <TextBlock Text="Shadow opacity"/>
-              <Slider x:Name="DockShadowSlider" Minimum="0" Maximum="1" TickFrequency="0.05" IsSnapToTickEnabled="True" Value="0.5"
-                      AutomationProperties.Name="Dock shadow opacity" ValueChanged="Dock_ValueChanged" Margin="0,6,0,4"/>
-              <TextBlock Text="{Binding ElementName=DockShadowSlider, Path=Value, StringFormat={}{0:P0}}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-            </StackPanel>
-            <TextBlock Text="The shadow is omitted while the Connected style is selected." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
-            <TextBlock Text="Dock icon size"/>
-            <Slider x:Name="DockIconSizeSlider" Minimum="32" Maximum="64" TickFrequency="1" IsSnapToTickEnabled="True" Value="40"
-                    AutomationProperties.Name="Dock icon size" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
-            <TextBlock Text="{Binding ElementName=DockIconSizeSlider, Path=Value, StringFormat={}{0:0} DIP}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-            <TextBlock Text="Horizontal position (left to right)" Margin="0,12,0,0"/>
-            <Slider x:Name="DockHorizontalPositionSlider" Minimum="0" Maximum="1" TickFrequency="0.05" Value="0.5"
-                    AutomationProperties.Name="Dock horizontal position" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
-            <TextBlock Text="{Binding ElementName=DockHorizontalPositionSlider, Path=Value, StringFormat={}{0:P0}}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-            <TextBlock Text="Distance above the bottom of the work area" Margin="0,12,0,0"/>
-            <Slider x:Name="DockBottomOffsetSlider" Minimum="0" Maximum="200" TickFrequency="1" IsSnapToTickEnabled="True" Value="12"
-                    AutomationProperties.Name="Dock bottom offset" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
-            <TextBlock Text="{Binding ElementName=DockBottomOffsetSlider, Path=Value, StringFormat={}{0:0} DIP}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-            <Separator Margin="0,20,0,16"/>
-            <TextBlock Text="Visibility animation" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
-            <TextBlock Text="Appearance animation" Margin="0,0,0,6"/>
-            <ComboBox x:Name="DockAppearanceAnimationSelector" MinHeight="32" AutomationProperties.Name="Appearance animation" SelectionChanged="DockVisibilityAnimation_Changed" Margin="0,0,0,6"/>
-            <TextBlock x:Name="DockAppearanceAnimationDescription" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" AutomationProperties.Name="Appearance animation description"/>
-            <Button x:Name="DockAppearancePreviewButton" Content="Preview Appearance" Click="DockAppearancePreview_Click" HorizontalAlignment="Left" Margin="0,0,0,16" AutomationProperties.Name="Preview Appearance animation"/>
-            <TextBlock Text="Disappearance animation" Margin="0,0,0,6"/>
-            <ComboBox x:Name="DockDisappearanceAnimationSelector" MinHeight="32" AutomationProperties.Name="Disappearance animation" SelectionChanged="DockVisibilityAnimation_Changed" Margin="0,0,0,6"/>
-            <TextBlock x:Name="DockDisappearanceAnimationDescription" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" AutomationProperties.Name="Disappearance animation description"/>
-            <Button x:Name="DockDisappearancePreviewButton" Content="Preview Disappearance" Click="DockDisappearancePreview_Click" HorizontalAlignment="Left" Margin="0,0,0,12" AutomationProperties.Name="Preview Disappearance animation"/>
-            <StackPanel x:Name="DockVisibilityAnimationSpeedOptions">
-              <DockPanel>
-                <TextBlock Text="Animation speed" VerticalAlignment="Center"/>
-                <TextBlock x:Name="DockVisibilityAnimationSpeedValue" Text="Normal (100%)" HorizontalAlignment="Right"/>
-              </DockPanel>
-              <Slider x:Name="DockVisibilityAnimationSpeedSlider" Minimum="50" Maximum="200" TickFrequency="5" IsSnapToTickEnabled="True" Value="100"
-                      AutomationProperties.Name="Visibility animation speed" ValueChanged="DockVisibilityAnimation_ValueChanged" Margin="0,6,0,12"/>
-            </StackPanel>
-            <StackPanel x:Name="DockVisibilityAnimationIntensityOptions">
-              <DockPanel>
-                <TextBlock Text="Animation intensity" VerticalAlignment="Center"/>
-                <TextBlock x:Name="DockVisibilityAnimationIntensityValue" Text="Medium (100%)" HorizontalAlignment="Right"/>
-              </DockPanel>
-              <Slider x:Name="DockVisibilityAnimationIntensitySlider" Minimum="50" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" Value="100"
-                      AutomationProperties.Name="Visibility animation intensity" ValueChanged="DockVisibilityAnimation_ValueChanged" Margin="0,6,0,12"/>
-            </StackPanel>
-            <CheckBox x:Name="DockRespectReducedMotion" Content="Respect system reduced motion" IsChecked="True" AutomationProperties.Name="Respect system reduced motion" Checked="DockVisibilityReducedMotion_Changed" Unchecked="DockVisibilityReducedMotion_Changed"/>
-            <TextBlock x:Name="DockVisibilityReducedMotionNote" Text="Visibility animations are suppressed because Windows reduced motion is on and this setting is enabled." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12" Visibility="Collapsed" AutomationProperties.Name="Visibility animation reduced motion note"/>
+            </Expander>
             <Button x:Name="ResetDockOptionsButton" Content="Reset Dock options" Click="ResetDock_Click" HorizontalAlignment="Left" Margin="0,12,0,0" AutomationProperties.Name="Reset Dock options"/>
-            <Border Background="#141414" CornerRadius="8" Padding="8" Margin="0,12,0,0">
-              <Viewbox MaxHeight="190" Stretch="Uniform" StretchDirection="DownOnly">
-                <settings:DockSettingsPreview x:Name="DockPreview" AutomationProperties.Name="Illustrative Dock preview with placeholder icons"/>
-              </Viewbox>
-            </Border>
-            <TextBlock Text="Illustration with placeholder icons. Your games use their available artwork." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,8,0,0"/>
           </StackPanel>
         </settings:SettingsPage>
         <settings:SettingsPage x:Name="LibraryPage" Header="Library &amp; sources" Visibility="Collapsed">
           <StackPanel>
             <CheckBox x:Name="Installed" Content="Use installed games"/>
             <TextBlock x:Name="SourcesStatus" TextWrapping="Wrap" Margin="0,0,0,16" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <Button x:Name="ResetLibraryOptions" Content="Reset source options" Tag="Library" Click="ResetOptions_Click" HorizontalAlignment="Left" Margin="0,8,0,12" AutomationProperties.Name="Reset source options to defaults"/>
             <TextBlock Text="Case order and visibility · uncheck to hide" Margin="0,0,0,8"/>
             <Grid Height="230">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -383,6 +459,7 @@
             <WrapPanel Margin="0,8,0,8"><Button x:Name="SaveKey" Content="Save key" Click="SaveKey_Click" Margin="0,0,8,8"/><Button x:Name="TestKey" Content="Test connection" Click="TestKey_Click" Margin="0,0,8,8"/><Button x:Name="RemoveKey" Content="Remove key" Click="RemoveKey_Click" Margin="0,0,0,8"/></WrapPanel>
             <TextBlock Text="Saved in Windows Credential Manager for all games and both faces. Key actions apply immediately. Get a key at steamgriddb.com/profile/preferences." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,16"/>
             <CheckBox x:Name="AutomaticArtwork" Content="Automatically fetch missing artwork"/>
+            <Button x:Name="ResetArtworkOptions" Content="Reset artwork fetching" Tag="Artwork" Click="ResetOptions_Click" HorizontalAlignment="Left" Margin="0,8,0,12" AutomationProperties.Name="Reset artwork fetching to defaults"/>
             <TextBlock Text="Confident matches receive a cover and a derived spine with a readable title. Manual choices are retained. Ambiguous matches need your review." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,12"/>
             <TextBlock x:Name="ArtworkProgress" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,0,0,8"/>
             <WrapPanel><Button x:Name="RetryArtwork" Content="Retry missing artwork" Click="RetryArtwork_Click" Margin="0,0,8,8"/><Button x:Name="CancelArtwork" Content="Cancel fetching" Click="CancelArtwork_Click" Margin="0,0,0,8"/></WrapPanel>
@@ -462,6 +539,7 @@
                 </StackPanel>
               </RadioButton>
             </StackPanel>
+            <Button x:Name="ResetLayoutOptions" Content="Reset layout" Tag="Layout" Click="ResetOptions_Click" HorizontalAlignment="Left" Margin="0,8,0,12" AutomationProperties.Name="Reset layout to defaults"/>
           </StackPanel>
         </settings:SettingsPage>
       </Grid>
@@ -471,7 +549,7 @@
       <Button x:Name="Reset" Content="Reset settings…" Click="Reset_Click" DockPanel.Dock="Left"/>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
         <Button Content="Cancel" IsCancel="True" Margin="0,0,8,0"/>
-        <Button x:Name="Apply" Content="Apply" Click="Apply_Click" Margin="0,0,8,0"/>
+        <Button x:Name="Apply" Content="Preview" Click="Apply_Click" Margin="0,0,8,0"/>
         <Button x:Name="Save" Style="{DynamicResource AccentButtonStyle}" Content="Save" IsDefault="True" Click="Save_Click" Padding="16,6"/>
       </StackPanel>
     </DockPanel>

@@ -11,6 +11,8 @@ internal sealed class SingleInstance : IDisposable
     private readonly Mutex _mutex;
     private readonly bool _owns;
     public uint ActivationMessage { get; }
+    public string ControlWindowName { get; }
+    public uint PauseMessage { get; }
     public bool IsPrimary => _owns;
 
     public SingleInstance(string dataDirectory)
@@ -18,6 +20,8 @@ internal sealed class SingleInstance : IDisposable
         var identity = WindowsIdentity.GetCurrent().User!.Value + "|" + dataDirectory.ToUpperInvariant();
         var suffix = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
         var name = "GameShelf." + suffix;
+        ControlWindowName = name + ".Control";
+        PauseMessage = RegisterWindowMessage(name + ".Pause");
         ActivationMessage = RegisterWindowMessage(name + ".ShowControls");
         _mutex = new Mutex(true, @"Local\" + name, out _owns);
         if (!_owns && ActivationMessage != 0) PostMessage((nint)0xffff, ActivationMessage, 0, 0);

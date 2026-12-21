@@ -67,7 +67,7 @@ public partial class App : Application
             ILogonStartup startup = string.Equals(DataDirectory, defaultData, StringComparison.OrdinalIgnoreCase)
                 ? new WindowsLogonStartup(Environment.ProcessPath) : new IsolatedLogonStartup();
             Settings = new(new JsonSettingsStore(Path.Combine(DataDirectory, "settings.json")), startup);
-            Task.Run(Settings.LoadAsync).GetAwaiter().GetResult();
+            await Task.Run(Settings.LoadAsync);
             if (!desktopSpecified) StartOnDesktop = Settings.Current.DesktopMode;
             if (!installedSpecified) StartWithInstalledGames = Settings.Current.InstalledLibrary;
             MonitorWasSpecified = monitorSpecified;

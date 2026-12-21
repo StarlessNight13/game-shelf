@@ -16,7 +16,8 @@ internal static class DesktopNative
     internal const long WsChild = 0x40000000, WsPopup = 0x80000000;
     internal const uint PositionFlags = 0x0010 | 0x0020; // NOACTIVATE | FRAMECHANGED
     internal const uint NoActivateNoZOrderShowFlags = 0x0010 | 0x0004 | 0x0040; // NOACTIVATE | NOZORDER | SHOWWINDOW
-    internal const uint EventObjectCreate = 0x8000, EventObjectLocationChange = 0x800B;
+    internal const uint EventObjectCreate = 0x8000, EventObjectHide = 0x8003, EventObjectLocationChange = 0x800B;
+    internal const uint GwOwner = 4;
     internal const uint MonitorDefaultToNearest = 2;
     internal delegate bool WindowCallback(nint window, nint parameter);
     internal delegate bool MonitorCallback(nint monitor, nint dc, ref NativeRect rect, nint parameter);
@@ -43,7 +44,9 @@ internal static class DesktopNative
 
     [DllImport("user32.dll")] internal static extern bool EnumWindows(WindowCallback callback, nint parameter);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern nint FindWindowEx(nint parent, nint after, string className, string? title);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern int GetClassName(nint window, StringBuilder name, int length);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetClassNameW")]
+    private static extern int GetClassNameBuffer(nint window, ref char name, int length);
+    [DllImport("user32.dll")] internal static extern nint GetWindow(nint window, uint command);
     [DllImport("user32.dll")] internal static extern bool IsWindow(nint window);
     [DllImport("user32.dll")] internal static extern bool IsWindowVisible(nint window);
     [DllImport("user32.dll")] internal static extern bool IsIconic(nint window);
@@ -81,6 +84,7 @@ internal static class DesktopNative
     [DllImport("user32.dll")] internal static extern nint SetWinEventHook(uint first, uint last, nint module, WinEventCallback callback, uint process, uint thread, uint flags);
     [DllImport("user32.dll")] internal static extern bool UnhookWinEvent(nint hook);
     [DllImport("gdi32.dll")] internal static extern nint CreateRectRgn(int left, int top, int right, int bottom);
+    [DllImport("gdi32.dll")] internal static extern bool SetRectRgn(nint region, int left, int top, int right, int bottom);
     [DllImport("gdi32.dll")] internal static extern int CombineRgn(nint target, nint first, nint second, int operation);
     [DllImport("gdi32.dll")] internal static extern bool DeleteObject(nint region);
     [DllImport("user32.dll", SetLastError = true)] internal static extern int SetWindowRgn(nint window, nint region, bool redraw);
@@ -104,9 +108,18 @@ internal static class DesktopNative
 
     internal static string ClassName(nint window)
     {
-        var name = new StringBuilder(256);
-        GetClassName(window, name, name.Capacity);
-        return name.ToString();
+        Span<char> buffer = stackalloc char[256];
+        var length = GetClassNameBuffer(window, ref MemoryMarshal.GetReference(buffer), buffer.Length);
+        return length > 0 ? new string(buffer[..length]) : string.Empty;
+    }
+
+    internal static bool IsShellWindowClass(nint window)
+    {
+        Span<char> buffer = stackalloc char[256];
+        var length = GetClassNameBuffer(window, ref MemoryMarshal.GetReference(buffer), buffer.Length);
+        if (length <= 0) return false;
+        ReadOnlySpan<char> name = buffer[..length];
+        return name is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "#32769";
     }
 
     /// <summary>Effective DPI scale (DIP to physical) of the monitor nearest a physical-pixel rect, or null when unavailable.</summary>

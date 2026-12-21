@@ -1,6 +1,7 @@
 <UserControl x:Class="GameShelf.App.Controls.ShelfMenu"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:GameShelf.App.Controls"
              xmlns:presentation="clr-namespace:GameShelf.App.Presentation"
              Focusable="True" IsTabStop="True" VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
              FocusVisualStyle="{x:Null}"
@@ -13,11 +14,8 @@
     </Style>
   </UserControl.Style>
   <Grid>
-    <Border x:Name="Board" CornerRadius="2" BorderBrush="#B0121418" BorderThickness="1">
-      <Border.Effect>
-        <DropShadowEffect Color="Black" BlurRadius="10" ShadowDepth="3" Opacity="0.32"/>
-      </Border.Effect>
-    </Border>
+    <Border x:Name="Board" CornerRadius="2" BorderBrush="#B0121418" BorderThickness="1"
+            Effect="{x:Static controls:GameCase.SharedDropShadow}"/>
     <Grid x:Name="BoardHighlights" IsHitTestVisible="False">
       <Border x:Name="Lip" BorderThickness="0,1,0,0" BorderBrush="#38FFFFFF"/>
       <Border x:Name="HoverShade" Background="#18FFFFFF" Opacity="0"/>

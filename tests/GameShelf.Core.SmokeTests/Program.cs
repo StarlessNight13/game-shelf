@@ -62,6 +62,13 @@ Require((int)DockBackgroundKind.Transparent == 0 && (int)DockBackgroundKind.Soli
     && (int)DockBackgroundKind.Acrylic == 4 && (int)DockBackgroundKind.AcrylicThin == 5
     && (int)DockBackgroundKind.CustomColor == 6 && (int)DockBackgroundKind.CustomAcrylic == 7,
     "Dock background persistence values changed.");
+Require(defaults.DockAnchorMode == DockAnchorMode.EdgeConnected
+    && defaults.DockCoverMode == DockCoverMode.LiquidBleed
+    && (int)DockAnchorMode.EdgeConnected == 0 && (int)DockAnchorMode.Floating == 1
+    && (int)DockCoverMode.LiquidBleed == 0 && (int)DockCoverMode.Circles == 1
+    && Enum.GetValues<DockAnchorMode>().Length == 2
+    && Enum.GetValues<DockCoverMode>().Length == 2,
+    "Dock Anchor Mode / Cover Mode defaults or persistence values changed.");
 Require(defaults.BoardWidgets.Widgets.Single(w => w.Enabled).Kind == BoardWidgetKind.GameCount
     && defaults.BoardWidgets.Widgets.Single(w => w.Enabled).Zone == BoardWidgetZone.Center, "Fresh widget default must be centered GameCount only.");
 Require(defaults.BoardWidgets.Widgets.Length == Enum.GetValues<BoardWidgetKind>().Length, "Fresh widget defaults must include every widget kind.");
@@ -98,6 +105,7 @@ try
     var dockSaved = new UserSettings
     {
         Layout = LayoutMode.Dock, DockStyle = DockStyle.Connected, DockIconSize = 32, DockHorizontalPosition = 0, DockBottomOffset = 0,
+        DockAnchorMode = DockAnchorMode.Floating, DockCoverMode = DockCoverMode.Circles,
         DockShadow = true, DockShadowOpacity = 0.75,
         HorizontalPosition = 0.3, BubbleHorizontalPosition = 0.2
     };
@@ -105,9 +113,16 @@ try
     var dockLoaded = (await dockStore.LoadAsync()).Settings;
     Require(dockLoaded.DockStyle == DockStyle.Connected && dockLoaded.Layout == LayoutMode.Dock && dockLoaded.DockIconSize == 32
         && dockLoaded.DockHorizontalPosition == 0 && dockLoaded.DockBottomOffset == 0
+        && dockLoaded.DockAnchorMode == DockAnchorMode.Floating && dockLoaded.DockCoverMode == DockCoverMode.Circles
         && dockLoaded.DockShadow && dockLoaded.DockShadowOpacity == 0.75
         && dockLoaded.HorizontalPosition == 0.3 && dockLoaded.BubbleHorizontalPosition == 0.2,
-        "Dock layout (value 2) and minimum dock preferences must round-trip without disturbing Shelf/Bubble placement.");
+        "Dock layout (value 2), Anchor/Cover Mode and minimum dock preferences must round-trip without disturbing Shelf/Bubble placement.");
+    Require(dockSaved with { DockAnchorMode = DockAnchorMode.EdgeConnected } is { DockCoverMode: DockCoverMode.Circles, DockStyle: DockStyle.Connected }
+        && dockSaved with { DockCoverMode = DockCoverMode.LiquidBleed } is { DockAnchorMode: DockAnchorMode.Floating }
+        && dockSaved with { DockAnchorMode = DockAnchorMode.Floating, DockCoverMode = DockCoverMode.Circles } == dockSaved
+        && dockSaved != dockSaved with { DockAnchorMode = DockAnchorMode.EdgeConnected }
+        && dockSaved != dockSaved with { DockCoverMode = DockCoverMode.LiquidBleed },
+        "Dock Anchor/Cover Mode must survive record clone/with and equality paths.");
 
     var visPath = Path.Combine(settingsRoot, "visibility.json");
     var visStore = new JsonSettingsStore(visPath);
@@ -158,8 +173,37 @@ try
     Require(legacy.Layout == LayoutMode.Shelf, "Legacy settings must default to Shelf.");
     Require(legacy.BubbleHorizontalPosition == 1 && legacy.BubbleVerticalPosition == 0, "Legacy settings must default bubble placement to (1,0).");
     Require(legacy.DockIconSize == 40 && legacy.DockHorizontalPosition == 0.5 && legacy.DockBottomOffset == 12
-        && legacy.DockBackground == DockBackgroundKind.Mica && !legacy.DockShadow && legacy.DockShadowOpacity == 0.5,
+        && legacy.DockBackground == DockBackgroundKind.Mica && !legacy.DockShadow && legacy.DockShadowOpacity == 0.5
+        && legacy.DockAnchorMode == DockAnchorMode.EdgeConnected && legacy.DockCoverMode == DockCoverMode.LiquidBleed,
         "Legacy settings without dock fields must receive dock defaults.");
+    foreach (var badMode in new UserSettings[]
+    {
+        new() { DockAnchorMode = (DockAnchorMode)(-1) }, new() { DockAnchorMode = (DockAnchorMode)2 },
+        new() { DockAnchorMode = (DockAnchorMode)99 },
+        new() { DockCoverMode = (DockCoverMode)(-1) }, new() { DockCoverMode = (DockCoverMode)2 },
+        new() { DockCoverMode = (DockCoverMode)99 }
+    })
+    {
+        try { badMode.Validate(); throw new Exception("Expected Dock Anchor/Cover Mode validation failure."); }
+        catch (InvalidDataException) { }
+    }
+    foreach (var badModeJson in new[]
+    {
+        "{\"version\":1,\"dockAnchorMode\":-1}", "{\"version\":1,\"dockAnchorMode\":2}",
+        "{\"version\":1,\"dockAnchorMode\":99}",
+        "{\"version\":1,\"dockCoverMode\":-1}", "{\"version\":1,\"dockCoverMode\":2}",
+        "{\"version\":1,\"dockCoverMode\":99}"
+    })
+    {
+        var badModePath = Path.Combine(settingsRoot, "invalid-mode-" + Guid.NewGuid().ToString("N") + ".json");
+        await File.WriteAllTextAsync(badModePath, badModeJson);
+        var invalidMode = await new JsonSettingsStore(badModePath).LoadAsync();
+        Require(!invalidMode.CanSave
+            && invalidMode.Settings.DockAnchorMode == DockAnchorMode.EdgeConnected
+            && invalidMode.Settings.DockCoverMode == DockCoverMode.LiquidBleed
+            && await File.ReadAllTextAsync(badModePath) == badModeJson,
+            "Invalid Dock Anchor/Cover Mode values must normalize to safe defaults and preserve data read-only.");
+    }
     Require(legacy.DockAppearanceAnimation == DockVisibilityAnimationKind.Unfold
         && legacy.DockDisappearanceAnimation is null
         && legacy.DockVisibilityAnimationSpeedPercent == 100
@@ -267,6 +311,8 @@ try
         && missingDock.Settings.BubbleHorizontalPosition == 0.2 && missingDock.Settings.BubbleVerticalPosition == 0.8
         && missingDock.Settings.DockIconSize == 40 && missingDock.Settings.DockHorizontalPosition == 0.5
         && missingDock.Settings.DockBottomOffset == 12 && missingDock.Settings.DockBackground == DockBackgroundKind.Mica
+        && missingDock.Settings.DockAnchorMode == DockAnchorMode.EdgeConnected
+        && missingDock.Settings.DockCoverMode == DockCoverMode.LiquidBleed
         && !missingDock.Settings.DockShadow && missingDock.Settings.DockShadowOpacity == 0.5,
         "Settings without Dock fields must default Dock preferences while preserving existing fields.");
     await missingDockStore.SaveAsync(missingDock.Settings);
@@ -276,6 +322,8 @@ try
         && missingDockReloaded.BubbleHorizontalPosition == 0.2 && missingDockReloaded.BubbleVerticalPosition == 0.8
         && missingDockReloaded.DockIconSize == 40 && missingDockReloaded.DockHorizontalPosition == 0.5
         && missingDockReloaded.DockBottomOffset == 12 && missingDockReloaded.DockBackground == DockBackgroundKind.Mica
+        && missingDockReloaded.DockAnchorMode == DockAnchorMode.EdgeConnected
+        && missingDockReloaded.DockCoverMode == DockCoverMode.LiquidBleed
         && !missingDockReloaded.DockShadow && missingDockReloaded.DockShadowOpacity == 0.5,
         "Saving migrated settings must preserve existing fields and store default Dock preferences.");
 
@@ -508,6 +556,25 @@ try
             && await File.ReadAllTextAsync(badAnimPath) == badAnimJson,
             "Invalid launch animation values must preserve data read-only with safe defaults.");
     }
+
+    // Explicit reset restores Anchor/Cover defaults and preserves archived preferences.
+    var modeResetStore = new JsonSettingsStore(Path.Combine(settingsRoot, "dock-modes-reset.json"));
+    await modeResetStore.LoadAsync();
+    await modeResetStore.SaveAsync(new UserSettings
+    {
+        Layout = LayoutMode.Dock, DockStyle = DockStyle.Connected,
+        DockAnchorMode = DockAnchorMode.Floating, DockCoverMode = DockCoverMode.Circles,
+        DockBackground = DockBackgroundKind.Transparent
+    });
+    await modeResetStore.ResetAsync();
+    var resetModes = (await modeResetStore.LoadAsync()).Settings;
+    Require(resetModes.Layout == LayoutMode.Shelf && resetModes.DockStyle == DockStyle.Separate
+        && resetModes.DockAnchorMode == DockAnchorMode.EdgeConnected
+        && resetModes.DockCoverMode == DockCoverMode.LiquidBleed
+        && resetModes.DockBackground == DockBackgroundKind.Mica,
+        "Reset must restore Shelf, Separate and default Anchor/Cover Mode preferences.");
+    Require(Directory.GetFiles(settingsRoot, "dock-modes-reset.json.preserved-*").Length == 1,
+        "Reset must preserve the previous settings file.");
 
     // Shelf board: defaults validate, saved choices round-trip, and out-of-range/unsafe values are rejected.
     new UserSettings().Validate();

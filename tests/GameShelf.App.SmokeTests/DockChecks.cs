@@ -1,11 +1,13 @@
 using System.Reflection;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.IO;
 using GameShelf.App.Presentation;
+using GameShelf.App.Presentation.LiquidDock;
 using GameShelf.App.Presentation.LaunchAnimations;
 using GameShelf.App.Views;
 using GameShelf.Core.Catalog;
@@ -184,23 +186,22 @@ internal static class DockChecks
             "The Dock tray must default to no shadow so the clipped edge is not drawn.");
         dock.ShadowOpacity = 0.4;
         dock.ShadowEnabled = true;
-        Require(tray.Effect is DropShadowEffect shadow
-            && shadow.BlurRadius + shadow.ShadowDepth <= 8
-            && Math.Abs(shadow.Opacity - 0.4) < 0.0001,
-            "Enabling the Dock tray shadow must keep the shadow within the bottom gutter at the configured opacity.");
+        Require(tray.Effect is null && Math.Abs(dock.ShadowOpacity - 0.4) < 0.0001,
+            "Enabling the legacy Dock shadow flags must retain the configured opacity without applying a legacy WPF effect.");
         dock.TrayStyle = DockStyle.Connected;
-        Require(tray.Effect is null, "The Connected Dock style must omit the tray shadow.");
+        Require(tray.Effect is null && Math.Abs(dock.ShadowOpacity - 0.4) < 0.0001,
+            "The Connected Dock style must leave the legacy effect unset while retaining shadow properties.");
         dock.TrayStyle = DockStyle.Separate;
-        Require(tray.Effect is DropShadowEffect { Opacity: var restoredOpacity } && Math.Abs(restoredOpacity - 0.4) < 0.0001,
-            "Returning to the Separate Dock style must restore the tray shadow.");
+        Require(tray.Effect is null && Math.Abs(dock.ShadowOpacity - 0.4) < 0.0001,
+            "Returning to Separate with shadow enabled must still leave the legacy effect unset.");
         dock.ShadowOpacity = 2;
-        Require(dock.ShadowOpacity == 1 && tray.Effect is DropShadowEffect { Opacity: 1 },
-            "Dock shadow opacity must clamp to the supported maximum.");
+        Require(dock.ShadowOpacity == 1 && tray.Effect is null,
+            "Dock shadow opacity must clamp to the supported maximum without applying a legacy effect.");
         dock.ShadowOpacity = double.NaN;
-        Require(Math.Abs(dock.ShadowOpacity - UserSettings.DefaultDockShadowOpacity) < 0.0001,
-            "Non-finite Dock shadow opacity must fall back to the default.");
+        Require(Math.Abs(dock.ShadowOpacity - UserSettings.DefaultDockShadowOpacity) < 0.0001 && tray.Effect is null,
+            "Non-finite Dock shadow opacity must fall back to the default without applying a legacy effect.");
         dock.ShadowEnabled = false;
-        Require(tray.Effect is null, "Disabling the Dock tray shadow must remove its effect.");
+        Require(tray.Effect is null, "Disabling the Dock tray shadow must leave the legacy effect unset.");
         var games = Enumerable.Range(0, 400)
             .Select(i => new GameEntry(i == 0 ? "fixture-0" : $"fixture:{i}", $"Fixture {i}", "Fixture", "#384F63"))
             .ToArray();
@@ -213,6 +214,27 @@ internal static class DockChecks
         dock.Measure(dock.PreferredWindowSize);
         dock.Arrange(new Rect(dock.PreferredWindowSize));
         dock.UpdateLayout();
+
+        // Legacy shadow flags and tray style must not alter the rendered Liquid surface.
+        dock.TrayStyle = DockStyle.Separate;
+        dock.ShadowEnabled = false;
+        var baselineSurface = CaptureDockPixels(dock);
+        dock.ShadowOpacity = 0.6;
+        dock.ShadowEnabled = true;
+        Require(tray.Effect is null && Math.Abs(dock.ShadowOpacity - 0.6) < 0.0001,
+            "Legacy shadow flags must stay effect-free after the Liquid surface is populated.");
+        var separateShadowSurface = CaptureDockPixels(dock);
+        Require(baselineSurface.AsSpan().SequenceEqual(separateShadowSurface),
+            "Enabling legacy shadow flags on a Separate tray must not change rendered Liquid surface pixels.");
+        dock.TrayStyle = DockStyle.Connected;
+        Require(tray.Effect is null && Math.Abs(dock.ShadowOpacity - 0.6) < 0.0001,
+            "Connected tray style must keep legacy shadow properties retained without applying an effect.");
+        var connectedShadowSurface = CaptureDockPixels(dock);
+        Require(baselineSurface.AsSpan().SequenceEqual(connectedShadowSurface),
+            "Enabling legacy shadow flags on a Connected tray must not change rendered Liquid surface pixels.");
+        dock.TrayStyle = DockStyle.Separate;
+        dock.ShadowEnabled = false;
+        dock.ShadowOpacity = UserSettings.DefaultDockShadowOpacity;
 
         Require(!dock.BackdropBounds.IsEmpty && dock.BackdropBounds.Width > 0 && dock.BackdropBounds.Height > 0,
             "A visible Dock tray must publish its material bounds.");
@@ -246,21 +268,22 @@ internal static class DockChecks
             && icon.Template.FindName("FocusRing", icon) is Border,
             "The production icon template must provide non-interactive hover/active and keyboard focus rings.");
         var face = (Border)icon.Template.FindName("Face", icon)!;
-        void CheckRestClip(double size, string stage)
+        void CheckRestClip(string stage)
         {
+            var expected = dock.LiquidMetrics.IconSize;
             var geometry = (RectangleGeometry)face.Clip;
-            Require(geometry.Rect.Width == size && geometry.Rect.Height == size &&
-                    geometry.RadiusX == size / 2 && geometry.RadiusY == size / 2,
-                $"Dock rest clip must match {size} DIP {stage}: {geometry.Rect}, radius {geometry.RadiusX}.");
+            Require(geometry.Rect.Width == expected && geometry.Rect.Height == expected &&
+                    geometry.RadiusX == expected / 2 && geometry.RadiusY == expected / 2,
+                $"Dock rest clip must match the effective {expected} DIP icon {stage}: {geometry.Rect}, radius {geometry.RadiusX}.");
         }
         void ResizeAndCheck(double size)
         {
             dock.IconSize = size;
-            CheckRestClip(size, "immediately after resize");
+            CheckRestClip("immediately after resize");
             dock.Measure(dock.PreferredWindowSize);
             dock.Arrange(new Rect(dock.PreferredWindowSize));
             dock.UpdateLayout();
-            CheckRestClip(size, "after layout");
+            CheckRestClip("after layout");
         }
         ResizeAndCheck(64);
         DockView.UpdateIconViewport(icon, 64, 2.25);
@@ -290,8 +313,97 @@ internal static class DockChecks
         Require(((Border)icon.Template.FindName("LaunchRing", icon)!).CornerRadius.TopLeft < faceClip.RadiusX,
             "The launch ring must follow the animated face radius.");
         Require(face.BorderThickness == new Thickness(0), "The production Dock face must not inset artwork with a border.");
-        CheckProductionArtworkEdges(icon, face, 40, 1);
-        CheckProductionArtworkEdges(icon, face, 40, 2.25);
+
+        // Liquid Dock live surface: renderer-backed snapshot, reference modes, bounded
+        // simulation window, stable hit targets, running tracking, ripple and scroll.
+        var renderer = dock.FindName("LiquidRenderer") as GameShelf.App.Presentation.LiquidDock.LiquidDockRenderer
+            ?? throw new InvalidOperationException("The production Dock must host a LiquidDockRenderer.");
+        Require(ReferenceEquals(renderer.Parent, dock.FindName("TrayVisibilityHost"))
+                && renderer.IsHitTestVisible == false,
+            "The Liquid Dock renderer must sit in the tray visibility layer as a non-hit-test visual.");
+        Require(dock.AnchorMode == DockAnchorMode.EdgeConnected && dock.CoverMode == DockCoverMode.LiquidBleed,
+            "The live Dock must default to Edge-Connected Liquid Bleed reference modes.");
+        var liquid = dock.CurrentNumericSnapshot
+            ?? throw new InvalidOperationException("The live Dock must publish a numeric snapshot.");
+        Require(dock.CurrentRenderSnapshot is { Items.Count: > 0 } render
+                && ReferenceEquals(renderer.Snapshot, render)
+                && render.BleedMix > 0.99 && render.EdgeMix > 0.99
+                && Math.Abs(render.Contour.BottomY - render.Contour.StageHeight) < 0.01
+                && liquid.Count == dock.LiquidWindowCount && dock.LiquidWindowCount < games.Length
+                && dock.LiquidWindowCount <= 40 && dock.LiquidSimulation.Count == dock.LiquidWindowCount
+                && dock.MaximumScroll > 0,
+            "A large Dock library must bound the numeric simulation to a finite viewport window.");
+        var firstItem = dock.CurrentRenderSnapshot!.Items[0];
+        var hitX = firstItem.CenterX;
+        var hitY = dock.PreferredWindowSize.Height - 10;
+        var liquidHit = (int?)typeof(DockView)
+            .GetMethod("LiquidHitTest", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(dock, [new Point(hitX, hitY)]);
+        Require(liquidHit == 0,
+            $"Stable Liquid Dock hit testing must map the first visible rendered item back to its global index, got {liquidHit}.");
+        var beforeScroll = dock.ScrollOffset;
+        ((Button)dock.FindName("NextButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(dock.ScrollOffset > beforeScroll && dock.RealizedGameCount < 100
+                && dock.CurrentRenderSnapshot is { Items.Count: > 0 }
+                && dock.CurrentNumericSnapshot!.Items.All(item => double.IsFinite(item.CenterX)),
+            "Scrolling a large Liquid Dock must move the viewport, rebind a bounded window and stay finite.");
+
+        var runningGameId = dock.CurrentRenderSnapshot!.Items[0].Id;
+        dock.SetRunningGames([runningGameId]);
+        Require(dock.CurrentRenderSnapshot!.Items.Any(item => item.Id == runningGameId && item.IsRunning)
+                && dock.RunningGameIds.Contains(runningGameId),
+            "Confirmed running state from the running service must mark the matching Liquid Dock pill.");
+        dock.SetRunningGames([runningGameId, "demo-never-running"]);
+        Require(dock.RunningGameIds.SetEquals([runningGameId]),
+            "Running state must ignore ids that are not in the library.");
+        dock.SetRunningGames([]);
+        Require(!dock.CurrentRenderSnapshot!.Items.Any(item => item.Id == runningGameId && item.IsRunning)
+                && dock.RunningGameIds.Count == 0,
+            "Clearing confirmed running state must retract the Liquid Dock pill.");
+        var demoDock = new DockView { AvailableWidth = 640, IsHitTestVisible = false };
+        var demoEntry = new GameEntry("demo-01", "Demo", "Fixture", "#384F63", IsDemo: true);
+        demoDock.SetGames([demoEntry]);
+        demoDock.SetRunningGames(["demo-01"]);
+        Require(demoDock.RunningGameIds.Count == 0,
+            "Demo entries must never accept running indicators.");
+        dock.SetRunningGames([runningGameId]);
+        dock.SetGames(games, artworkDirectory);
+        Require(dock.RunningGameIds.Count == 0,
+            "Rebuilding the library must clear running indicators until the running service republishes.");
+        dock.Measure(dock.PreferredWindowSize);
+        dock.Arrange(new Rect(dock.PreferredWindowSize));
+        dock.UpdateLayout();
+        var restoredSnapshot = dock.CurrentRenderSnapshot!;
+        var visibleRunningGameId = restoredSnapshot.Items[0].Id;
+        dock.SetRunningGames([visibleRunningGameId]);
+        typeof(DockView).GetMethod("InjectLiquidRipple", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(dock, [dock.LiquidWindowStart]);
+        Require(!dock.LiquidSimulation.IsSettled, "Ripple injection must wake the numeric Liquid Dock simulation.");
+        dock.SetRunningGames([]);
+
+        dock.CoverMode = DockCoverMode.Circles;
+        dock.AnchorMode = DockAnchorMode.Floating;
+        dock.SettleLiquidForTesting();
+        var circlesFloat = dock.CurrentRenderSnapshot!;
+        Require(circlesFloat.BleedMix < 0.01 && circlesFloat.EdgeMix < 0.01
+                && circlesFloat.Contour.BottomY < circlesFloat.Contour.StageHeight - 1
+                && circlesFloat.Items.All(item => Math.Abs(item.CircleRadius - 25) > 0.01),
+            "Circles + Floating must drive the reference crossfade and scaled 26-DIP clearance.");
+        dock.CoverMode = DockCoverMode.LiquidBleed;
+        dock.AnchorMode = DockAnchorMode.EdgeConnected;
+        dock.SettleLiquidForTesting();
+        var bleedEdge = dock.CurrentRenderSnapshot!;
+        Require(bleedEdge.BleedMix > 0.99 && bleedEdge.EdgeMix > 0.99
+                && Math.Abs(bleedEdge.Contour.BottomY - bleedEdge.Contour.StageHeight) < 0.01,
+            "Liquid Bleed + Edge-Connected must return flush to the work-area stage bottom.");
+
+        dock.SetLiquidReducedMotionForTesting(true);
+        var reducedBefore = dock.LiquidSimulation.IsSettled && dock.LiquidSimulation.IsSuspended;
+        Require(reducedBefore && dock.CurrentRenderSnapshot!.ReducedMotion && !dock.IsFrameSubscribed
+                && renderer.ReducedMotionOverride == true,
+            "Reduced motion must snapshot a settled, suspended, frame-free endpoint.");
+        dock.SetLiquidReducedMotionForTesting(false);
+        dock.ApplyLaunchReducedMotion(false);
         renderedFace.Measure(new Size(80, 80));
         renderedFace.Arrange(new Rect(0, 0, 80, 80));
         renderedFace.UpdateLayout();
@@ -451,6 +563,548 @@ internal static class DockChecks
         dock.LaunchAnimation = DockLaunchAnimationSpec.Default;
         dock.SetGames([]);
         Require(launches == 0, "Dock state changes must not launch fixture games.");
+
+        CheckLiquidViewportRegressions();
+        CheckResponsiveLiquidMetrics();
+    }
+
+    private static void CheckResponsiveLiquidMetrics()
+    {
+        const double minimumScale = 0.75;
+        var reference = new DockView { AvailableWidth = 1040, IsHitTestVisible = false };
+        Require(reference.LiquidMetrics.Scale == 1.0
+            && reference.LiquidMetrics.StageWidth == 1040
+            && reference.LiquidMetrics.StageHeight == 280
+            && reference.LiquidMetrics.IconSize == 40,
+            "The default 1040/40 Dock reference stage must remain exact.");
+        reference.AvailableWidth = 1600;
+        Require(reference.LiquidMetrics.StageWidth == 1040 && reference.LiquidMetrics.Scale == 1.0,
+            "A wider viewport must not grow the chosen reference stage beyond 1040.");
+        reference.AvailableWidth = 1040;
+        reference.IconSize = 32;
+        Require(reference.LiquidMetrics.Scale == 0.8
+            && Math.Abs(reference.LiquidMetrics.StageWidth - 832) < 0.01
+            && Math.Abs(reference.LiquidMetrics.StageHeight - 224) < 0.01,
+            "Icon size 32 at the reference width must retain its normal 832x224 stage.");
+        reference.AvailableWidth = 1664;
+        reference.IconSize = 64;
+        Require(reference.LiquidMetrics.Scale == 1.6
+            && Math.Abs(reference.LiquidMetrics.StageWidth - 1664) < 0.01
+            && Math.Abs(reference.LiquidMetrics.StageHeight - 448) < 0.01,
+            "Icon size 64 with a matching viewport must retain its normal 1664x448 stage.");
+        reference.AvailableWidth = 1040;
+        Require(reference.LiquidMetrics.Scale == 1.0
+            && Math.Abs(reference.LiquidMetrics.StageWidth - 1040) < 0.01
+            && Math.Abs(reference.LiquidMetrics.StageHeight - 280) < 0.01,
+            "Icon size 64 under the 1040 width cap must keep the previous fitted result.");
+
+        var smallLibrary = Enumerable.Range(0, 8)
+            .Select(i => new GameEntry($"resp-small-{i}", $"Small {i}", "Fixture", "#384F63"))
+            .ToArray();
+        var largeLibrary = Enumerable.Range(0, 1050)
+            .Select(i => new GameEntry($"resp-large-{i:0000}", $"Large {i}", "Fixture", "#5A3A2A"))
+            .ToArray();
+        var modes = new[]
+        {
+            (DockAnchorMode.EdgeConnected, DockCoverMode.LiquidBleed),
+            (DockAnchorMode.EdgeConnected, DockCoverMode.Circles),
+            (DockAnchorMode.Floating, DockCoverMode.LiquidBleed),
+            (DockAnchorMode.Floating, DockCoverMode.Circles)
+        };
+        foreach (var width in new[] { 400.0, 480.0, 640.0 })
+        foreach (var library in new[] { smallLibrary, largeLibrary })
+        {
+            var dock = new DockView { AvailableWidth = width, IsHitTestVisible = false };
+            dock.SetGames(library);
+            LayoutDock(dock);
+            foreach (var (anchor, cover) in modes)
+            {
+                dock.AnchorMode = anchor;
+                dock.CoverMode = cover;
+                InvokeDock(dock, "ApplyLiquidSnapshot");
+                dock.SettleLiquidForTesting();
+                LayoutDock(dock);
+                var metrics = dock.LiquidMetrics;
+                var context = $"{width}x{library.Length} {anchor}/{cover}";
+                Require(metrics.Scale >= minimumScale - 1e-6
+                    && metrics.IconSize >= LiquidDockMetrics.ReferenceIconSize * minimumScale - 0.01,
+                    $"{context}: responsive scale must not fall below the readable floor (scale {metrics.Scale:F3}, icon {metrics.IconSize:F2}).");
+                Require(metrics.StageWidth <= width + 0.01 && metrics.StageWidth > width - 0.01,
+                    $"{context}: stage width must fit the viewport ({metrics.StageWidth:F2} vs {width}).");
+                Require(Math.Abs(metrics.StageHeight - LiquidDockMetrics.ReferenceStageHeight * metrics.Scale) < 0.01,
+                    $"{context}: stage height must follow the effective scale.");
+                Require(Math.Abs(dock.PreferredWindowSize.Width - metrics.StageWidth) < 0.01
+                    && Math.Abs(dock.PreferredWindowSize.Height - metrics.StageHeight) < 0.01,
+                    $"{context}: preferred window size must match the effective stage.");
+                Require(dock.LiquidWindowCount <= 45 && dock.RealizedGameCount <= 45,
+                    $"{context}: large-library virtualization must stay bounded ({dock.LiquidWindowCount}/{dock.RealizedGameCount}).");
+
+                var snapshot = dock.CurrentRenderSnapshot
+                    ?? throw new InvalidOperationException($"{context}: missing initial render snapshot.");
+                Require(snapshot.Items.Count > 0
+                    && snapshot.Items.All(item => double.IsFinite(item.CenterX) && double.IsFinite(item.SlotLeft) && double.IsFinite(item.SlotRight))
+                    && snapshot.Contour.TopContour.Count > 0
+                    && snapshot.Contour.TopContour.Max(point => point.X) > 0
+                    && snapshot.Contour.TopContour.Min(point => point.X) < metrics.StageWidth,
+                    $"{context}: initial dock must render a finite non-offscreen slice.");
+                var pixels = CaptureDockPixels(dock);
+                var pixelWidth = Math.Max(1, (int)Math.Ceiling(metrics.StageWidth));
+                var pixelHeight = Math.Max(1, (int)Math.Ceiling(metrics.StageHeight));
+                Require(CountOpaquePixelsNearColumn(pixels, pixelWidth, pixelHeight, pixelWidth / 2, Math.Max(10, pixelWidth / 6)) > 50,
+                    $"{context}: initial dock must render nonblank pixels within the narrow viewport.");
+                if (dock.MaximumScroll > 0.5)
+                    RequireNavClear(dock, context);
+                else
+                    Require(((Button)dock.FindName("PreviousButton")!).Visibility != Visibility.Visible
+                        && ((Button)dock.FindName("NextButton")!).Visibility != Visibility.Visible
+                        && dock.ScrollOffset == 0,
+                        $"{context}: a fully visible small dock must not show overflow navigation.");
+
+                var centerIndex = library.Length == smallLibrary.Length
+                    ? 3
+                    : dock.LiquidWindowStart + dock.LiquidWindowCount / 2;
+                InvokeDock(dock, "FocusIndex", centerIndex);
+                InvokeDock(dock, "ApplyLiquidSnapshot");
+                dock.SettleLiquidForTesting();
+                LayoutDock(dock);
+                var checkedSnapshot = dock.CurrentRenderSnapshot
+                    ?? throw new InvalidOperationException($"{context}: missing focused render snapshot.");
+                var checkedFocus = checkedSnapshot.Items.FirstOrDefault(item => item.Id == library[centerIndex].Id)
+                    ?? throw new InvalidOperationException($"{context}: focused central item is not rendered.");
+                Require(dock.LiquidWindowStart + dock.LiquidSimulation.PrimaryIndex == centerIndex
+                    && checkedFocus.CenterX >= -0.5 && checkedFocus.CenterX <= metrics.StageWidth + 0.5,
+                    $"{context}: central keyboard focus must remain visible and mapped.");
+                if (cover == DockCoverMode.Circles)
+                    CheckCircleTitleClearance(checkedSnapshot, checkedFocus, metrics, context);
+                else
+                    CheckBleedTitleZone(checkedSnapshot, metrics, context);
+
+                foreach (var target in new[] { 0, library.Length - 1 })
+                {
+                    InvokeDock(dock, "FocusIndex", target);
+                    InvokeDock(dock, "ApplyLiquidSnapshot");
+                    dock.SettleLiquidForTesting();
+                    LayoutDock(dock);
+                    Require(dock.LiquidWindowStart + dock.LiquidSimulation.PrimaryIndex == target,
+                        $"{context}: FocusIndex({target}) must map to the requested global game.");
+                    var edgeItem = FindRenderItem(dock, library[target].Id)
+                        ?? throw new InvalidOperationException($"{context}: FocusIndex({target}) target is not rendered.");
+                    Require(edgeItem.CenterX >= -0.5 && edgeItem.CenterX <= metrics.StageWidth + 0.5
+                        && edgeItem.SlotLeft < metrics.StageWidth && edgeItem.SlotRight > 0
+                        && dock.ScrollOffset >= -0.01 && dock.ScrollOffset <= dock.MaximumScroll + 0.01,
+                        $"{context}: FocusIndex({target}) must keep its target onscreen with clamped scroll.");
+                }
+
+                if (library.Length == largeLibrary.Length && anchor == DockAnchorMode.EdgeConnected && cover == DockCoverMode.LiquidBleed)
+                {
+                    InvokeDock(dock, "LiquidScrollBy", -dock.ScrollOffset);
+                    InvokeDock(dock, "ApplyLiquidSnapshot");
+                    dock.SettleLiquidForTesting();
+                    var next = (Button)dock.FindName("NextButton")!;
+                    var previous = (Button)dock.FindName("PreviousButton")!;
+                    Require(next.IsEnabled && !previous.IsEnabled,
+                        $"{context}: overflow navigation must enable Next and disable Previous at the start.");
+                    next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Require(dock.ScrollOffset > 0 && dock.ScrollOffset <= dock.MaximumScroll + 0.01,
+                        $"{context}: Next navigation must advance bounded scroll.");
+                    var afterNext = dock.ScrollOffset;
+                    previous.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Require(dock.ScrollOffset < afterNext && dock.ScrollOffset >= -0.01,
+                        $"{context}: Previous navigation must move scroll back.");
+                }
+            }
+        }
+    }
+
+    private static void CheckCircleTitleClearance(LiquidDockRenderSnapshot snapshot, LiquidDockItemRenderState focus,
+        LiquidDockMetrics metrics, string context)
+    {
+        var scale = metrics.Scale;
+        var circleBottom = focus.CircleCenterY + focus.CircleRadius * Math.Max(1.0, focus.CircleScale);
+        var rawFont = LiquidDockRenderMetrics.TitleFontSize * scale;
+        var fontSize = Math.Max(LiquidDockRenderMetrics.MinimumReadableTitleFontSize, rawFont);
+        var fontLayoutScale = fontSize / LiquidDockRenderMetrics.TitleFontSize;
+        var isClamped = fontSize > rawFont + 1e-6;
+        var minPillGap = isClamped ? 1.5 : 0.75 * scale;
+        var padY = 1.0 * fontLayoutScale;
+        var requiredBaseline = snapshot.RunningPillTopOffset + fontSize * 0.30 + padY + minPillGap;
+        var baseline = Math.Max(snapshot.TitleBaselineOffset, requiredBaseline);
+        var bottomY = snapshot.Contour.BottomY;
+        var maxBaseline = Math.Max(0, bottomY - fontSize * 0.8 - padY);
+        baseline = Math.Min(baseline, maxBaseline);
+        var titleTop = bottomY - baseline - fontSize * 0.8;
+        Require(titleTop >= circleBottom,
+            $"{context}: circles title must sit under the cover medallion without overlapping (title top {titleTop:F1}, medallion bottom {circleBottom:F1}).");
+    }
+
+    private static void CheckBleedTitleZone(LiquidDockRenderSnapshot snapshot, LiquidDockMetrics metrics, string context)
+    {
+        var fontSize = Math.Max(LiquidDockRenderMetrics.MinimumReadableTitleFontSize,
+            LiquidDockRenderMetrics.TitleFontSize * metrics.Scale);
+        var bottomY = snapshot.Contour.BottomY;
+        var scrimTop = bottomY - snapshot.BleedScrimTopOffset;
+        var titleTop = bottomY - snapshot.TitleBaselineOffset - fontSize * 0.8;
+        Require(snapshot.BleedScrimHeight >= fontSize * 3
+            && snapshot.BleedScrimHeight >= snapshot.TitleBaselineOffset + fontSize * 0.8
+            && titleTop >= scrimTop,
+            $"{context}: Liquid Bleed title zone must provide readable scrim clearance (scrim {snapshot.BleedScrimHeight:F1}, font {fontSize:F1}).");
+    }
+
+    private static void CheckLiquidViewportRegressions()
+    {
+        const int count = 1050;
+        var games = Enumerable.Range(0, count)
+            .Select(i => new GameEntry($"lib-{i:0000}", $"Library {i}", "Fixture",
+                i % 2 == 0 ? "#384F63" : "#5A3A2A"))
+            .ToArray();
+        var dock = new DockView { AvailableWidth = 1040, IsHitTestVisible = false };
+        dock.SetGames(games);
+        LayoutDock(dock);
+        Require(dock.MaximumScroll > 1000, "The 1050-game regression fixture must overflow the stage.");
+
+        void ScrollTo(double target)
+        {
+            InvokeDock(dock, "LiquidScrollBy", target - dock.ScrollOffset);
+            InvokeDock(dock, "ApplyLiquidSnapshot");
+            dock.SettleLiquidForTesting();
+        }
+
+        void FocusGlobal(int index)
+        {
+            SetDockField(dock, "_focusId", games[index].Id);
+            dock.LiquidSimulation.SetFocus(index - dock.LiquidWindowStart);
+            InvokeDock(dock, "ApplyLiquidSnapshot");
+            dock.SettleLiquidForTesting();
+        }
+
+        ScrollTo(dock.MaximumScroll * 0.5);
+        var midGlobal = dock.LiquidWindowStart + dock.LiquidWindowCount / 2;
+        FocusGlobal(midGlobal);
+        var focusId = games[midGlobal].Id;
+        var referenceFocus = FindRenderItem(dock, focusId)
+            ?? throw new InvalidOperationException("Middle scroll must render the focused reference game.");
+        var referenceFocusX = referenceFocus.CenterX;
+        var referenceFocusGlobal = _GameIndexes(dock)[focusId];
+
+        var modes = new[]
+        {
+            (DockAnchorMode.EdgeConnected, DockCoverMode.LiquidBleed),
+            (DockAnchorMode.EdgeConnected, DockCoverMode.Circles),
+            (DockAnchorMode.Floating, DockCoverMode.LiquidBleed),
+            (DockAnchorMode.Floating, DockCoverMode.Circles)
+        };
+        foreach (var (anchor, cover) in modes)
+        {
+            dock.AnchorMode = anchor;
+            dock.CoverMode = cover;
+            InvokeDock(dock, "ApplyLiquidSnapshot");
+            dock.SettleLiquidForTesting();
+            LayoutDock(dock);
+            var snapshot = dock.CurrentRenderSnapshot
+                ?? throw new InvalidOperationException($"No render snapshot for {anchor}/{cover}.");
+            var focus = snapshot.Items.FirstOrDefault(item => item.Id == focusId)
+                ?? throw new InvalidOperationException($"Focused game disappeared after switching to {anchor}/{cover}.");
+            var stageWidth = snapshot.Contour.StageWidth;
+            var stageHeight = snapshot.Contour.StageHeight;
+            Require(double.IsFinite(focus.CenterX) && focus.CenterX >= -0.5 && focus.CenterX <= stageWidth + 0.5
+                && focus.SlotLeft < stageWidth && focus.SlotRight > 0,
+                $"{anchor}/{cover}: focused target must remain inside the viewport, got center {focus.CenterX:F1}, slot {focus.SlotLeft:F1}..{focus.SlotRight:F1}.");
+            Require(Math.Abs(focus.CenterX - referenceFocusX) < 2.0,
+                $"{anchor}/{cover}: mode switch must preserve the focused viewport anchor ({referenceFocusX:F1} -> {focus.CenterX:F1}).");
+            Require(!snapshot.ExtendOuterCoversToStageEdges,
+                $"{anchor}/{cover}: an interior middle slice must not extend cover clips to the stage edges.");
+            Require(snapshot.Contour.TopContour.Count > 0
+                && snapshot.Contour.TopContour.Min(point => point.X) < stageWidth
+                && snapshot.Contour.TopContour.Max(point => point.X) > 0
+                && snapshot.Contour.BottomContour.Count > 0,
+                $"{anchor}/{cover}: scrolled contour must overlap the viewport instead of sitting offscreen.");
+            Require(dock.ScrollOffset >= -0.01 && dock.ScrollOffset <= dock.MaximumScroll + 0.01,
+                $"{anchor}/{cover}: scroll offset {dock.ScrollOffset:F1} must stay clamped to 0..{dock.MaximumScroll:F1}.");
+            RequireNavClear(dock, $"{anchor}/{cover}");
+            var pixels = CaptureDockPixels(dock);
+            var pixelWidth = Math.Max(1, (int)Math.Ceiling(dock.PreferredWindowSize.Width));
+            var pixelHeight = Math.Max(1, (int)Math.Ceiling(dock.PreferredWindowSize.Height));
+            Require(CountOpaquePixelsNearColumn(pixels, pixelWidth, pixelHeight,
+                    (int)Math.Round(focus.CenterX), Math.Max(8, (int)Math.Round(12 * dock.LiquidMetrics.Scale))) > 20,
+                $"{anchor}/{cover}: focused target region must render nonblank pixels.");
+            Require(dock.LiquidWindowStart + dock.LiquidSimulation.PrimaryIndex == referenceFocusGlobal,
+                $"{anchor}/{cover}: focused global id must map back to index {referenceFocusGlobal}, got {dock.LiquidWindowStart + dock.LiquidSimulation.PrimaryIndex}.");
+        }
+
+        // Size changes preserve the focused viewport anchor when possible and keep focus reachable when clamped.
+        dock.AnchorMode = DockAnchorMode.EdgeConnected;
+        dock.CoverMode = DockCoverMode.LiquidBleed;
+        InvokeDock(dock, "ApplyLiquidSnapshot");
+        dock.SettleLiquidForTesting();
+        var focusBeforeSize = FindRenderItem(dock, focusId)?.CenterX
+            ?? throw new InvalidOperationException("Focused target missing before resize.");
+        dock.AvailableWidth = 800;
+        InvokeDock(dock, "ApplyLiquidSnapshot");
+        dock.SettleLiquidForTesting();
+        LayoutDock(dock);
+        var focusAfterSize = FindRenderItem(dock, focusId)
+            ?? throw new InvalidOperationException("Focused target missing after width resize.");
+        Require(Math.Abs(focusAfterSize.CenterX - focusBeforeSize) < 2.0,
+            $"Width resize must preserve the focused viewport anchor ({focusBeforeSize:F1} -> {focusAfterSize.CenterX:F1}).");
+        dock.AvailableWidth = 480;
+        InvokeDock(dock, "ApplyLiquidSnapshot");
+        dock.SettleLiquidForTesting();
+        LayoutDock(dock);
+        var narrowFocus = FindRenderItem(dock, focusId)
+            ?? throw new InvalidOperationException("Focused target missing after narrow resize.");
+        Require(narrowFocus.CenterX >= -0.5 && narrowFocus.CenterX <= 480.5
+            && narrowFocus.SlotLeft < 480 && narrowFocus.SlotRight > 0,
+            "A clamped narrow viewport must still include the focused target.");
+        RequireNavClear(dock, "narrow-size");
+        dock.AvailableWidth = 1040;
+        InvokeDock(dock, "ApplyLiquidSnapshot");
+        dock.SettleLiquidForTesting();
+        LayoutDock(dock);
+
+        // Focus jump and global hit-test mapping stay bounded and visible.
+        InvokeDock(dock, "FocusIndex", 800);
+        InvokeDock(dock, "ApplyLiquidSnapshot");
+        dock.SettleLiquidForTesting();
+        LayoutDock(dock);
+        var jumpFocus = FindRenderItem(dock, games[800].Id)
+            ?? throw new InvalidOperationException("FocusIndex(800) must render the requested target.");
+        Require(jumpFocus.CenterX >= -0.5 && jumpFocus.CenterX <= dock.LiquidMetrics.StageWidth + 0.5,
+            "FocusIndex(800) must keep its target inside the viewport.");
+        Require(dock.ScrollOffset >= -0.01 && dock.ScrollOffset <= dock.MaximumScroll + 0.01,
+            "FocusIndex(800) must clamp the scroll offset.");
+        RequireNavClear(dock, "focus-jump");
+
+        // Global viewport anchor (no focus) survives all mode changes without drift or clamping loss.
+        SetDockField(dock, "_focusId", null);
+        dock.LiquidSimulation.ClearFocus();
+        InvokeDock(dock, "ApplyLiquidSnapshot");
+        dock.SettleLiquidForTesting();
+        double AnchorIndex()
+        {
+            var column = GetDockField<double>(dock, "_columnWidth");
+            var flank = GetDockField<double>(dock, "_flankWidth");
+            return (dock.ScrollOffset + dock.LiquidMetrics.StageWidth * 0.5 - flank) / column;
+        }
+        var anchorIndex = AnchorIndex();
+        foreach (var (anchor, cover) in modes)
+        {
+            dock.AnchorMode = anchor;
+            dock.CoverMode = cover;
+            InvokeDock(dock, "ApplyLiquidSnapshot");
+            dock.SettleLiquidForTesting();
+            var nextAnchor = AnchorIndex();
+            Require(Math.Abs(nextAnchor - anchorIndex) < 0.08,
+                $"{anchor}/{cover}: global viewport centre anchor drifted from {anchorIndex:F3} to {nextAnchor:F3}.");
+            Require(dock.ScrollOffset >= -0.01 && dock.ScrollOffset <= dock.MaximumScroll + 0.01,
+                $"{anchor}/{cover}: global anchor scroll must remain clamped.");
+        }
+        dock.AnchorMode = DockAnchorMode.EdgeConnected;
+        dock.CoverMode = DockCoverMode.LiquidBleed;
+        InvokeDock(dock, "ApplyLiquidSnapshot");
+        dock.SettleLiquidForTesting();
+        LayoutDock(dock);
+
+        // Scroll continuity: preserve simulation state inside one window, and rebase cleanly
+        // across a window crossing with the focused global id still mapped.
+        ScrollTo(dock.MaximumScroll * 0.5);
+        var midWindowGlobal = dock.LiquidWindowStart + dock.LiquidWindowCount / 2;
+        FocusGlobal(midWindowGlobal);
+        var simulationBeforeScroll = dock.LiquidSimulation;
+        InvokeDock(dock, "InjectLiquidRipple", midWindowGlobal);
+        Require(!dock.LiquidSimulation.IsSettled, "Ripple injection must keep the simulation active before scrolling.");
+        InvokeDock(dock, "LiquidScrollBy", 40.0);
+        InvokeDock(dock, "ApplyLiquidSnapshot");
+        Require(ReferenceEquals(dock.LiquidSimulation, simulationBeforeScroll),
+            "A scroll tick inside the active window must preserve the simulation instance, wave and spring momentum.");
+        Require(!dock.LiquidSimulation.IsSettled,
+            "A scroll tick inside the active window must not reset the active wave/ripple state.");
+        Require(dock.LiquidWindowStart + dock.LiquidSimulation.PrimaryIndex == midWindowGlobal,
+            "Scroll inside the active window must preserve the focused global index.");
+        Require(FindRenderItem(dock, games[midWindowGlobal].Id) is not null,
+            "Scroll inside the active window must keep the focused game rendered.");
+        InvokeDock(dock, "LiquidScrollBy", 440.0);
+        InvokeDock(dock, "ApplyLiquidSnapshot");
+        dock.SettleLiquidForTesting();
+        var crossSnapshot = dock.CurrentRenderSnapshot
+            ?? throw new InvalidOperationException("Window crossing scroll must publish a render snapshot.");
+        Require(crossSnapshot.Items.Count > 0,
+            "Window crossing scroll must render a nonempty visible slice.");
+        Require(!crossSnapshot.ExtendOuterCoversToStageEdges,
+            "Window crossing scroll in the middle of a library must not extend outer covers.");
+        Require(crossSnapshot.Contour.TopContour.Max(point => point.X) > 0
+            && crossSnapshot.Contour.TopContour.Min(point => point.X) < crossSnapshot.Contour.StageWidth,
+            "Window crossing scroll must keep the contour overlapping the viewport.");
+        Require(dock.LiquidWindowStart + dock.LiquidSimulation.PrimaryIndex == midWindowGlobal,
+            "Window crossing rebase must preserve the focused global index.");
+        var crossedFocus = FindRenderItem(dock, games[midWindowGlobal].Id)
+            ?? throw new InvalidOperationException("Window crossing rebase must keep the focused game rendered while visible.");
+        Require(crossedFocus.CenterX >= -0.5 && crossedFocus.CenterX <= crossSnapshot.Contour.StageWidth + 0.5,
+            "Window crossing rebase must keep the focused target inside the viewport.");
+        Require(dock.ScrollOffset >= -0.01 && dock.ScrollOffset <= dock.MaximumScroll + 0.01,
+            "Window crossing scroll must remain clamped.");
+
+        // Global hit-testing maps visible rendered items back to their library indices.
+        SetDockField(dock, "_focusId", null);
+        dock.LiquidSimulation.ClearFocus();
+        ScrollTo(dock.MaximumScroll * 0.5);
+        LayoutDock(dock);
+        var hitSnapshot = dock.CurrentRenderSnapshot
+            ?? throw new InvalidOperationException("Middle scroll hit-test fixture has no snapshot.");
+        var indexes = _GameIndexes(dock);
+        var hitChecked = 0;
+        foreach (var item in hitSnapshot.Items)
+        {
+            if (item.CenterX < 80 || item.CenterX > hitSnapshot.Contour.StageWidth - 80) continue;
+            var expected = indexes[item.Id];
+            var hit = (int?)typeof(DockView)
+                .GetMethod("LiquidHitTest", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(dock, [new Point(item.CenterX, hitSnapshot.Contour.StageHeight - 10)]);
+            Require(hit == expected,
+                $"Scrolled hit testing must map rendered {item.Id} to global index {expected}, got {hit}.");
+            if (++hitChecked >= 3) break;
+        }
+        Require(hitChecked > 0, "Middle scroll hit-test fixture must expose visible interior items.");
+
+        // Outer library endpoints still extend to the stage edges at start and end.
+        ScrollTo(0);
+        var startSnapshot = dock.CurrentRenderSnapshot
+            ?? throw new InvalidOperationException("Start scroll has no render snapshot.");
+        Require(startSnapshot.ExtendOuterCoversToStageEdges && startSnapshot.Items.Count > 0
+            && startSnapshot.Items[0].Id == games[0].Id,
+            "The start of the library must extend the actual first cover across the left flank.");
+        RequireNavClear(dock, "start");
+        ScrollTo(dock.MaximumScroll);
+        var endSnapshot = dock.CurrentRenderSnapshot
+            ?? throw new InvalidOperationException("End scroll has no render snapshot.");
+        Require(endSnapshot.ExtendOuterCoversToStageEdges && endSnapshot.Items.Count > 0
+            && endSnapshot.Items[^1].Id == games[^1].Id,
+            "The end of the library must extend the actual last cover across the right flank.");
+        RequireNavClear(dock, "end");
+
+        // Narrow stages scale the actual icon hit target geometry and keep accessibility hosts stable.
+        var narrow = new DockView { AvailableWidth = 640, IconSize = 40, IsHitTestVisible = false };
+        var eight = Enumerable.Range(0, 8)
+            .Select(i => new GameEntry($"narrow-{i}", $"Narrow {i}", "Fixture", "#384F63"))
+            .ToArray();
+        narrow.SetGames(eight);
+        LayoutDock(narrow);
+        Button? firstButton = null;
+        string? firstAutomationName = null;
+        foreach (var (available, iconSize) in new[] { (640.0, 40.0), (480.0, 40.0), (400.0, 64.0) })
+        {
+            narrow.AvailableWidth = available;
+            narrow.IconSize = iconSize;
+            InvokeDock(narrow, "ApplyLiquidSnapshot");
+            narrow.SettleLiquidForTesting();
+            LayoutDock(narrow);
+            var metrics = narrow.LiquidMetrics;
+            var effectiveIcon = metrics.IconSize;
+            Require(effectiveIcon > 0 && effectiveIcon <= iconSize
+                && Math.Abs(effectiveIcon - LiquidDockMetrics.ReferenceIconSize * metrics.Scale) < 0.01,
+                $"Narrow {available}/{iconSize}: effective icon metrics must scale uniformly, got {effectiveIcon:F2}.");
+            var buttons = GetDockField<Dictionary<string, Button>>(narrow, "_buttons");
+            Require(buttons.Count == eight.Length,
+                $"Narrow {available}/{iconSize}: small library must realize all buttons.");
+            var renderSnapshot = narrow.CurrentRenderSnapshot
+                ?? throw new InvalidOperationException("Narrow fixture has no render snapshot.");
+            foreach (var (id, button) in buttons)
+            {
+                Require(Math.Abs(button.Width - effectiveIcon) < 0.05
+                    && Math.Abs(button.Height - effectiveIcon) < 0.05,
+                    $"Narrow {available}/{iconSize}: button {id} hitbox {button.Width:F2}x{button.Height:F2} must match effective icon {effectiveIcon:F2}.");
+                Require(button.Template.FindName("Face", button) is Border face
+                    && Math.Abs(face.Width - effectiveIcon) < 0.05
+                    && Math.Abs(face.Height - effectiveIcon) < 0.05,
+                    $"Narrow {available}/{iconSize}: button {id} artwork face must match the effective icon geometry.");
+                var renderItem = renderSnapshot.Items.FirstOrDefault(item => item.Id == id)
+                    ?? throw new InvalidOperationException($"Narrow {available}/{iconSize}: missing rendered item {id}.");
+                Require(Math.Abs(Canvas.GetLeft(button) + button.Width * 0.5 - renderItem.CenterX) < 0.05,
+                    $"Narrow {available}/{iconSize}: button {id} must stay centred on its rendered slot.");
+                var automationName = AutomationProperties.GetName(button);
+                Require(!string.IsNullOrWhiteSpace(automationName),
+                    $"Narrow {available}/{iconSize}: button {id} must retain its accessible name.");
+                if (id == "narrow-0")
+                {
+                    firstButton ??= button;
+                    firstAutomationName ??= automationName;
+                    Require(ReferenceEquals(firstButton, button) && firstAutomationName == automationName,
+                        "Resizing narrow stages must keep the same accessible button host and name.");
+                }
+            }
+        }
+        Require(firstButton is not null && !string.IsNullOrWhiteSpace(firstAutomationName),
+            "Narrow stage regression must inspect the first accessible icon host.");
+    }
+
+    private static void LayoutDock(DockView dock)
+    {
+        dock.Measure(dock.PreferredWindowSize);
+        dock.Arrange(new Rect(dock.PreferredWindowSize));
+        dock.UpdateLayout();
+    }
+
+    private static object? InvokeDock(DockView dock, string method, params object[] arguments) =>
+        typeof(DockView).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(dock, arguments);
+
+    private static T GetDockField<T>(DockView dock, string name) =>
+        (T)typeof(DockView).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(dock)!;
+
+    private static void SetDockField(DockView dock, string name, object? value) =>
+        typeof(DockView).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(dock, value);
+
+    private static IReadOnlyDictionary<string, int> _GameIndexes(DockView dock) =>
+        (IReadOnlyDictionary<string, int>)GetDockField<Dictionary<string, int>>(dock, "_gameIndexes");
+
+    private static GameShelf.App.Presentation.LiquidDock.LiquidDockItemRenderState? FindRenderItem(DockView dock, string id) =>
+        dock.CurrentRenderSnapshot?.Items.FirstOrDefault(item => item.Id == id);
+
+    private static void RequireNavClear(DockView dock, string context)
+    {
+        var previous = (Button)dock.FindName("PreviousButton")!;
+        var next = (Button)dock.FindName("NextButton")!;
+        Require(previous.Visibility == Visibility.Visible && next.Visibility == Visibility.Visible,
+            $"{context}: overflow navigation buttons must be visible.");
+        var bounds = (Rect?)typeof(DockView)
+            .GetMethod("GetLiquidDockBounds", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(dock, null);
+        Require(bounds is { Width: > 1, Height: > 1 },
+            $"{context}: overflow dock must publish a dock silhouette for navigation clearance checks.");
+        var stage = dock.PreferredWindowSize;
+        foreach (var button in new[] { previous, next })
+        {
+            var rect = new Rect(Canvas.GetLeft(button), Canvas.GetTop(button), button.Width, button.Height);
+            Require(double.IsFinite(rect.X) && double.IsFinite(rect.Y)
+                && rect.Left >= -0.01 && rect.Top >= -0.01
+                && rect.Right <= stage.Width + 0.01 && rect.Bottom <= stage.Height + 0.01,
+                $"{context}: navigation button {rect} must remain reachable inside the stage {stage}.");
+            Require(!rect.IntersectsWith(bounds!.Value),
+                $"{context}: navigation button {rect} must not overlap the Liquid dock silhouette {bounds.Value}.");
+        }
+    }
+
+    private static byte[] CaptureDockPixels(DockView dock)
+    {
+        LayoutDock(dock);
+        var width = Math.Max(1, (int)Math.Ceiling(dock.PreferredWindowSize.Width));
+        var height = Math.Max(1, (int)Math.Ceiling(dock.PreferredWindowSize.Height));
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(dock);
+        var pixels = new byte[width * height * 4];
+        bitmap.CopyPixels(pixels, width * 4, 0);
+        return pixels;
+    }
+
+    private static int CountOpaquePixelsNearColumn(byte[] pixels, int width, int height, int centerX, int band)
+    {
+        if (pixels.Length < width * height * 4) return 0;
+        var left = Math.Clamp(centerX - band, 0, width - 1);
+        var right = Math.Clamp(centerX + band, 0, width - 1);
+        var opaque = 0;
+        for (var y = 0; y < height; y++)
+            for (var x = left; x <= right; x++)
+                if (pixels[(y * width + x) * 4 + 3] > 0) opaque++;
+        return opaque;
     }
 
     private static void CheckProductionArtworkEdges(Button icon, Border face, double size, double scale)

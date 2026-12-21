@@ -885,13 +885,18 @@ internal sealed class DesktopShelfWindow : Window
 
     private Rect[] BuildExclusions(DesktopNative.NativeRect windowRect)
     {
-        var exclusions = new Rect[_iconBounds.Length];
-        for (var index = 0; index < exclusions.Length; index++)
+        if (_iconBounds.Length == 0) return [];
+        List<Rect>? exclusions = null;
+        for (var index = 0; index < _iconBounds.Length; index++)
         {
             var rect = _iconBounds[index];
-            exclusions[index] = new Rect(rect.X - windowRect.Left, rect.Y - windowRect.Top, rect.Width, rect.Height);
+            if (rect.Right <= windowRect.Left || rect.Left >= windowRect.Right
+                || rect.Bottom <= windowRect.Top || rect.Top >= windowRect.Bottom)
+                continue;
+            exclusions ??= [];
+            exclusions.Add(new Rect(rect.X - windowRect.Left, rect.Y - windowRect.Top, rect.Width, rect.Height));
         }
-        return exclusions;
+        return exclusions is null ? [] : exclusions.ToArray();
     }
 
     private bool TryApplyRegion(Rect[] faces, Rect[] exclusions, bool notifyRegionFailed = true)
@@ -922,21 +927,66 @@ internal sealed class DesktopShelfWindow : Window
 #endif
         var region = DesktopNative.CreateRectRgn(0, 0, 0, 0);
         if (region == 0) throw new Win32Exception("Could not create the shelf input region.");
+        nint part = 0;
         try
         {
-            foreach (var rect in faces) Combine(rect, 2); // RGN_OR
-            foreach (var rect in exclusions ?? []) Combine(rect, 4); // RGN_DIFF: desktop icons have priority.
+            var hasExclusions = exclusions is { Length: > 0 };
+            if (faces.Length > 0 || hasExclusions)
+            {
+                part = DesktopNative.CreateRectRgn(0, 0, 0, 0);
+                if (part == 0) throw new Win32Exception("Could not create a shelf region rectangle.");
+            }
+            // Coalesce horizontally adjacent/overlapping faces with identical vertical spans.
+            var hasPending = false;
+            int pendingLeft = 0, pendingTop = 0, pendingRight = 0, pendingBottom = 0;
+            for (var i = 0; i < faces.Length; i++)
+            {
+                var rect = faces[i];
+                var left = (int)Math.Floor(rect.Left);
+                var top = (int)Math.Floor(rect.Top);
+                var right = (int)Math.Ceiling(rect.Right);
+                var bottom = (int)Math.Ceiling(rect.Bottom);
+                if (!hasPending)
+                {
+                    hasPending = true;
+                    pendingLeft = left; pendingTop = top; pendingRight = right; pendingBottom = bottom;
+                }
+                else if (top == pendingTop && bottom == pendingBottom && left <= pendingRight && right >= pendingLeft)
+                {
+                    if (left < pendingLeft) pendingLeft = left;
+                    if (right > pendingRight) pendingRight = right;
+                }
+                else
+                {
+                    Combine(pendingLeft, pendingTop, pendingRight, pendingBottom, 2); // RGN_OR
+                    pendingLeft = left; pendingTop = top; pendingRight = right; pendingBottom = bottom;
+                }
+            }
+            if (hasPending) Combine(pendingLeft, pendingTop, pendingRight, pendingBottom, 2); // RGN_OR
+            if (hasExclusions)
+            {
+                for (var i = 0; i < exclusions!.Length; i++)
+                {
+                    var rect = exclusions[i];
+                    Combine((int)Math.Floor(rect.Left), (int)Math.Floor(rect.Top),
+                        (int)Math.Ceiling(rect.Right), (int)Math.Ceiling(rect.Bottom), 4); // RGN_DIFF: desktop icons have priority.
+                }
+            }
             if (DesktopNative.SetWindowRgn(Handle, region, true) == 0) throw new Win32Exception("Could not bound desktop input to the shelf.");
             region = 0; // Ownership transferred to Windows.
         }
-        finally { if (region != 0) DesktopNative.DeleteObject(region); }
-
-        void Combine(Rect rect, int operation)
+        finally
         {
-            var part = DesktopNative.CreateRectRgn((int)Math.Floor(rect.Left), (int)Math.Floor(rect.Top), (int)Math.Ceiling(rect.Right), (int)Math.Ceiling(rect.Bottom));
-            if (part == 0) throw new Win32Exception("Could not create a shelf region rectangle.");
-            try { if (DesktopNative.CombineRgn(region, region, part, operation) == 0) throw new Win32Exception("Could not combine shelf input regions."); }
-            finally { DesktopNative.DeleteObject(part); }
+            if (part != 0) DesktopNative.DeleteObject(part);
+            if (region != 0) DesktopNative.DeleteObject(region);
+        }
+
+        void Combine(int left, int top, int right, int bottom, int operation)
+        {
+            if (!DesktopNative.SetRectRgn(part, left, top, right, bottom))
+                throw new Win32Exception("Could not update a shelf region rectangle.");
+            if (DesktopNative.CombineRgn(region, region, part, operation) == 0)
+                throw new Win32Exception("Could not combine shelf input regions.");
         }
     }
 

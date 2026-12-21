@@ -92,12 +92,17 @@ internal sealed class DockDesktopContentView : IDesktopContentView, IDockVisibil
 
     public void BeginAppearance(bool initialAttach)
     {
+        _view.CancelAnimationPreview();
         if (initialAttach) _view.PrepareForShow();
         _view.RequestShowDock();
     }
 
     /// <summary>Returns false while a launch presentation owns the scene and defers the hide.</summary>
-    public bool BeginDisappearance() => _view.RequestHideDock();
+    public bool BeginDisappearance()
+    {
+        _view.CancelAnimationPreview();
+        return _view.RequestHideDock();
+    }
 
     /// <summary>Host adapter path for an immediate settled visible frame (never hidden bounds).</summary>
     public void ShowImmediately() => _view.CompleteVisibilityToVisible();

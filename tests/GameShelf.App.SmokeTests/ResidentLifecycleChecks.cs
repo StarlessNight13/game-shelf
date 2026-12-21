@@ -1,12 +1,18 @@
 using System.IO;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
+using GameShelf.App.Background;
 using GameShelf.App.Controls;
+using GameShelf.App.Discovery;
 using GameShelf.App.Hosting;
 using GameShelf.App.Presentation;
+using GameShelf.App.Settings;
 using GameShelf.App.Views;
 using GameShelf.Core.Catalog;
+using GameShelf.Core.Discovery;
+using GameShelf.Core.Settings;
 
 namespace GameShelf.App.SmokeTests;
 
@@ -15,15 +21,38 @@ internal static partial class Program
     private static int RunDockBackgroundContracts()
     {
         var result = 1;
-        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        app.Startup += (_, _) =>
+        using var app = new IsolatedLifecycleApplication();
+        app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml") });
+        app.Started = async () =>
         {
             try
             {
+                await CheckSettingsPreviewRuntimeAsync();
                 DockChecks.Run();
                 DockLaunchAnimationChecks.Run();
                 DockVisibilityAnimationChecks.Run();
-                Console.WriteLine("PASS: focused background Dock view contracts. SKIP: visible input, focus, menu popup and desktop acceptance.");
+                Console.WriteLine("PASS: focused background Dock view and actual Settings Preview runtime contracts. SKIP: visible input, focus, menu popup and desktop acceptance.");
+                result = 0;
+            }
+            catch (Exception exception) { Console.Error.WriteLine(exception); }
+            finally { app.Shutdown(result); }
+        };
+        app.Run();
+        return result;
+    }
+
+    private static int RunArtworkBackgroundContracts()
+    {
+        var result = 1;
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.Startup += async (_, _) =>
+        {
+            try
+            {
+                await CheckLibraryControllerAsync();
+                CheckArtwork();
+                await CheckArtworkRefreshControllerAsync();
+                Console.WriteLine("PASS: focused background library/artwork refresh contracts. SKIP: board contracts, visible controller, focus, keyboard, popup and physical interaction checks.");
                 result = 0;
             }
             catch (Exception exception) { Console.Error.WriteLine(exception); }
@@ -69,7 +98,8 @@ internal static partial class Program
             typeof(App).GetProperty(nameof(DataDirectory))!.SetValue(this, _data);
             typeof(App).GetProperty(nameof(ArtworkCacheDirectory))!.SetValue(this, Path.Combine(_data, "artwork"));
         }
-        protected override void OnStartup(StartupEventArgs e) { }
+        internal Action? Started { get; set; }
+        protected override void OnStartup(StartupEventArgs e) { Started?.Invoke(); }
         public void Dispose() => Directory.Delete(_data, true);
     }
 
@@ -83,6 +113,169 @@ internal static partial class Program
         public event EventHandler? StateChanged { add { } remove { } }
         public Task SetModeAsync(DesktopHostMode mode, string? monitorDevice = null) { Mode = mode; return Task.CompletedTask; }
         public void Dispose() { }
+    }
+
+    private static async Task CheckSettingsPreviewRuntimeAsync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "GameShelf-settings-preview-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var settingsPath = Path.Combine(root, "settings.json");
+        var store = new JsonSettingsStore(settingsPath);
+        var session = new SettingsSession(store, new IsolatedLogonStartup());
+        await session.LoadAsync();
+        await session.SaveAsync(new UserSettings
+        {
+            Layout = LayoutMode.Dock,
+            DesktopMode = true,
+            InstalledLibrary = false,
+            DockHorizontalPosition = 0.5,
+            DockAnchorMode = DockAnchorMode.EdgeConnected,
+            DockCoverMode = DockCoverMode.LiquidBleed,
+            DockIconSize = 40
+        });
+        typeof(App).GetProperty(nameof(App.Settings))!.SetValue(Application.Current, session);
+
+        var controller = new MainWindow();
+        var host = new FeedbackHost { Mode = DesktopHostMode.Desktop };
+        var library = new LibraryController(new GameLibraryCatalog([]), new ManualGameLibrarySource(Path.Combine(root, "manual.json")));
+        SettingsWindow? editor = null;
+        DockView? previewDock = null;
+        DockView? desktopDock = null;
+        try
+        {
+            SetField(controller, "_host", host);
+            SetField(controller, "_requestedHostMode", (DesktopHostMode?)DesktopHostMode.Desktop);
+            await library.RefreshAsync(false);
+            SetField(controller, "_library", library);
+            await ApplyMainWindowAsync(controller);
+
+            previewDock = (DockView?)GetField(controller, "_previewDock")
+                ?? throw new InvalidOperationException("Dock preview view was not created.");
+            var preview = previewDock;
+            preview.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            preview.SetLiquidReducedMotionForTesting(true);
+            preview.SettleLiquidForTesting();
+
+            desktopDock = new DockView { IsHitTestVisible = false };
+            desktopDock.SetGames(library.Snapshot.Games);
+            desktopDock.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            desktopDock.SetLiquidReducedMotionForTesting(true);
+            desktopDock.SettleLiquidForTesting();
+            SetField(controller, "_desktopDock", new WeakReference<DockView>(desktopDock));
+
+            var initialPreviewCenter = preview.CurrentRenderSnapshot!.Items[0].CenterX;
+            var initialDesktopCenter = desktopDock.CurrentRenderSnapshot!.Items[0].CenterX;
+            var initialLeft = controller.Left;
+            var stageWidth = preview.PreferredWindowSize.Width;
+            var workArea = SystemParameters.WorkArea;
+
+            editor = new SettingsWindow(session, library.Snapshot.Games, [], () => ApplyMainWindowAsync(controller),
+                previewStarted: false, styleDataDirectory: root);
+            editor.ShowCategory(SettingsCategory.DockOptions);
+            var circles = (RadioButton)editor.FindName("DockCoverModeCircles")!;
+            var floating = (RadioButton)editor.FindName("DockAnchorModeFloating")!;
+            var position = (Slider)editor.FindName("DockHorizontalPositionSlider")!;
+            var previewButton = (Button)editor.FindName("Apply")!;
+
+            circles.IsChecked = true;
+            floating.IsChecked = true;
+            position.Value = 1.0;
+            previewButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await UntilAsync(() => previewButton.IsEnabled
+                && preview.AnchorMode == DockAnchorMode.Floating && preview.CoverMode == DockCoverMode.Circles
+                && Math.Abs(preview.HorizontalPosition - 1.0) < 1e-6
+                && desktopDock.AnchorMode == DockAnchorMode.Floating && desktopDock.CoverMode == DockCoverMode.Circles
+                && Math.Abs(desktopDock.HorizontalPosition - 1.0) < 1e-6);
+
+            var appliedPreview = preview.CurrentRenderSnapshot!;
+            var appliedDesktop = desktopDock.CurrentRenderSnapshot!;
+            Require(appliedPreview.BleedMix < 0.01 && appliedPreview.EdgeMix < 0.01
+                && appliedPreview.Contour.BottomY < appliedPreview.Contour.StageHeight - 1,
+                "Settings Preview did not apply the new Anchor/Cover shape to the live preview Dock.");
+            Require(appliedDesktop.BleedMix < 0.01 && appliedDesktop.EdgeMix < 0.01
+                && appliedDesktop.Contour.BottomY < appliedDesktop.Contour.StageHeight - 1,
+                "Settings Preview did not apply the new Anchor/Cover shape to the attached desktop Dock view.");
+            Require(appliedPreview.Items[0].CenterX > initialPreviewCenter + 0.5
+                && appliedDesktop.Items[0].CenterX > initialDesktopCenter + 0.5,
+                "Settings Preview did not shift the live Dock content for the new horizontal position.");
+            if (workArea.Width > stageWidth + 1)
+                Require(controller.Left > initialLeft + 0.5,
+                    "Settings Preview did not reposition the Dock preview window for the new horizontal position.");
+
+            var storedAfterPreview = await new JsonSettingsStore(settingsPath).LoadAsync();
+            Require(storedAfterPreview.Settings.DockAnchorMode == DockAnchorMode.EdgeConnected
+                && storedAfterPreview.Settings.DockCoverMode == DockCoverMode.LiquidBleed
+                && Math.Abs(storedAfterPreview.Settings.DockHorizontalPosition - 0.5) < 1e-6,
+                "Settings Preview persisted the unsaved Dock draft.");
+
+            // Normal motion path: a Preview change must retarget and start the Liquid frame loop.
+            preview.SetLiquidReducedMotionForTesting(false);
+            var bleed = (RadioButton)editor.FindName("DockCoverModeLiquidBleed")!;
+            var edge = (RadioButton)editor.FindName("DockAnchorModeEdgeConnected")!;
+            bleed.IsChecked = true;
+            edge.IsChecked = true;
+            position.Value = 0.0;
+            previewButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await UntilAsync(() => previewButton.IsEnabled
+                && preview.AnchorMode == DockAnchorMode.EdgeConnected && preview.CoverMode == DockCoverMode.LiquidBleed
+                && Math.Abs(preview.HorizontalPosition) < 1e-6);
+            Require(preview.IsFrameSubscribed || preview.CurrentNumericSnapshot!.IsSettled,
+                "Settings Preview changed Dock shape without retargeting the Liquid frame loop.");
+            preview.SettleLiquidForTesting();
+            var restoredPreview = preview.CurrentRenderSnapshot!;
+            Require(restoredPreview.BleedMix > 0.99 && restoredPreview.EdgeMix > 0.99
+                && Math.Abs(restoredPreview.Contour.BottomY - restoredPreview.Contour.StageHeight) < 0.01
+                && restoredPreview.Items[0].CenterX < appliedPreview.Items[0].CenterX - 0.5,
+                "Settings Preview did not settle the live Dock back to Liquid Bleed / Edge-Connected at the left position.");
+
+            // Cancel/rollback restores the pre-dialog runtime Dock state.
+            session.RollbackPreview(keepPreview: true);
+            preview.SetLiquidReducedMotionForTesting(true);
+            desktopDock.SetLiquidReducedMotionForTesting(true);
+            await ApplyMainWindowAsync(controller);
+            Require(preview.AnchorMode == DockAnchorMode.EdgeConnected && preview.CoverMode == DockCoverMode.LiquidBleed
+                && Math.Abs(preview.HorizontalPosition - 0.5) < 1e-6
+                && desktopDock.AnchorMode == DockAnchorMode.EdgeConnected && desktopDock.CoverMode == DockCoverMode.LiquidBleed
+                && Math.Abs(desktopDock.HorizontalPosition - 0.5) < 1e-6,
+                "Cancel rollback did not restore the live Dock Anchor/Cover/position.");
+            Require(preview.CurrentRenderSnapshot!.BleedMix > 0.99
+                && Math.Abs(preview.CurrentRenderSnapshot!.Items[0].CenterX - initialPreviewCenter) < 0.01,
+                "Cancel rollback did not restore the live Dock rendered shape and position.");
+
+            // Save persists the applied draft.
+            var savedDraft = session.Current with
+            {
+                DockAnchorMode = DockAnchorMode.Floating,
+                DockCoverMode = DockCoverMode.Circles,
+                DockHorizontalPosition = 1.0
+            };
+            session.Preview(savedDraft);
+            await ApplyMainWindowAsync(controller);
+            await session.SavePreviewAsync(savedDraft, updateStartup: false);
+            var persisted = await new JsonSettingsStore(settingsPath).LoadAsync();
+            Require(persisted.Settings.DockAnchorMode == DockAnchorMode.Floating
+                && persisted.Settings.DockCoverMode == DockCoverMode.Circles
+                && Math.Abs(persisted.Settings.DockHorizontalPosition - 1.0) < 1e-6
+                && preview.AnchorMode == DockAnchorMode.Floating && preview.CoverMode == DockCoverMode.Circles,
+                "Save did not persist or keep the applied Dock Anchor/Cover/position.");
+            Console.WriteLine("PASS: actual Settings Preview -> MainWindow Apply updates live preview/desktop Dock shape and position without Save, Cancel rolls back and Save persists.");
+        }
+        finally
+        {
+            if (session.IsPreviewing) session.RollbackPreview();
+            try { editor?.Close(); } catch { }
+            try { previewDock?.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent)); } catch { }
+            try { desktopDock?.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent)); } catch { }
+            try { controller.Close(); } catch { }
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    private static async Task ApplyMainWindowAsync(MainWindow controller)
+    {
+        var task = (Task)typeof(MainWindow).GetMethod("ApplyPreferencesAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(controller, null)!;
+        await task;
     }
 
     private static async Task CheckResidentFeedbackAsync()

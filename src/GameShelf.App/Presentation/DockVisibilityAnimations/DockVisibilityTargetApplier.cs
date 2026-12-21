@@ -130,6 +130,7 @@ internal sealed class DockVisibilityTrayApplier
     private readonly FrameworkElement _target;
     private readonly Func<CornerRadius>? _cornerRadiusProvider;
     private readonly Func<bool>? _suppressSheenProvider;
+    private readonly Func<Geometry?>? _sheenGeometryProvider;
     private readonly DockVisibilityTargetApplier _transformApplier;
     private bool _effectAttached;
     private Effect? _priorEffect;
@@ -145,11 +146,13 @@ internal sealed class DockVisibilityTrayApplier
     public DockVisibilityTrayApplier(
         FrameworkElement target,
         Func<CornerRadius>? cornerRadiusProvider = null,
-        Func<bool>? suppressSheenProvider = null)
+        Func<bool>? suppressSheenProvider = null,
+        Func<Geometry?>? sheenGeometryProvider = null)
     {
         _target = target ?? throw new ArgumentNullException(nameof(target));
         _cornerRadiusProvider = cornerRadiusProvider;
         _suppressSheenProvider = suppressSheenProvider;
+        _sheenGeometryProvider = sheenGeometryProvider;
         _transformApplier = new DockVisibilityTargetApplier(target, new Point(0.5, 1));
     }
 
@@ -163,6 +166,7 @@ internal sealed class DockVisibilityTrayApplier
         var effectiveAllowBlur = allowSoftBlur && !highContrast;
         var cornerRadius = ResolveCornerRadius(style);
         if (_lastApplied is { } last
+            && _sheenGeometryProvider is null
             && last.VisualEquals(frame)
             && _lastSheenSuppressed == suppressSheen
             && _lastAllowSoftBlur == effectiveAllowBlur
@@ -197,7 +201,6 @@ internal sealed class DockVisibilityTrayApplier
         {
             _target.Effect = _priorEffect;
             _priorEffect = null;
-            _blurEffect = null;
             _effectAttached = false;
             changed = true;
         }
@@ -210,6 +213,33 @@ internal sealed class DockVisibilityTrayApplier
             {
                 _sheenOverlay.Opacity = sheenOpacity;
                 _sheenOverlay.CornerRadius = cornerRadius;
+                if (_sheenGeometryProvider is not null)
+                {
+                    var geometry = _sheenGeometryProvider();
+                    var bounds = geometry?.Bounds ?? Rect.Empty;
+                    if (bounds.IsEmpty || !DockVisibilityMath.IsFiniteRect(bounds) || bounds.Width <= 0 || bounds.Height <= 0)
+                    {
+                        _sheenOverlay.Opacity = 0;
+                    }
+                    else
+                    {
+                        // The renderer occupies a full stage. Anchor brush coordinates to the
+                        // actual surface, then clip to its silhouette within that same stage.
+                        _sheenOverlay.HorizontalAlignment = HorizontalAlignment.Left;
+                        _sheenOverlay.VerticalAlignment = VerticalAlignment.Top;
+                        _sheenOverlay.Margin = new Thickness(bounds.X, bounds.Y, 0, 0);
+                        _sheenOverlay.Width = bounds.Width;
+                        _sheenOverlay.Height = bounds.Height;
+                        _sheenOverlay.CornerRadius = new CornerRadius(0);
+                        var clip = geometry!.Clone();
+                        clip.Transform = new TransformGroup { Children =
+                        {
+                            geometry.Transform.Clone(), new TranslateTransform(-bounds.X, -bounds.Y)
+                        }};
+                        clip.Freeze();
+                        _sheenOverlay.Clip = clip;
+                    }
+                }
                 var offset = DockVisibilityMath.FiniteOr(frame.SheenOffset, 0.5);
                 _sheenTransform.X = (offset - 0.5) * 2.0;
             }
@@ -238,7 +268,6 @@ internal sealed class DockVisibilityTrayApplier
             _effectAttached = false;
             changed = true;
         }
-        _blurEffect = null;
         if (_sheenOverlay is not null)
         {
             RemoveSheenOverlay();
@@ -264,7 +293,8 @@ internal sealed class DockVisibilityTrayApplier
                 return true;
             }
         }
-        return IsTargetSurfaceTransparent();
+        // A custom renderer supplies its own surface; hidden legacy Borders are not its fill.
+        return _sheenGeometryProvider is null && IsTargetSurfaceTransparent();
     }
 
     private bool IsTargetSurfaceTransparent()

@@ -33,6 +33,7 @@ internal static partial class Program
         CheckPerformanceBuild();
         var background = args.Contains("--background", StringComparer.Ordinal);
         var dockOnly = args.Contains("--dock-only", StringComparer.Ordinal);
+        var artworkOnly = args.Contains("--artwork-only", StringComparer.Ordinal);
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
         if (!background)
         {
@@ -49,6 +50,7 @@ internal static partial class Program
         }
 #endif
         if (dockOnly) return RunDockBackgroundContracts();
+        if (artworkOnly) return RunArtworkBackgroundContracts();
         {
             try { CheckBoardContracts(); }
             catch (Exception exception) { Console.Error.WriteLine(exception); return 1; }

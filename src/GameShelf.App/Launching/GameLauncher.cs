@@ -38,8 +38,17 @@ internal sealed class GameLauncher(
             if (current.Id != game.Id || current.IsDemo) return Result(LaunchOutcome.InvalidTarget);
             var request = await Task.Run(() => LaunchRequest.CreateAsync(current, cancellationToken, selected), cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            await executor.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
-            return Result(LaunchOutcome.Accepted);
+            LaunchProcessEvidence? evidence = null;
+            if (executor is ILaunchEvidenceExecutor evidenceExecutor)
+                evidence = await evidenceExecutor.ExecuteWithEvidenceAsync(request, cancellationToken).ConfigureAwait(false);
+            else
+                await executor.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
+            if (evidence is not null && request is LaunchRequest.Executable executable
+                && evidence.ExecutablePath is not null
+                && string.Equals(evidence.ExecutablePath, executable.Path, StringComparison.OrdinalIgnoreCase))
+                evidence = evidence with { IsValidatedExecutableIdentity = true };
+            // Accepted means Windows accepted dispatch, not that a game finished loading.
+            return evidence is null ? Result(LaunchOutcome.Accepted) : Result(LaunchOutcome.Accepted) with { ProcessEvidence = evidence };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return Result(LaunchOutcome.Cancelled); }
         catch (LaunchValidationException e) { return Result(e.Outcome); }

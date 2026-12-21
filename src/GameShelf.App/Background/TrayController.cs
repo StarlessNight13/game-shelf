@@ -22,9 +22,13 @@ public sealed class TrayController : IDisposable
     internal nint Handle => _source.Handle;
     internal ContextMenu Menu => _menu;
 
-    public TrayController(Action show, Action settings, Action refresh, Action preview, Action hide, Action exit)
+    public uint PauseMessage { get; set; }
+    public Func<bool, bool>? SetPauseRequested { get; set; }
+
+    public TrayController(Action show, Action settings, Action refresh, Action preview, Action hide, Action exit,
+        string? controlWindowName = null, Action? togglePause = null, Func<bool>? isPaused = null)
     {
-        _source = new HwndSource(new HwndSourceParameters("Game Shelf tray")
+        _source = new HwndSource(new HwndSourceParameters(controlWindowName ?? "Game Shelf tray")
         { WindowStyle = unchecked((int)0x80000000), Width = 0, Height = 0, PositionX = -32000, PositionY = -32000 });
         _source.AddHook(Message);
         _taskbarCreated = RegisterWindowMessage("TaskbarCreated");
@@ -34,6 +38,13 @@ public sealed class TrayController : IDisposable
         Add("Refresh library", refresh);
         Add("Preview mode", preview);
         Add("Hide desktop controls", hide);
+        if (togglePause is not null)
+        {
+            var pause = new MenuItem { Header = "Pause Game Shelf", IsCheckable = true };
+            pause.Click += (_, _) => togglePause();
+            _menu.Opened += (_, _) => pause.IsChecked = isPaused?.Invoke() == true;
+            _menu.Items.Add(pause);
+        }
         _menu.Items.Add(new Separator());
         Add("Exit", exit);
         _menu.Closed += (_, _) => PostMessage(_source.Handle, 0, 0, 0);
@@ -79,6 +90,11 @@ public sealed class TrayController : IDisposable
     private nint Message(nint window, int message, nint wParam, nint lParam, ref bool handled)
     {
         if (_disposed) return 0;
+        if (PauseMessage != 0 && message == PauseMessage && SetPauseRequested is not null)
+        {
+            handled = true;
+            return SetPauseRequested(wParam != 0) ? 2 : 1;
+        }
         if (_taskbarCreated != 0 && message == _taskbarCreated) Recreate();
         if (message == CallbackMessage)
         {

@@ -1,0 +1,46 @@
+{
+  "environment": {
+    "os": "Windows 11 10.0.26200",
+    "sdk": "10.0.401",
+    "runtime": ".NET 10.0.12",
+    "isolated": "temporary Windows-local snapshot; normal user settings, artwork and startup state untouched"
+  },
+  "source_freeze": {
+    "head_commit": "b6b77749a369834d3291b6e6317d6cf2b63d1700",
+    "git_diff_sha256": "02b543cb65f004bd842834740bb8c2666abbdb7f83c2eda91282774f94074b6f",
+    "includes_preexisting_readme": true,
+    "source_manifest": "source-manifest.txt",
+    "note": "Docs edits after validation are docs-only; frozen production code hashes are preserved in source-manifest.txt"
+  },
+  "final_validation": {
+    "file": "final-validation.json",
+    "combined_same_source": "restore/build 0/0; Core PASS; Liquid Dock 91 assertions PASS; Launching PASS; Settings --background PASS; App --background --dock-only PASS",
+    "responsive_app_dock": "Release build 0/0; App --background --dock-only PASS (no stale shadow failure)",
+    "offscreen_actual_dockview_qa": "same-source corrected reflection rerun PASS: Passed checks 8, Findings 0 (8 states, morph, narrow min 0.75/9 DIP title, 1050 global 525 all modes nonblank/nav clear, legacy shadow diff 0, overlays 0 diff, no halo, Loaded/Unloaded cleanup); no real HWND/Composition/OS settings"
+  },
+  "live_integration": {
+    "status": "production source frozen and validation passed; reviews closed except explicit gaps noted below",
+    "library_subset_behavior": "Small non-scrolling libraries simulate the complete row on the centered reference stage; large libraries simulate/render only the bounded viewport window (visibleCapacity + 2x6 overscan items, six each side) with focus kept in the window and stable global indices/scroll.",
+    "shared_adapter": "Engine-neutral LiquidDockRenderSnapshotAdapter (offset + visible slice) lives under Presentation/LiquidDock; live Dock uses it and Settings preview uses the sibling shared snapshot adapter from the same file.",
+    "rebase_limitation": "Rebase/window shift reconstructs LiquidDockSimulation and loses the wave across disjoint windows; documented limitation pending actual motion acceptance.",
+    "running_focus_limitations": "Detects validated manual/sessionExecutable identities and owned PID + start-time; protocol Steam/Epic launches, already-running Store games without owned identity, and protected/unreadable processes are not detected."
+  },
+  "reviews": {
+    "numeric_title_settings_runtime": "closed",
+    "final_luna_layout_review": "failed usage quota; do not claim pass",
+    "manager_focused_layout_diff_review": "completed, no concrete defect",
+    "external_independent_final_source_review": "gap explicit",
+    "independent_actual_view_qa": "passed (0 findings)"
+  },
+  "earlier_evidence_preserved": {
+    "numeric_profile": "numeric-profile.json (single-host numeric costs only; 1000-item profile was not rerun after bounded subset change)",
+    "earlier_renderer_harness": "46 checks/10 synthetic states passed; before-fix closure reproduction 13; synthetic/offscreen only",
+    "earlier_snapshots": "Prior combined/running/shadow-fix logs and historical App Dock pass are snapshots only; superseded where noted by final-validation.json"
+  },
+  "known_gaps": [
+    "General GameShelf.App.SmokeTests --background board assertion scoped out; no general App background pass claimed",
+    "Hosting background checks not run (secondary display unverified)",
+    "Actual Windows desktop screenshots (8 states/morph), physical input, real games, multi-monitor/mixed DPI/topology/taskbar, live OS high-contrast/reduced-motion, presented FPS/GPU acceptance remain pending; no interactive desktop session authorized",
+    "No feature-complete claim"
+  ]
+}

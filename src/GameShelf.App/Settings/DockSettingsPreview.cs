@@ -1,9 +1,11 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using GameShelf.App.Presentation;
 using GameShelf.App.Presentation.DockVisibilityAnimations;
 using GameShelf.App.Presentation.LaunchAnimations;
+using GameShelf.App.Presentation.LiquidDock;
 using GameShelf.Core.Settings;
 
 namespace GameShelf.App.Settings;
@@ -91,10 +93,11 @@ public static class DockPreviewLayout
 
 /// <summary>
 /// Illustrative, noninteractive Dock tray shown in Settings. It accepts no input.
-/// The tray and non-highlighted icons are drawn statically; the highlighted
-/// center icon is a real child stage (at base icon size, magnified by an outer
-/// transform exactly like a Dock button) so the shared launch-animation host
-/// can play the selected animation against it.
+/// In Liquid preview mode (<see cref="LiquidPreviewEnabled"/>), renders the real
+/// <see cref="LiquidDockSimulation"/> + <see cref="LiquidDockRenderer"/> surface with
+/// smooth morph/crossfade and a single rendering subscription held only while animating.
+/// Existing launch/visibility previews run cleanly against the shared scene while pausing
+/// the liquid loop so two animation loops never run simultaneously.
 /// </summary>
 public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
 {
@@ -159,6 +162,7 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
     private DockLaunchAnimationSpec _launchSpec = DockLaunchAnimationSpec.Default;
     private bool _spotlightDimmed;
     private bool? _reducedMotionOverride;
+    private bool? _highContrastOverride;
     private DockVisibilityAnimationController? _visibilityController;
     private DockVisibilityAnimationKind? _activeVisibilityPreviewKind;
     private bool _activeVisibilityRespectsReducedMotion;
@@ -167,6 +171,29 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
     private Rect _trayLocalArrangedRect;
     private (double IconSize, double HorizontalPosition, double BottomOffset, bool Connected)? _trayLayoutSignature;
     private const double MaximumVisibilityAmbientHeight = 220;
+
+    internal const int LiquidPreviewItemCount = 8;
+    internal const int LiquidDefaultHoverIndex = 3;
+    private static readonly string[] LiquidSampleIds =
+        ["sample-0", "sample-1", "sample-2", "sample-3", "sample-4", "sample-5", "sample-6", "sample-7"];
+    private static readonly string[] LiquidSampleTitles =
+        ["Elden Ring", "Cyberpunk 2077", "Hollow Knight", "Hades II", "Armored Core VI", "Sekiro", "Baldur's Gate 3", "Disco Elysium"];
+    private static readonly bool[] LiquidSampleRunning =
+        [true, false, false, true, false, false, false, false];
+    private static readonly Lazy<ImageSource[]> LiquidSampleArtworks = new(CreateLiquidPlaceholderArtworks);
+
+    private readonly Grid _liquidHost;
+    private readonly LiquidDockRenderer _liquidRenderer;
+    private readonly LiquidDockSimulation _liquidSimulation;
+    private bool _liquidPreviewEnabled;
+    private DockCoverMode _coverMode = DockCoverMode.LiquidBleed;
+    private DockAnchorMode _anchorMode = DockAnchorMode.EdgeConnected;
+    private bool _liquidHoverActive;
+    private int _liquidHoverIndex = LiquidDefaultHoverIndex;
+    private bool _liquidRenderingAttached;
+    private TimeSpan? _lastLiquidRenderTime;
+    private LiquidDockSnapshot? _lastLiquidNumericSnapshot;
+    private LiquidDockRenderSnapshot? _lastLiquidRenderSnapshot;
 
     public DockSettingsPreview()
     {
@@ -256,8 +283,27 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
             VerticalAlignment = VerticalAlignment.Bottom
         };
         _effectOverlayHost = new Grid { IsHitTestVisible = false, ClipToBounds = false };
+        _liquidSimulation = new LiquidDockSimulation(
+            LiquidPreviewItemCount,
+            LiquidDockMetrics.Default,
+            LiquidDockCoverStyle.LiquidBleed,
+            LiquidDockAnchor.EdgeConnected);
+        _liquidRenderer = new LiquidDockRenderer
+        {
+            IsHitTestVisible = false,
+            Focusable = false
+        };
+        _liquidHost = new Grid
+        {
+            IsHitTestVisible = false,
+            Focusable = false,
+            ClipToBounds = true,
+            Visibility = Visibility.Collapsed
+        };
+        _liquidHost.Children.Add(_liquidRenderer);
         Children.Add(_visibilityAmbientHost);
         Children.Add(_scene);
+        Children.Add(_liquidHost);
         Children.Add(_ambientHost);
         Children.Add(_effectOverlayHost);
         _environment = new DockLaunchAnimationEnvironment(_stageContent, _stageOverlay)
@@ -270,13 +316,16 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         };
         _auroraPresenter = new EmbeddedAuroraPresenter(_ambientHost, AuroraGlowEdge.Bottom,
             () => SystemParameters.HighContrast ? SystemColors.HighlightColor : null);
-        _auroraScene = new DockAuroraScene(_scene, _effectOverlayHost, _auroraPresenter, () => PreviewOriginFraction());
+        _auroraScene = new DockAuroraScene(_scene, _auroraPresenter, () => PreviewOriginFraction());
         _environment.AuroraScene = _auroraScene;
         _launchHost = new DockLaunchAnimationHost();
+        _launchHost.SessionCompleted += LaunchPreview_Ended;
+        _launchHost.SessionTimedOut += LaunchPreview_Ended;
         _launchHost.Register(LaunchAnimationPreviewKey, _environment);
         Loaded += DockSettingsPreview_Loaded;
         Unloaded += DockSettingsPreview_Unloaded;
         SyncStage();
+        PushLiquidSnapshot();
     }
 
     private DockPreviewResult CurrentLayout() =>
@@ -339,6 +388,355 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
             owner.ArrangeSceneChildren(finalSize);
             return finalSize;
         }
+    }
+
+    /// <summary>
+    /// Enables the live Liquid Dock simulation + renderer preview inside Settings.
+    /// Defaults to false so legacy standalone preview fixtures keep exact existing behavior.
+    /// </summary>
+    public bool LiquidPreviewEnabled
+    {
+        get => _liquidPreviewEnabled;
+        set
+        {
+            if (_liquidPreviewEnabled == value) return;
+            _liquidPreviewEnabled = value;
+            UpdatePreviewLayerVisibility();
+            InvalidatePreview();
+        }
+    }
+
+    public DockCoverMode CoverMode => _coverMode;
+    public DockAnchorMode AnchorMode => _anchorMode;
+    public bool IsLiquidHoverPreviewActive => _liquidHoverActive;
+
+    internal LiquidDockRenderer LiquidRendererForTesting => _liquidRenderer;
+    internal LiquidDockSimulation LiquidSimulationForTesting => _liquidSimulation;
+    internal LiquidDockSnapshot? CurrentLiquidNumericSnapshotForTesting => _lastLiquidNumericSnapshot;
+    internal LiquidDockRenderSnapshot? CurrentLiquidRenderSnapshotForTesting => _lastLiquidRenderSnapshot;
+    internal bool IsLiquidRenderingAttachedForTesting => _liquidRenderingAttached;
+    internal bool IsLiquidSurfaceVisibleForTesting => _liquidHost.Visibility == Visibility.Visible;
+
+    /// <summary>Test hook overriding <see cref="SystemParameters.HighContrast"/> for liquid preview checks.</summary>
+    internal bool? HighContrastOverrideForTesting
+    {
+        get => _highContrastOverride;
+        set
+        {
+            if (_highContrastOverride == value) return;
+            _highContrastOverride = value;
+            PushLiquidSnapshot();
+            InvalidatePreview();
+        }
+    }
+
+    private bool EffectiveHighContrast => _highContrastOverride ?? SystemParameters.HighContrast;
+
+    /// <summary>
+    /// Updates the Liquid Dock cover/anchor targets and animates smoothly via the single
+    /// shared rendering loop (or snaps immediately when reduced motion is active).
+    /// </summary>
+    public void SetLiquidModes(DockCoverMode coverMode, DockAnchorMode anchorMode, bool snap = false)
+    {
+        var nextStyle = ToLiquidCoverStyle(coverMode);
+        var nextAnchor = ToLiquidAnchor(anchorMode);
+        var changed = _coverMode != coverMode || _anchorMode != anchorMode;
+        _coverMode = coverMode;
+        _anchorMode = anchorMode;
+
+        if (_liquidPreviewEnabled && changed)
+        {
+            CancelLaunchAnimationPreview();
+            CancelVisibilityAnimationPreview();
+        }
+
+        _liquidSimulation.CoverStyle = nextStyle;
+        _liquidSimulation.Anchor = nextAnchor;
+
+        if (snap || EffectiveReducedMotion)
+        {
+            SnapLiquidToTargets();
+        }
+        else
+        {
+            UpdatePreviewLayerVisibility();
+            PushLiquidSnapshot();
+            if (_liquidPreviewEnabled && !_liquidSimulation.IsSettled && !IsLaunchAnimationActive && !IsVisibilityPreviewActive)
+                EnsureLiquidRendering();
+        }
+
+        InvalidateArrange();
+    }
+
+    /// <summary>Toggles the illustrative hover/wave lift preview on the specified item.</summary>
+    public void SetLiquidHoverPreview(bool active, int itemIndex = LiquidDefaultHoverIndex)
+    {
+        var clamped = Math.Clamp(itemIndex, 0, LiquidPreviewItemCount - 1);
+        _liquidHoverActive = active;
+        _liquidHoverIndex = clamped;
+
+        if (_liquidPreviewEnabled)
+        {
+            CancelLaunchAnimationPreview();
+            CancelVisibilityAnimationPreview();
+        }
+
+        _liquidSimulation.Resume();
+        if (active)
+            _liquidSimulation.SetFocus(clamped);
+        else
+            _liquidSimulation.ClearFocus();
+
+        if (EffectiveReducedMotion)
+        {
+            AdvanceLiquidSimulationToSettled();
+        }
+        else
+        {
+            UpdatePreviewLayerVisibility();
+            PushLiquidSnapshot();
+            if (_liquidPreviewEnabled && !_liquidSimulation.IsSettled && !IsLaunchAnimationActive && !IsVisibilityPreviewActive)
+                EnsureLiquidRendering();
+        }
+    }
+
+    /// <summary>Snaps the liquid simulation immediately to its current cover/anchor endpoint.</summary>
+    public void SnapLiquidToTargets()
+    {
+        DetachLiquidRendering();
+        var focused = _liquidHoverActive ? _liquidHoverIndex : (int?)null;
+        _liquidSimulation.Reset(LiquidPreviewItemCount);
+        if (focused is { } index)
+        {
+            _liquidSimulation.SetFocus(index);
+            AdvanceLiquidSimulationToSettled();
+        }
+        else
+        {
+            PushLiquidSnapshot();
+        }
+        UpdatePreviewLayerVisibility();
+    }
+
+    /// <summary>Stops the liquid rendering subscription cleanly while preserving current state.</summary>
+    internal void SuspendLiquidPreview()
+    {
+        DetachLiquidRendering();
+        _liquidSimulation.Suspend();
+    }
+
+    /// <summary>
+    /// Resumes or snaps the liquid preview upon entering the Dock options page, while
+    /// preserving scene ownership if a launch or visibility preview is already active.
+    /// </summary>
+    internal void ResumeLiquidPreview()
+    {
+        if (!_liquidPreviewEnabled)
+            return;
+        if (EffectiveReducedMotion)
+        {
+            SnapLiquidToTargets();
+            return;
+        }
+        if (IsLaunchAnimationActive || IsVisibilityPreviewActive)
+        {
+            DetachLiquidRendering();
+            _liquidSimulation.Suspend();
+            _liquidHost.Visibility = Visibility.Collapsed;
+            _scene.Visibility = Visibility.Visible;
+            return;
+        }
+        _liquidSimulation.Resume();
+        PushLiquidSnapshot();
+        UpdatePreviewLayerVisibility();
+    }
+
+    /// <summary>Refreshes liquid snapshot theme/reduced-motion state after OS parameter changes.</summary>
+    internal void RefreshLiquidSystemState()
+    {
+        if (EffectiveReducedMotion && !_liquidSimulation.IsSettled)
+            SnapLiquidToTargets();
+        else
+            PushLiquidSnapshot();
+        UpdatePreviewLayerVisibility();
+        InvalidatePreview();
+    }
+
+    /// <summary>Advances the liquid simulation deterministically for background tests.</summary>
+    internal bool AdvanceLiquidPreviewForTesting(TimeSpan elapsed)
+    {
+        _liquidSimulation.Resume();
+        var keepGoing = _liquidSimulation.Step(elapsed);
+        PushLiquidSnapshot();
+        if (!keepGoing)
+            DetachLiquidRendering();
+        return keepGoing;
+    }
+
+    private void AdvanceLiquidSimulationToSettled()
+    {
+        var step = TimeSpan.FromMilliseconds(16);
+        for (var i = 0; i < 180; i++)
+        {
+            if (!_liquidSimulation.Step(step))
+                break;
+        }
+        PushLiquidSnapshot();
+        DetachLiquidRendering();
+    }
+
+    private void PushLiquidSnapshot()
+    {
+        var numeric = _liquidSimulation.Snapshot();
+        _lastLiquidNumericSnapshot = numeric;
+
+        var artworks = LiquidSampleArtworks.Value;
+        var metadata = new LiquidDockItemMetadata[numeric.Count];
+        for (var i = 0; i < metadata.Length; i++)
+        {
+            var isFocused = _liquidHoverActive && i == _liquidHoverIndex;
+            metadata[i] = new LiquidDockItemMetadata(
+                LiquidSampleIds[i % LiquidSampleIds.Length],
+                LiquidSampleTitles[i % LiquidSampleTitles.Length],
+                artworks[i % artworks.Length],
+                LiquidSampleRunning[i % LiquidSampleRunning.Length],
+                isFocused);
+        }
+
+        var renderSnapshot = LiquidDockSnapshotAdapter.ToRenderSnapshot(
+            numeric,
+            metadata,
+            EffectiveHighContrast,
+            EffectiveReducedMotion);
+        _lastLiquidRenderSnapshot = renderSnapshot;
+        _liquidRenderer.HighContrastOverride = EffectiveHighContrast;
+        _liquidRenderer.ReducedMotionOverride = EffectiveReducedMotion;
+        _liquidRenderer.Update(renderSnapshot);
+    }
+
+    private void UpdatePreviewLayerVisibility()
+    {
+        if (!_liquidPreviewEnabled)
+        {
+            DetachLiquidRendering();
+            _liquidHost.Visibility = Visibility.Collapsed;
+            _scene.Visibility = Visibility.Visible;
+            return;
+        }
+
+        var legacyActive = IsLaunchAnimationActive || IsVisibilityPreviewActive;
+        if (legacyActive)
+        {
+            DetachLiquidRendering();
+            _liquidSimulation.Suspend();
+            _liquidHost.Visibility = Visibility.Collapsed;
+            _scene.Visibility = Visibility.Visible;
+            return;
+        }
+
+        _scene.Visibility = Visibility.Collapsed;
+        _liquidHost.Visibility = Visibility.Visible;
+        _liquidSimulation.Resume();
+        if (!_liquidSimulation.IsSettled && !EffectiveReducedMotion && IsLoaded)
+            EnsureLiquidRendering();
+    }
+
+    private void EnsureLiquidRendering()
+    {
+        if (_liquidRenderingAttached || !_liquidPreviewEnabled || EffectiveReducedMotion)
+            return;
+        _lastLiquidRenderTime = null;
+        CompositionTarget.Rendering += OnLiquidRenderingFrame;
+        _liquidRenderingAttached = true;
+    }
+
+    private void DetachLiquidRendering()
+    {
+        if (!_liquidRenderingAttached)
+            return;
+        CompositionTarget.Rendering -= OnLiquidRenderingFrame;
+        _liquidRenderingAttached = false;
+        _lastLiquidRenderTime = null;
+    }
+
+    private void OnLiquidRenderingFrame(object? sender, EventArgs e)
+    {
+        if (!_liquidPreviewEnabled || EffectiveReducedMotion || IsLaunchAnimationActive || IsVisibilityPreviewActive)
+        {
+            DetachLiquidRendering();
+            return;
+        }
+
+        var delta = TimeSpan.FromMilliseconds(16);
+        if (e is RenderingEventArgs args)
+        {
+            if (_lastLiquidRenderTime is { } last)
+            {
+                var elapsed = args.RenderingTime - last;
+                if (elapsed <= TimeSpan.Zero)
+                    return;
+                delta = elapsed;
+            }
+            _lastLiquidRenderTime = args.RenderingTime;
+        }
+
+        var keepGoing = _liquidSimulation.Step(delta);
+        PushLiquidSnapshot();
+        if (!keepGoing)
+            DetachLiquidRendering();
+    }
+
+    private void LaunchPreview_Ended(string key, DockLaunchAnimationKind kind)
+    {
+        if (!string.Equals(key, LaunchAnimationPreviewKey, StringComparison.Ordinal))
+            return;
+        UpdatePreviewLayerVisibility();
+    }
+
+    private static LiquidDockCoverStyle ToLiquidCoverStyle(DockCoverMode mode) =>
+        mode == DockCoverMode.Circles ? LiquidDockCoverStyle.Circles : LiquidDockCoverStyle.LiquidBleed;
+
+    private static LiquidDockAnchor ToLiquidAnchor(DockAnchorMode mode) =>
+        mode == DockAnchorMode.Floating ? LiquidDockAnchor.Floating : LiquidDockAnchor.EdgeConnected;
+
+    private static ImageSource[] CreateLiquidPlaceholderArtworks()
+    {
+        (Color Top, Color Bottom, Color Accent)[] palettes =
+        [
+            (Color.FromRgb(0x16, 0x12, 0x0E), Color.FromRgb(0x09, 0x07, 0x06), Color.FromRgb(0xE8, 0xB8, 0x4E)),
+            (Color.FromRgb(0x1A, 0x0A, 0x28), Color.FromRgb(0x06, 0x1A, 0x26), Color.FromRgb(0xFF, 0x2A, 0x85)),
+            (Color.FromRgb(0x12, 0x28, 0x48), Color.FromRgb(0x07, 0x0B, 0x15), Color.FromRgb(0xC8, 0xE6, 0xFF)),
+            (Color.FromRgb(0x09, 0x28, 0x24), Color.FromRgb(0x05, 0x0D, 0x0C), Color.FromRgb(0x2D, 0xD4, 0xBF)),
+            (Color.FromRgb(0x2B, 0x1A, 0x1C), Color.FromRgb(0x0B, 0x09, 0x0B), Color.FromRgb(0xFF, 0x6B, 0x4A)),
+            (Color.FromRgb(0x28, 0x15, 0x1E), Color.FromRgb(0x0B, 0x0A, 0x0F), Color.FromRgb(0xDC, 0x26, 0x26)),
+            (Color.FromRgb(0x32, 0x14, 0x66), Color.FromRgb(0x09, 0x07, 0x12), Color.FromRgb(0xF5, 0x9E, 0x0B)),
+            (Color.FromRgb(0x1E, 0x3A, 0x5C), Color.FromRgb(0x14, 0x1E, 0x28), Color.FromRgb(0xD9, 0x77, 0x06))
+        ];
+
+        var images = new ImageSource[palettes.Length];
+        for (var i = 0; i < palettes.Length; i++)
+        {
+            var (top, bottom, accent) = palettes[i];
+            var visual = new DrawingVisual();
+            using (var dc = visual.RenderOpen())
+            {
+                var bg = new LinearGradientBrush(top, bottom, 90);
+                dc.DrawRectangle(bg, null, new Rect(0, 0, 240, 240));
+                var glow = new RadialGradientBrush(
+                    Color.FromArgb(0xE0, accent.R, accent.G, accent.B),
+                    Color.FromArgb(0x00, accent.R, accent.G, accent.B));
+                var cy = 92 + (i % 3) * 16;
+                dc.DrawEllipse(glow, null, new Point(120, cy), 92, 92);
+                dc.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb(0xAA, accent.R, accent.G, accent.B)), 3.2),
+                    new Point(120, cy), 44, 44);
+                dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x0A, 0x0B, 0x0F)), null, new Rect(0, 178, 240, 62));
+            }
+            var rtb = new RenderTargetBitmap(240, 240, 96, 96, PixelFormats.Pbgra32);
+            rtb.Render(visual);
+            rtb.Freeze();
+            images[i] = rtb;
+        }
+        return images;
     }
 
     internal DockAuroraScene AuroraSceneForTesting => _auroraScene;
@@ -490,6 +888,7 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         _activeVisibilityPreviewKind = controller.EffectiveKind;
         _activeVisibilityRespectsReducedMotion = spec.RespectReducedMotion;
         VisibilityPreviewPlayCount++;
+        UpdatePreviewLayerVisibility();
         InvalidateArrange();
         return new(DockVisibilityPreviewOutcome.Played, controller.EffectiveKind);
     }
@@ -500,6 +899,7 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         _activeVisibilityPreviewKind = null;
         _activeVisibilityRespectsReducedMotion = false;
         _visibilityController?.SnapVisible();
+        UpdatePreviewLayerVisibility();
         InvalidateArrange();
     }
 
@@ -530,6 +930,7 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         // Never leave the illustration hidden: a disappearance preview is a
         // bounded demonstration, not a state change.
         if (direction == DockVisibilityDirection.Disappear) _visibilityController?.SnapVisible();
+        UpdatePreviewLayerVisibility();
         InvalidateArrange();
     }
 
@@ -576,6 +977,8 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
             // reduced-motion change; an explicit visibility override keeps running.
             if (changed && value == true && _activeVisibilityRespectsReducedMotion)
                 CancelVisibilityAnimationPreview();
+            if (changed)
+                RefreshLiquidSystemState();
         }
     }
 
@@ -607,6 +1010,7 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         CancelVisibilityAnimationPreview();
         if (!_launchHost.PlayPreview(LaunchAnimationPreviewKey, _launchSpec)) return false;
         LaunchAnimationPlayCount++;
+        UpdatePreviewLayerVisibility();
         return true;
     }
 
@@ -632,6 +1036,7 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         if (_auroraPresenter.Layer is not null || _auroraPresenter.ActiveLayerCount > 0)
             _auroraPresenter.Cancel();
         SetSpotlight(null);
+        UpdatePreviewLayerVisibility();
     }
 
     /// <summary>Applies an explicit reduced-motion state (used by Settings when Windows preference changes).</summary>
@@ -656,6 +1061,7 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         _launchHost.Register(LaunchAnimationPreviewKey, _environment);
         SyncReducedMotion();
         SyncStage();
+        UpdatePreviewLayerVisibility();
     }
 
     internal void DockSettingsPreview_Unloaded(object sender, RoutedEventArgs e) => HandlePreviewUnloaded();
@@ -663,6 +1069,7 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
     /// <summary>Cancels any active preview and unregisters the stage (unload/disposal cleanup).</summary>
     internal void HandlePreviewUnloaded()
     {
+        DetachLiquidRendering();
         CancelLaunchAnimationPreview();
         CancelVisibilityAnimationPreview();
         _visibilityController?.Dispose();
@@ -823,6 +1230,7 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         var size = new Size(DockPreviewLayout.ViewportWidth, DockPreviewLayout.ViewportHeight);
         _visibilityAmbientHost.Measure(size);
         _scene.Measure(size);
+        _liquidHost.Measure(size);
         _ambientHost.Measure(size);
         _effectOverlayHost.Measure(size);
         return size;
@@ -836,6 +1244,7 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         // exactly the magnified item bounds; the base-size _stage (2.25x bottom-center
         // scale) is centered/bottom-aligned inside it, preserving its previous geometry.
         _scene.Arrange(new Rect(size));
+        ArrangeLiquidHost(size);
         var tray = CurrentLayout().Tray;
         var visibilityAmbientHeight = Math.Max(tray.Height, MaximumVisibilityAmbientHeight);
         _visibilityAmbientHostBounds = new Rect(tray.Left, tray.Bottom - visibilityAmbientHeight,
@@ -847,11 +1256,45 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         return size;
     }
 
+    private void ArrangeLiquidHost(Size viewport)
+    {
+        // Maintain exact 1040:280 stage aspect ratio; icon size scales visually within bounds
+        // without clipping flanks, and horizontal position slides cleanly across remaining slack.
+        // Bottom edge is strictly flush with the illustrative work-area bottom (y = 280), so
+        // Edge-Connected sits flush and Floating shows the scaled 26 DIP clearance gap.
+        var clampedSize = Math.Clamp(_iconSize, UserSettings.MinimumDockIconSize, UserSettings.MaximumDockIconSize);
+        var sizeFraction = (clampedSize - UserSettings.MinimumDockIconSize)
+            / (UserSettings.MaximumDockIconSize - UserSettings.MinimumDockIconSize);
+        var widthFactor = 0.82 + 0.18 * sizeFraction;
+        var hostWidth = viewport.Width * widthFactor;
+        var hostHeight = hostWidth * (LiquidDockRenderMetrics.StageHeight / LiquidDockRenderMetrics.StageWidth);
+        if (hostHeight > viewport.Height)
+        {
+            hostHeight = viewport.Height;
+            hostWidth = hostHeight * (LiquidDockRenderMetrics.StageWidth / LiquidDockRenderMetrics.StageHeight);
+        }
+        var horizontal = Math.Clamp(_horizontalPosition, 0.0, 1.0);
+        var left = horizontal * Math.Max(0.0, viewport.Width - hostWidth);
+        var top = viewport.Height - hostHeight;
+        _liquidHost.Arrange(new Rect(left, top, hostWidth, hostHeight));
+        _liquidRenderer.Arrange(new Rect(0, 0, hostWidth, hostHeight));
+    }
+
     protected override void OnRender(DrawingContext drawingContext)
     {
+        var viewport = new Rect(0, 0, DockPreviewLayout.ViewportWidth, DockPreviewLayout.ViewportHeight);
+        var background = _liquidPreviewEnabled && EffectiveHighContrast
+            ? SystemColors.WindowBrush
+            : DockBackgroundSwatch.IllustrativeWallpaper;
         // Illustrative wallpaper stays put while the dock/tray transforms into light.
-        drawingContext.DrawRectangle(DockBackgroundSwatch.IllustrativeWallpaper, null,
-            new Rect(0, 0, DockPreviewLayout.ViewportWidth, DockPreviewLayout.ViewportHeight));
+        drawingContext.DrawRectangle(background, null, viewport);
+        if (_liquidPreviewEnabled && _liquidHost.Visibility == Visibility.Visible)
+        {
+            var pen = EffectiveHighContrast ? HighContrastTrayBorderPen : BaselinePen;
+            drawingContext.DrawLine(pen,
+                new Point(16, DockPreviewLayout.ViewportHeight - 0.5),
+                new Point(DockPreviewLayout.ViewportWidth - 16, DockPreviewLayout.ViewportHeight - 0.5));
+        }
     }
 
     private void DrawBackdrop(DrawingContext drawingContext)

@@ -165,7 +165,6 @@ public partial class ArtworkWindow : Window
         {
             // A provider cover chosen on the spine page becomes a derived spine; custom spines use local import.
             await _cache.SaveAsync(Game.Id, ArtworkFace.Cover, _previewBytes, Fit, _previewCandidate, token, (Matches.SelectedItem as ArtworkGame)?.Id);
-            await _cache.DeriveSpineAsync(Game.Id, token);
             _saved = await _cache.LoadAsync(Game.Id, CancellationToken.None);
             ArtworkChanged?.Invoke(this, new(Game.Id));
             Status.Text = "Cover and derived spine saved. Independent custom spines are retained; both faces work offline.";

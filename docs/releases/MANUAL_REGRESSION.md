@@ -682,3 +682,168 @@ Pending acceptance:
 - [ ] Live real-OS reduced-motion and high-contrast changes during in-flight appearance/disappearance and while Settings is open: transitions snap to endpoints without hooks/timers, previews suppress/disable/note, and frozen partial states stay input-gated.
 - [ ] Low-power physical GPU and real compositor presented/dropped-frame metrics remain pending: WPF tick/software-gate evidence above is not a DWM, compositor-frame or low-power hardware claim. Capture real presented frames/frame pacing for every style in both Dock styles, verify Liquid Formation/Materialize/Aurora crisp fallbacks on a low-power or non-accelerated GPU and in high contrast without changing saved preferences, and complete post-change idle/active CPU, GPU, memory, GDI/USER resource and cleanup measurement. Retained idle memory from default Unfold startup (~13.5 MiB private, ~12.9 MiB committed GPU; None matching baseline) remains documented above.
 - [ ] Phase 1 and targeted retake evidence above are snapshot/targeted measured-scene evidence only; do not mark full visual, compositor-frame or benchmark acceptance completed until all remaining pending items and final combined evidence exist.
+
+## Surface-Tension Liquid Dock (2026-12-21)
+
+**Status: production source frozen and validation passed.** Final same-source Windows SDK 10.0.401 restore/build passed 0 warnings / 0 errors with Core, Liquid Dock (91 assertions), Launching, Settings `--background` and focused App `--background --dock-only` PASS; final layout-fix responsive build/App Dock also passed 0/0 and App Dock PASS (no stale shadow failure). Offscreen actual DockView QA passed with **Findings: 0** across 8 states, morph, overlays/shadow, title/pill/DPI, narrow minimum 0.75 scale, 1050-item all-mode/global-525/nav/scroll and Loaded/Unloaded cleanup checks. Reviews are closed except explicit gaps: numeric/title/settings/runtime reviews closed; manager focused layout-diff review completed with no concrete defect; independent actual-view QA passed; **final Luna layout review FAILED due usage quota (do not claim pass)**; external independent final source review gap is explicit. These are background/offscreen results only — actual Windows desktop screenshots, physical input, real games, topology/DPI, live OS high-contrast/reduced-motion and presented FPS/GPU acceptance remain pending (no interactive desktop session was authorized), so no feature-complete claim is made. General `GameShelf.App.SmokeTests -- --background` known board assertion remains scoped out; Hosting background checks were not run (secondary display unverified).
+
+Reference: the supplied Shape Morph Dock mockup (8 states at 1280×800: Liquid Bleed and Circles covers × Edge-Connected and Floating anchors, idle/hover; 8 sample titles). The mockup is design reference only; no third-party artwork or mockup HTML is committed. Offscreen synthetic/QA renders below are implementation fixtures, not visual acceptance.
+
+Current opt-in Dock surface (Shelf remains the default and unchanged):
+
+- **Core preferences:** `DockAnchorMode` (Edge-Connected default, Floating) and `DockCoverMode` (Liquid Bleed default, Circles) persist in additive schema v1; missing fields default and invalid values fail validation. Dock Settings exposes **Covers** (Liquid Bleed/Circles), **Anchor** (Floating/Edge-Connected) and **Preview hover**; legacy Dock Style, Background, tray shadow and bottom offset controls are collapsed/disabled while stored values are preserved. The host maps the Liquid stage flush to the selected work-area bottom (Floating carries a scaled 26-DIP clearance inside the stage). `Tray.Effect = null` in `DockView.xaml.cs` prevents legacy shadow leakage. Launch Animation and Visibility animation controls remain in Dock options; the earlier background/tray/225% proximity-magnification descriptions above are historical for the superseded surface.
+- **Live Dock surface:** `DockView` renders the Liquid surface through the shared engine-neutral adapter (`LiquidDockRenderSnapshotAdapter` in `Presentation/LiquidDock`; Settings preview shares the sibling snapshot adapter from the same file). Small non-scrolling libraries simulate the complete row on the centered reference stage; large libraries simulate/render a bounded viewport window (`visibleCapacity + 2×6` overscan items — six each side; focus kept inside the window; global indices/scroll stable; only the rendered slice materializes buttons/launch environments). Narrow viewports clamp visual scale to **0.75** (9 DIP title font, 30 DIP effective/button size) and keep cover/title/pill/navigation clear; title/pill scale with DPI 100/125/150 and icon size 32/40/64, with no halo/endcap brightening.
+- **Running/focus service:** validated manual/sessionExecutable identities and owned PID + start-time observations are detected; protocol Steam/Epic launches, already-running Store games without owned identity, and protected/unreadable processes are **not detected**. This is bounded best-effort identity matching, not universal process tracking. Runtime review corrections and regression coverage are closed.
+- **Settings preview:** `DockSettingsPreview` runs the real `LiquidDockSimulation` + `LiquidDockRenderer` through the shared adapter (smooth morph/crossfade, single rendering subscription only while animating, reduced-motion snap, high-contrast refresh, one animation owner shared with launch/visibility previews). `ResumeLiquidPreview` handles Dock-page leave/re-entry suspension/resume and coexistence with active launch/visibility previews. Modes update the live preview on radio changes and Apply/Save without restart; Cancel rolls back; Reset restores defaults.
+- **Numeric engine and renderer:** pure `Presentation/LiquidDock` layout/geometry/physics (stable accordion hit targets, 128-node coupled spring-damper wave field, bounded wave heights/velocities and closure handling); retained custom-drawing WPF `LiquidDockRenderer` (analytic `StreamGeometry` clipping, zero blur/metaballs, concentric floating shadow fills, running pills, title shaping cache keyed by DPI/direction/culture/width, LRU-bounded at 128 entries). Title base direction comes from explicit override, direction marks or the first strong directional letter (default LTR), not UI culture.
+
+Final recorded noninteractive evidence (Windows 11 `10.0.26200`, SDK `10.0.401`, temporary isolated copies; normal user profiles untouched; structured details and sanitized manifest in [final-validation.json](evidence/liquid-dock/final-validation.json), [windows-evidence.json](evidence/liquid-dock/windows-evidence.json), [source-manifest.txt](evidence/liquid-dock/source-manifest.txt), [numeric-profile.json](evidence/liquid-dock/numeric-profile.json) and [commands.txt](evidence/liquid-dock/commands.txt)):
+
+- **Final same-source Windows snapshot:** HEAD `b6b77749a369834d3291b6e6317d6cf2b63d1700`, git diff SHA-256 `02b543cb65f004bd842834740bb8c2666abbdb7f83c2eda91282774f94074b6f` (includes preexisting README edit; docs-only changes after validation do not alter frozen production code hashes in the sanitized manifest). Restore PASS; Release build 0 warnings / 0 errors; Core PASS; `GameShelf.LiquidDock.SmokeTests` **91 assertions** PASS; Launching PASS; Settings `--background` PASS (including `ResumeLiquidPreview` lifecycle/transactions/HC focus, dialogs skipped); focused App `--background --dock-only` PASS (ordinary-build omission, Dock launch/visibility matrices, bounded Liquid Dock view contracts; visible input/focus/menu popup/desktop skipped). Built Core/App DLL hashes before and after were identical.
+- **Final layout-fix responsive snapshot:** Release build 0 warnings / 0 errors and focused App `--background --dock-only` PASS, with no obsolete shadow-test stop.
+- **Final offscreen actual DockView QA (corrected reflection rerun, same source hash):** build 0 warnings / 0 errors; **Passed checks: 8; Findings: 0**. The combined log's initial QA step failed at compile with `CS1061` because the scratch QA program accessed internal `LaunchStateFor`; this was a QA program access issue only, fixed by reflection in scratch and rerun against the same source freeze (`source-check.txt` confirms HEAD/diff hash). Checks: 8 states (edge/floating × Liquid Bleed/Circles × idle/hover), edge flush/open-circle bottom, running pills, floating shadow dark-only with white 0; morph mid-states closed (gaps ≤ 5.68e-14 DIP); legacy focus/press/mouse synthetic overlay diff 0 and Launching/Requested/Failed/Demo/Cancelled/Suppressed use collapsed legacy rings/text plus bounded LiquidLaunchIndicator/status; `Tray.Effect=null` with exact legacy-shadow diff **0**; high-contrast dynamic trigger/system-color bindings and reduced-motion settled/frame-free; title/pill scaling 32/40/64 and DPI 100/125/150 with brightened/white/endcap-emulation artifacts 0; narrow 640/480/400 hover/focus/mode variants clamp to **0.75 scale**, 9 DIP title font, 30 DIP buttons, cover/title/pill/medallion clear; 1050-item global **525** nonblank in all four modes (non-background pixels 1625/2656/1627/3452; slice 19–21; no outer stretch), mode-switch mid-scroll 17-item nonblank, nav clear at start/mid/end, scroll keeps primary 14→14/window 514→514, focus jump 800 works, realized window ≤ 20 of 28; Loaded/Unloaded routed events clean flags/subscription/suspension/timers/launch state, cleanup after 1050 returns 8 items; allocations 39,225 B/frame (8 items) and 59,856 B/frame (1050-item window).
+- **Scope limits:** QA is offscreen/in-memory production `DockView` rendering only — no real HWND, no Composition/DWM frames and no live OS settings changes. **Rebase/window shift reconstructs `LiquidDockSimulation` and loses the wave across disjoint windows**; this documented limitation remains pending actual motion acceptance.
+- **Earlier harness/profile (superseded only where noted):** synthetic renderer harness passed 46 checks/10 states with closure reproduction; numeric profile recorded single-host simulation costs (0.0157–0.0572 ms/frame at 8/100 items; 0.1688–0.2500 ms at 1000) and 1000-item ripple undersampling (12 frames); the profile was not rerun after the bounded-subset change. These are numeric costs only — not rendered WPF/presented 60 fps/DWM/hardware acceptance.
+- **Review status:** numeric, title, settings and runtime reviews closed; manager focused layout-diff review completed with no concrete defect; independent actual-view QA passed (0 findings); earlier live Luna review found no additional code defect beyond stale docs (already addressed). **Final Luna layout review failed on usage quota — do not claim pass.** External independent final source review remains an explicit gap.
+
+Known limitations and remaining acceptance:
+
+- **Running/focus detection limits:** supports validated manual/sessionExecutable identities and owned PID + start-time; protocol Steam/Epic launches, already-running Store games without owned identity, and protected/unreadable processes are not detected. Running pills/focus are best-effort identity signals, not universal process tracking.
+- **Rebase/window continuity:** disjoint-window rebase reconstructs the simulation and loses the wave; actual motion acceptance remains pending.
+- **Safe suite scope:** general `GameShelf.App.SmokeTests -- --background` remains stopped at the known board assertion (“The clear action is not hit-testable in the narrow viewport.”) and is scoped out; Hosting background checks were not run because a secondary display was not verified. No full-suite or full App pass is claimed.
+
+Pending actual Windows desktop acceptance (requires an authorized interactive session; none was authorized; no feature-complete claim):
+
+- [ ] Actual Windows before/after desktop screenshots against the Shape Morph Dock mockup for all 8 states and morph transitions over real wallpaper: floating shadow, edge-connected seam, narrow/wrap appearance, no blank high-scroll states, no legacy overlays/halo, and clipping/legibility review.
+- [ ] Physical pointer/keyboard acceptance: hover/accordion targets, hover enter/leave and rapid sweeps, keyboard focus/selection, click/Enter launch and game menus (demos inert), real per-platform game launches, and running/focus indicators against real Steam/Epic/Store/manual launch/exit paths (documenting undetected protocol/Store/protected cases).
+- [ ] Actual Windows multi-monitor/DPI/taskbar/topology matrix: 100%/125%/150% and mixed DPI, negative origins, taskbar positions/auto-hide seams, fullscreen pause/resume and Explorer host region/hit-test behavior during motion with launch/visibility animations.
+- [ ] Live OS changes while Settings and the Dock are open: reduced-motion and high-contrast toggles, light/dark/accent changes; Settings dialog visuals at real DPI/minimum size; rebase/disjoint-window wave behavior during actual motion.
+- [ ] Hardware/performance acceptance: presented FPS/target refresh, compositor presented/dropped frames, GPU/CPU/memory/GDI/USER costs and cleanup, low-power/non-accelerated GPU behavior, and large-library (1000+ items) motion/scroll resources; numeric/offscreen timings do not establish these.
+
+Documentation-only check for this section: changed relative links verified and `git diff --check` passed; no application build, launch or desktop capture was run in this pass (Windows results above are quoted from the recorded final/responsive/QA logs summarized under `evidence/liquid-dock/`).
+
+
+## Manual desktop pause and development launcher (2026-12-21)
+
+Implemented: tray manual desktop pause composed with fullscreen suppression; per-profile registered-message control on the tray window; Start-App uses a separate development profile and temporary build output, pauses the normal desktop instance and restores its previous pause state on normal/failure exit. Existing versions require one restart to gain the control endpoint. Forced console termination requires manual tray recovery. Preview is not hidden; pause does not stop launched games.
+
+Validation: `git diff --check` passed on Linux. Windows restore/Release build and Settings/App background suites not run: Windows and .NET SDK unavailable. No desktop interaction or screenshots performed.
+
+- [ ] Windows restore/Release build and relevant Settings/App background suites.
+- [ ] Authorized desktop before/after screenshots and tray pause/resume for Shelf and Dock, fullscreen coexistence, Explorer recovery while paused, and tray recovery after forced console termination.
+- [ ] Start-App pauses an updated normal instance without stopping it; isolated development launch/build failure/normal exit restores it; prior manual pause remains; `-NoPause` leaves it alone; settings and locked production binaries remain untouched.
+
+
+## Settings organization and Fluent controls (2026-12-21)
+
+Implemented: inherited Fluent radio buttons for Dock Covers/Anchor; edge-to-edge content without the outer 20-DIP margin, page scrollbar padding or bottom spacer; Dock appearance/size/position before collapsible animation groups; removal of embedded Shelf/Dock illustrations and their hover/replay controls and Settings animation timers; Apply renamed Preview with existing runtime preview/Save/Cancel transaction behavior retained. Existing standalone preview-renderer fixtures remain for shared rendering contracts; Settings-window tests now target the controls and live preference preview rather than removed illustrations. This supersedes prior in-dialog-preview acceptance requirements.
+
+Recorded validation: XAML XML parsing, event/control reference inspection and `git diff --check` passed on Linux. Windows restore/Release build and Settings `--background` not run because Windows/.NET are unavailable. No interactive test session, app launch or desktop capture performed.
+
+- [ ] Windows restore/Release build and Settings smoke suite `--background`, including Fluent controls, conditional animation options, runtime Preview, Save and Cancel/close rollback.
+- [ ] Authorized Windows before/after screenshots: edge-to-edge content, minimum window size, scrolling, Fluent selected/hover/focus/disabled states and real high contrast/DPI; expanded/collapsed animation sections.
+- [ ] Authorized live desktop Preview/Save/Cancel checks in Shelf and Dock, preserving layout/hosting and inert demos.
+
+## Dock Settings Preview live Anchor/Cover/position fix (2026-12-21)
+
+**Root cause:** `DockView.AnchorMode`/`CoverMode` updated the Liquid simulation style/target and took an immediate snapshot without calling `RetargetLiquidMotion`/`StartLiquidFrames`, so the actual preview/desktop Dock stayed on the old shape and anchor until another interaction occurred. Existing isolated Dock checks masked this by manually calling `SettleLiquidForTesting`, while Settings checks only observed the callback/session draft. Horizontal position also moved only the full-width reference stage while the visible Dock stayed centered inside it; on narrow/full-width stages or at the edges the content did not traverse the work area.
+
+**Fix:** `DockView` now retargets the Liquid motion (normal frame loop or immediate reduced-motion settle) on Anchor/Cover changes and exposes `HorizontalPosition`, applying a bounded in-stage content offset so the normalized position spans the work area together with host/window placement. `MainWindow` applies and tracks `DockHorizontalPosition` for preview and attached desktop Dock views, repositions on Preview, and captures the live value for Cancel rollback. New background regression `CheckSettingsPreviewRuntimeAsync` drives the actual detached Settings **Preview** button through `MainWindow.ApplyPreferencesAsync` with an isolated session and fake host (no `Window.Show`, focus, or OS input): it verifies live preview and desktop Dock shape/position update without Save, unsaved Preview does not persist, normal motion retargets/frames settle, Cancel restores the previous live Dock, and Save persists.
+
+**Recorded validation:** isolated Windows temp stage (working tree copied excluding `bin`/`obj`/`.git`), SDK `10.0.401`; Release restore/build passed with **0 warnings / 0 errors**; `GameShelf.Settings.SmokeTests -- --background` **PASS**; `GameShelf.App.SmokeTests -- --background --dock-only --no-build --no-restore` **PASS**, including the new actual Settings Preview -> MainWindow Apply runtime regression. No full `Test-Windows.ps1`, general App `--background` (known board assertion), Hosting background, interactive desktop capture, physical input, focus or OS game launch was run.
+
+Source SHA-256 manifest for this fix:
+- `src/GameShelf.App/Views/DockView.Liquid.cs`: `ad4c04dbd4efcd2e9179dd735c251c8d6f266f30697bbf4a171743fa7d001124`
+- `src/GameShelf.App/MainWindow.xaml.cs`: `37d50f2d6dc3e4c51fc6d9391321e257fc90821d4b65572c0b4da8851aca1b57`
+- `tests/GameShelf.App.SmokeTests/ResidentLifecycleChecks.cs`: `58f0281c1cb8ef3c53b4b5a955ab3873efc927879f66994bb48ae16812c95197`
+
+Physical/desktop acceptance remains pending: authorized Windows before/after screenshots of Preview Anchor/Cover/position updates in preview and Explorer-hosted Dock, actual pointer/keyboard interaction, multi-monitor/mixed-DPI/taskbar/topology, live OS reduced-motion/high-contrast toggles and real-game coexistence. Background regression results do not replace those checks.
+
+
+## Compact Settings padding (2026-12-21)
+
+Settings now uses an 8-DIP outer inset around navigation, content and footer, replacing the zero-inset arrangement after screenshot feedback. The existing Settings spacing assertion was updated. XAML XML parsing and `git diff --check` passed on Linux. Windows restore/build and Settings `--background` were not run because this environment lacks Windows and the .NET SDK.
+
+- [ ] Authorized Windows before/after screenshots: small consistent inset, footer button clearance, scrolling and minimum-size/DPI layouts.
+
+
+## On-demand animation previews (2026-12-21)
+
+Implemented: Preview animation buttons for Launch, Appearance and Disappearance open an owned modal illustration window from the current unsaved Dock options. It plays on open and supports replay and close, respects reduced motion and None, uses the shared animation renderer and cancels animation work on close/unload. No game dispatch, settings save or runtime preference preview occurs. The main Settings page keeps its compact padding and has no embedded illustration.
+
+Validation: XAML parse/event references and `git diff --check` passed on Linux. Windows restore/Release build and Settings `--background` not run: Windows and .NET SDK unavailable. Existing renderer fixtures cover animation playback; the Settings contract now checks the new buttons. No interactive desktop session or capture performed.
+
+- [ ] Windows restore/Release build and Settings `--background`.
+- [ ] Authorized desktop screenshots/input: launch, appearance and disappearance playback/replay/close, all effect families including Aurora, current Cover/Anchor/size and unsaved palette/speed/intensity, minimum window size and DPI. Confirm no game launches, no preference changes, and unchanged Preview/Save/Cancel behavior.
+- [ ] Reduced motion, None, rapid replay and close mid-animation release all animation hooks/timers/overlays; owner close and repeated opening remain clean.
+
+
+## Scrollable Settings spacing and headings (2026-12-21)
+
+Implemented: 12-DIP padding inside the shared Settings page ScrollViewer and expanded animation groups. Dock options now has explicit appearance, size/position, launch and visibility section headings; animation expanders describe their triggers. Removed redundant separators between those groups. Compact 8-DIP window inset remains.
+
+Validation: XAML XML parsing, heading/padding inspection and `git diff --check` passed on Linux. Windows restore/Release build and Settings background checks were not run because Windows/.NET are unavailable. No desktop testing or screenshots performed.
+
+- [ ] Authorized Windows before/after screenshots: padding inside the scrollable viewport, right-edge/scrollbar clearance, expanded/collapsed sections, minimum size and DPI, and accessible heading navigation.
+
+
+## Development console reload (2026-12-21)
+
+Start-App now keeps an interactive console loop: R closes only its owned development process, rebuilds into the same isolated temporary output and restarts with the same arguments/profile; Q exits and restores the normal desktop instance’s prior pause state. A failed build/start or closed app leaves the console ready for R. Redirected input uses a single run. Reload discards unsaved runtime previews and reuses saved preferences. Close requests have a five-second timeout before terminating only the owned process; launched games are not terminated. Cleanup restores the desktop pause state even if development-process cleanup throws. Forced console termination still requires tray recovery.
+
+Validation: source/lifecycle/argument-quoting review and `git diff --check` completed on Linux. PowerShell syntax/runtime checks and Windows build/reload exercise not run: PowerShell, Windows and .NET SDK unavailable. No app or desktop testing performed.
+
+- [ ] Windows PowerShell 5.1 and PowerShell 7: R reloads after edits, repeated R, build failure then retry, app exit then retry, Q and Ctrl+C cleanup; normal desktop shelf stays paused across reloads and resumes on script exit, with prior manual pause preserved.
+- [ ] Paths with spaces/trailing backslashes, selected SDK, Debug/Release and forwarded profile/artwork/demo/preview options; redirected-input single run and failure exit codes.
+- [ ] Authorized desktop session: shutdown with Settings open/in-flight animations, reload without stale tray/windows or locked binaries, no normal-profile changes, no termination of launched games.
+
+
+## Save without closing Settings (2026-12-21)
+
+Save now persists the draft without closing Settings, then establishes the successful save as the baseline for subsequent edits/Preview/Cancel. Save is disabled for an unchanged draft, while saving/rolling back, or for preserved read-only settings; edits enable it and reverting all edits disables it. Failed saves remain retryable and retain the prior rollback baseline. Credential actions remain immediate.
+
+Validation: source/event review and `git diff --check` completed on Linux. Added a noninteractive Settings contract for initial dirty state, save-without-close, disk persistence, edit/revert and Preview/close after Save; adapted the existing interactive dialog check. Windows restore/Release build and Settings `--background` were not run because Windows/.NET are unavailable.
+
+- [ ] Windows restore/Release build and Settings `--background`, including save-in-place lifecycle and existing save/startup failure contracts.
+- [ ] Authorized desktop acceptance: Save stays open and greys out, each preference control re-enables it, repeated saves, invalid inputs, save failures, and Cancel/window close after later previews restore the latest save.
+
+
+## Individual slider and settings-group resets (2026-12-21)
+
+Implemented adjacent Fluent Reset buttons for every Settings slider, reading defaults from UserSettings. Added draft-only resets for General, Shelf (including follow-primary display), library source selection, automatic artwork fetching, layout, Dock appearance, size/position (including follow-primary display), launch animation, visibility animation and shared Aurora lighting. Group resets preserve unrelated preferences; library/artwork resets do not delete games/artwork/credentials. Save dirty-state tracking remains active; no disk write, startup mutation or live preference application happens until Save/Preview. Existing Reset settings… retains its separate full-reset behavior.
+
+Validation: XAML parse, unique names, reset target/default mapping and event-reference inspection, plus `git diff --check` passed on Linux. Windows restore/Release build and Settings `--background` were not run because Windows/.NET are unavailable. No app launch, physical input or desktop capture performed.
+
+- [ ] Windows restore/Release build and Settings `--background` for draft/Save/Cancel consumers.
+- [ ] Authorized desktop screenshots/input: slider Reset button spacing at minimum size/DPI; keyboard names and focus; each reset restores expected defaults, keeps unrelated settings, enables Save only when changed, and respects Preview/Save/Cancel. Full Reset settings… still has its existing separate behavior.
+
+
+## Animation previews on the running Dock (2026-12-21)
+
+Supersedes the on-demand illustration window above. Settings forwards its unsaved draft to the active Dock; no mockup window remains. Launch playback uses an existing visible game’s animation environment and the animation host’s preview-only path, without process dispatch or launch feedback. Visibility playback uses the live controller and restores the visible endpoint and previous launch/visibility specs on completion; a bounded timer handles interruption. Host appearance/disappearance, suspension/unload, real launch feedback and Settings Preview/Save/close cancel preview ownership before proceeding. No preference write or layout/placement apply occurs. None/reduced-motion and invisible/paused/busy/empty launch scenes report why playback cannot start.
+
+Validation: source/event/lifecycle review and `git diff --check` completed on Linux. Added a Settings contract verifying draft forwarding without runtime preference application or persistence. Windows restore/Release build, Settings/App background and Hosting background checks were not run: Windows/.NET unavailable and secondary display unverified. No desktop session or screenshots performed.
+
+- [ ] Windows restore/Release build; Settings and relevant App Dock background suites, including live preview completion/cancellation and launch-dispatch isolation. Hosting background subset only with verified secondary display.
+- [ ] Authorized desktop screenshots/input: all launch kinds including Aurora on real Dock icons, appearance/disappearance completion with native input/regions restored, unsaved speed/intensity/palette, repeat preview, None/reduced motion, empty/hidden/paused Dock feedback, Settings overlap.
+- [ ] Authorized lifecycle acceptance: close Settings, Preview/Save/Cancel, fullscreen/manual pause, Explorer recovery/unload and real launches during playback; no stale callbacks or restored preview state overriding host suspension; no game dispatch from preview.
+
+
+## Visibility sheen alignment (2026-12-21)
+
+Source finding: the shared white specular sweep stretched across TrayVisibilityHost, which is the full Liquid stage rather than the offset visible Dock. Fix: supply the current rendered silhouette in tray-local coordinates, anchor the sheen overlay/gradient to its bounds and translate the contour clip to overlay-local coordinates. Stage scaling/renderer placement are included. Shared Aurora Formation, Liquid Formation, Bloom and other tray sheen effects use this path; the legacy no-provider path remains for existing fixtures. Updated the legacy-transparent fixture expectation because hidden legacy fill is not the Liquid surface.
+
+Validation: source coordinate/cleanup review and `git diff --check` completed on Linux. Added detached App regression coverage for nonzero surface offsets, silhouette clipping, geometry changes with unchanged animation frames and overlay cleanup. Windows restore/Release build and App Dock `--background --dock-only` not run: Windows/.NET unavailable. Hosting checks not run: Windows unavailable, secondary display unverified. No desktop captures/input performed.
+
+- [ ] Windows restore/Release build and relevant App Dock background checks; Settings background for the shared no-provider applier consumer.
+- [ ] Authorized before/after Windows desktop screenshots of Aurora Formation, Liquid Formation and Bloom mid-sweep in both cover/anchor modes, narrow/wide and scrolled libraries, size changes, 100/150% DPI, appearance/disappearance and live Preview animation. Verify sweep stays on the Dock contour, not above/beside it; high contrast and cleanup at settle/unload remain correct.
+
+
+## Remove duplicate Liquid Morph launch decoration (2026-12-21)
+
+User screenshots identified overlapping extra colored blobs during Aurora — Liquid Morph. Removed the independent AuroraLiquidOverlay class, creation and cleanup path. Retained scene deformation, staggered/selected-icon melt, shared reference-counted taskbar ambient session, completion fade and cancellation/restore. Both actual launches and live animation previews share this path. Visibility Formation effects are unaffected. Updated App checks to assert the root receives no additional children while the scene morph and one ambient session remain active, including overlapping launches; Settings renderer checks assert no extra effect-overlay children.
+
+Validation: source/call-site review and `git diff --check` passed on Linux. Windows restore/Release build and relevant App Dock/Settings background suites were not run because Windows/.NET are unavailable. User screenshots are problem evidence; no new desktop captures or interactive tests were performed.
+
+- [ ] Windows restore/Release build, App Dock `--background --dock-only` and Settings `--background` for shared animation consumers.
+- [ ] Authorized before/after Windows screenshots/playback: Aurora Liquid Morph preview and real launch show Dock morphing plus only one taskbar Aurora glow, no independent overlapping blobs. Verify overlapping launches, successful completion, failure/cancellation, pause/unload, reduced motion and GPU fallback still restore cleanly.

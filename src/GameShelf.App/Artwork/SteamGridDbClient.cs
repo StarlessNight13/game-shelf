@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -138,7 +139,9 @@ public sealed class SteamGridDbClient(HttpClient http, Func<string?> readKey) : 
                 throw new ArtworkRequestException("SteamGridDB returned an unsupported content type.");
             if (response.Content.Headers.ContentLength > maximumBytes) throw new ArtworkRequestException("SteamGridDB response exceeded the size limit.");
             using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
-            return await ReadBoundedAsync(stream, maximumBytes, deadline.Token);
+            var contentLength = response.Content.Headers.ContentLength is >= 0 and <= int.MaxValue
+                ? (int?)response.Content.Headers.ContentLength : null;
+            return await ReadBoundedAsync(stream, maximumBytes, deadline.Token, contentLength);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         { throw new ArtworkRequestException("SteamGridDB request timed out. Cached artwork is unchanged."); }
@@ -146,17 +149,27 @@ public sealed class SteamGridDbClient(HttpClient http, Func<string?> readKey) : 
         catch (IOException) { throw new ArtworkRequestException("Artwork transfer failed. Cached artwork is unchanged."); }
     }
 
-    internal static async Task<byte[]> ReadBoundedAsync(Stream stream, int maximumBytes, CancellationToken cancellationToken)
+    internal static async Task<byte[]> ReadBoundedAsync(Stream stream, int maximumBytes, CancellationToken cancellationToken, int? contentLength = null)
     {
-        using var output = new MemoryStream();
-        var buffer = new byte[16 * 1024];
-        int read;
-        while ((read = await stream.ReadAsync(buffer, cancellationToken)) != 0)
+        var initialCapacity = contentLength is > 0 && contentLength.Value <= maximumBytes ? contentLength.Value : 0;
+        using var output = initialCapacity > 0 ? new MemoryStream(initialCapacity) : new MemoryStream();
+        var buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
+        try
         {
-            if (output.Length + read > maximumBytes) throw new ArtworkRequestException("Artwork response exceeded the size limit.");
-            output.Write(buffer, 0, read);
+            int read;
+            while ((read = await stream.ReadAsync(buffer.AsMemory(0, 16 * 1024), cancellationToken)) != 0)
+            {
+                if (output.Length + read > maximumBytes) throw new ArtworkRequestException("Artwork response exceeded the size limit.");
+                output.Write(buffer, 0, read);
+            }
+            return output.Length == output.Capacity && output.TryGetBuffer(out var segment) && segment.Offset == 0 && segment.Count == output.Length
+                ? segment.Array!
+                : output.ToArray();
         }
-        return output.ToArray();
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     private static JsonElement Data(JsonDocument document)

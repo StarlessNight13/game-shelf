@@ -20,16 +20,28 @@ internal sealed class ArtworkRefreshController(
     internal IReadOnlyDictionary<string, CachedGameArtwork> Artwork => _artwork;
     internal Task WhenIdle => _pump ?? Task.CompletedTask;
 
-    internal void SetGames(IReadOnlyList<GameEntry> games)
+    internal void SetGames(IReadOnlyList<GameEntry> games, bool reloadExisting = true)
     {
         _dispatcher.VerifyAccess();
         if (_disposed) return;
         ++_generation;
         _load?.Cancel();
-        _versions.Clear();
+        var previouslyPending = reloadExisting || _pending.Count == 0
+            ? null
+            : new HashSet<string>(_pending, StringComparer.Ordinal);
         _pending.Clear();
-        foreach (var game in games) { _versions[game.Id] = 0; _pending.Add(game.Id); }
-        foreach (var id in _artwork.Keys.Where(id => !_versions.ContainsKey(id)).ToArray()) _artwork.Remove(id);
+        var present = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var game in games)
+        {
+            if (!present.Add(game.Id)) continue;
+            if (!_versions.ContainsKey(game.Id)) _versions[game.Id] = 0;
+            else if (reloadExisting) _versions[game.Id] = 0;
+            if (reloadExisting || previouslyPending?.Contains(game.Id) == true
+                || !_artwork.TryGetValue(game.Id, out var existing) || existing.HasError)
+                _pending.Add(game.Id);
+        }
+        foreach (var id in _versions.Keys.Where(id => !present.Contains(id)).ToArray()) _versions.Remove(id);
+        foreach (var id in _artwork.Keys.Where(id => !present.Contains(id)).ToArray()) _artwork.Remove(id);
         Start();
     }
 
@@ -64,18 +76,48 @@ internal sealed class ArtworkRefreshController(
         while (!_disposed && !_suspended && _pending.Count > 0)
         {
             var generation = _generation;
-            var batch = _pending.Select(id => (Id: id, Version: _versions[id])).ToArray();
-            _pending.Clear();
+            var batch = _pending.Take(16).Select(id => (Id: id, Version: _versions[id])).ToArray();
+            foreach (var item in batch) _pending.Remove(item.Id);
             using var load = new CancellationTokenSource();
             _load = load;
             try
             {
                 var changes = new Dictionary<string, CachedGameArtwork>(StringComparer.Ordinal);
-                foreach (var item in batch)
+                if (batch.Length == 1)
                 {
+                    var item = batch[0];
                     var artwork = await loadArtwork(item.Id, load.Token);
                     load.Token.ThrowIfCancellationRequested();
                     if (_versions.GetValueOrDefault(item.Id, -1) == item.Version) changes[item.Id] = artwork;
+                }
+                else
+                {
+                    var inFlight = new List<Task<( (string Id, long Version) Item, CachedGameArtwork Artwork )>>(4);
+                    foreach (var item in batch)
+                    {
+                        load.Token.ThrowIfCancellationRequested();
+                        if (_disposed || generation != _generation) break;
+                        inFlight.Add(LoadItemAsync(item, loadArtwork(item.Id, load.Token)));
+                        if (inFlight.Count == 4)
+                        {
+                            var done = await Task.WhenAny(inFlight);
+                            inFlight.Remove(done);
+                            var (doneItem, doneArtwork) = await done;
+                            load.Token.ThrowIfCancellationRequested();
+                            if (_versions.GetValueOrDefault(doneItem.Id, -1) == doneItem.Version)
+                                changes[doneItem.Id] = doneArtwork;
+                        }
+                    }
+                    while (inFlight.Count > 0)
+                    {
+                        var done = await Task.WhenAny(inFlight);
+                        inFlight.Remove(done);
+                        var (doneItem, doneArtwork) = await done;
+                        load.Token.ThrowIfCancellationRequested();
+                        if (_versions.GetValueOrDefault(doneItem.Id, -1) == doneItem.Version)
+                            changes[doneItem.Id] = doneArtwork;
+                    }
+                    load.Token.ThrowIfCancellationRequested();
                 }
                 if (_disposed || generation != _generation) continue;
                 foreach (var item in batch)
@@ -94,6 +136,11 @@ internal sealed class ArtworkRefreshController(
             await Dispatcher.Yield(DispatcherPriority.Background);
         }
     }
+
+    private static async Task<((string Id, long Version) Item, CachedGameArtwork Artwork)> LoadItemAsync(
+        (string Id, long Version) item,
+        Task<CachedGameArtwork> loadTask)
+        => (item, await loadTask);
 
     public void Dispose()
     {

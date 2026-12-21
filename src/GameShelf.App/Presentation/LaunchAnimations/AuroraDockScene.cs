@@ -1,8 +1,6 @@
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Shapes;
 using System.Windows.Threading;
 using GameShelf.Core.Settings;
 
@@ -46,7 +44,6 @@ public sealed class DockAuroraScene : IDockAuroraScene
     public static bool? LiquidMorphCapabilityOverrideForTesting { get; set; }
 
     private readonly FrameworkElement _scene;
-    private readonly Panel _overlayHost;
     private readonly IDockAuroraAmbientPresenter _ambientPresenter;
     private readonly Func<double> _originFraction;
     private readonly Func<IEnumerable<(string GameId, FrameworkElement Content)>>? _iconProvider;
@@ -57,7 +54,6 @@ public sealed class DockAuroraScene : IDockAuroraScene
     private readonly List<(DependencyObject Target, DependencyProperty Property)> _clocks = [];
     private readonly HashSet<SceneHandle> _handles = [];
     private readonly List<DispatcherTimer> _pendingTimers = [];
-    private readonly List<AuroraLiquidOverlay> _liquidOverlays = [];
     private readonly Transform? _priorTransform;
     private readonly Point _priorOrigin;
     private readonly double _priorOpacity;
@@ -78,12 +74,11 @@ public sealed class DockAuroraScene : IDockAuroraScene
         public required double PriorOpacity { get; init; }
     }
 
-    public DockAuroraScene(FrameworkElement scene, Panel overlayHost, IDockAuroraAmbientPresenter ambientPresenter,
+    public DockAuroraScene(FrameworkElement scene, IDockAuroraAmbientPresenter ambientPresenter,
         Func<double>? originFraction = null,
         Func<IEnumerable<(string GameId, FrameworkElement Content)>>? iconProvider = null)
     {
         _scene = scene;
-        _overlayHost = overlayHost;
         _ambientPresenter = ambientPresenter;
         _originFraction = originFraction ?? (() => 0.5);
         _iconProvider = iconProvider;
@@ -213,7 +208,6 @@ public sealed class DockAuroraScene : IDockAuroraScene
                 BeginTime = fadeDelay,
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
             });
-            AddLiquidOverlay(request, duration, delay);
             StartIconMelts(request, duration, delay);
         }
         else
@@ -226,21 +220,6 @@ public sealed class DockAuroraScene : IDockAuroraScene
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
             });
         }
-    }
-
-    private void AddLiquidOverlay(DockAuroraSceneRequest request, TimeSpan duration, TimeSpan delay)
-    {
-        var width = Math.Max(1, _scene.ActualWidth);
-        var height = Math.Max(1, _scene.ActualHeight);
-        var overlay = new AuroraLiquidOverlay(ResolvePalette(request.Spec, request.GameTintHex), width, height,
-            request.Spec.AuroraMorphIntensity, duration, delay);
-        overlay.HorizontalAlignment = HorizontalAlignment.Stretch;
-        overlay.VerticalAlignment = VerticalAlignment.Stretch;
-        overlay.IsHitTestVisible = false;
-        if (_overlayHost is Grid grid) Panel.SetZIndex(overlay, 50);
-        _overlayHost.Children.Add(overlay);
-        _liquidOverlays.Add(overlay);
-        overlay.Begin();
     }
 
     private void StartIconMelts(DockAuroraSceneRequest request, TimeSpan duration, TimeSpan delay)
@@ -391,7 +370,6 @@ public sealed class DockAuroraScene : IDockAuroraScene
         StopScheduledTimers();
         StopSceneAnimations();
         RestoreSceneImmediate();
-        DisposeOverlays();
         var ambient = _ambient;
         _ambient = null;
         ambient?.Cancel();
@@ -424,7 +402,6 @@ public sealed class DockAuroraScene : IDockAuroraScene
             StopScheduledTimers();
             StopSceneAnimations();
             RestoreSceneImmediate();
-            DisposeOverlays();
             var ambient = _ambient;
             _ambient = null;
             ambient?.Cancel();
@@ -459,16 +436,6 @@ public sealed class DockAuroraScene : IDockAuroraScene
         _scene.RenderTransformOrigin = _priorOrigin;
     }
 
-    private void DisposeOverlays()
-    {
-        foreach (var overlay in _liquidOverlays)
-        {
-            overlay.Cancel();
-            if (_overlayHost.Children.Contains(overlay)) _overlayHost.Children.Remove(overlay);
-        }
-        _liquidOverlays.Clear();
-    }
-
     /// <summary>Immediately cancels everything and restores the scene (suspension/unload/close).</summary>
     public void CancelAll()
     {
@@ -483,7 +450,6 @@ public sealed class DockAuroraScene : IDockAuroraScene
         _handles.Clear();
         StopSceneAnimations();
         RestoreSceneImmediate();
-        DisposeOverlays();
         var ambient = _ambient;
         _ambient = null;
         ambient?.Cancel();
@@ -538,138 +504,5 @@ public sealed class DockAuroraScene : IDockAuroraScene
         public bool IsCompletionRequested => true;
         public bool RequestCompletion(Action? completed = null) { completed?.Invoke(); return false; }
         public void Dispose() { }
-    }
-}
-
-/// <summary>Soft overlapping blobs that stretch downward and merge during Liquid Morph.</summary>
-public sealed class AuroraLiquidOverlay : Canvas
-{
-    private readonly IReadOnlyList<DockLaunchRgba> _palette;
-    private readonly double _width;
-    private readonly double _height;
-    private readonly double _intensity;
-    private readonly TimeSpan _duration;
-    private readonly TimeSpan _delay;
-    private readonly List<(DependencyObject Target, DependencyProperty Property)> _clocks = [];
-    private readonly List<Shape> _shapes = [];
-    private bool _started;
-
-    public AuroraLiquidOverlay(IReadOnlyList<DockLaunchRgba> palette, double width, double height,
-        double intensity, TimeSpan duration, TimeSpan delay)
-    {
-        _palette = palette.Count > 0 ? palette : AuroraPaletteResolver.RgbDefault;
-        _width = Math.Max(1, width);
-        _height = Math.Max(1, height);
-        _intensity = double.IsFinite(intensity) ? Math.Clamp(intensity, UserSettings.MinimumDockAuroraMorphIntensity, UserSettings.MaximumDockAuroraMorphIntensity) : 1;
-        _duration = duration > TimeSpan.Zero ? duration : TimeSpan.FromSeconds(0.5);
-        _delay = delay >= TimeSpan.Zero ? delay : TimeSpan.Zero;
-        IsHitTestVisible = false;
-        ClipToBounds = true;
-        BuildBlobs();
-    }
-
-    internal int BlobCount => _shapes.Count;
-    internal int ActiveClockCount => _clocks.Count;
-    internal bool IsStarted => _started;
-
-    private void BuildBlobs()
-    {
-        var blobs = AuroraMorphMath.LiquidBlobs(6);
-        for (var i = 0; i < blobs.Count; i++)
-        {
-            var spec = blobs[i];
-            var rgba = _palette[i % _palette.Count];
-            var color = Color.FromRgb(rgba.Red, rgba.Green, rgba.Blue);
-            var brush = new RadialGradientBrush
-            {
-                Center = new Point(0.5, 0.55),
-                GradientOrigin = new Point(0.5, 0.55),
-                RadiusX = 0.6,
-                RadiusY = 0.6,
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(120, color.R, color.G, color.B), 0),
-                    new GradientStop(Color.FromArgb(55, color.R, color.G, color.B), 0.5),
-                    new GradientStop(Color.FromArgb(0, color.R, color.G, color.B), 1)
-                }
-            };
-            brush.Freeze();
-            var w = _width * (0.28 + 0.20 * spec.WidthFraction);
-            var h = _height * (0.42 + 0.22 * spec.HeightFraction);
-            var ellipse = new Ellipse
-            {
-                Width = w,
-                Height = h,
-                Fill = brush,
-                Opacity = 0,
-                IsHitTestVisible = false,
-                RenderTransform = new TransformGroup
-                {
-                    Children =
-                    {
-                        new ScaleTransform(1, 1),
-                        new TranslateTransform(0, 0)
-                    }
-                },
-                RenderTransformOrigin = new Point(0.5, 0.5)
-            };
-            Canvas.SetLeft(ellipse, _width * spec.CenterXFraction - w / 2);
-            Canvas.SetTop(ellipse, _height * 0.52 + (i % 3) * _height * 0.04);
-            Children.Add(ellipse);
-            _shapes.Add(ellipse);
-        }
-    }
-
-    public void Begin()
-    {
-        if (_started) return;
-        _started = true;
-        var blobs = AuroraMorphMath.LiquidBlobs(_shapes.Count);
-        for (var i = 0; i < _shapes.Count; i++)
-        {
-            if (_shapes[i] is not Ellipse ellipse || ellipse.RenderTransform is not TransformGroup group) continue;
-            var scale = (ScaleTransform)group.Children[0];
-            var translate = (TranslateTransform)group.Children[1];
-            var blob = blobs[i];
-            var delay = _delay + TimeSpan.FromTicks((long)(_duration.Ticks * blob.DelayFraction * 0.55));
-            var movement = TimeSpan.FromTicks((long)(_duration.Ticks * 0.72));
-            var ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
-            var opacity = new DoubleAnimationUsingKeyFrames
-            {
-                Duration = delay + movement + TimeSpan.FromTicks((long)(movement.Ticks * 0.35))
-            };
-            opacity.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-            opacity.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(delay)));
-            opacity.KeyFrames.Add(new LinearDoubleKeyFrame(0.78, KeyTime.FromTimeSpan(delay + TimeSpan.FromTicks((long)(movement.Ticks * 0.45)))));
-            opacity.KeyFrames.Add(new LinearDoubleKeyFrame(0.78, KeyTime.FromTimeSpan(delay + TimeSpan.FromTicks((long)(movement.Ticks * 0.70)))));
-            opacity.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(delay + movement)));
-            var scaleX = new DoubleAnimation(1, 1.35 + 0.25 * (_intensity - 0.5), movement) { BeginTime = delay, EasingFunction = ease };
-            var scaleY = new DoubleAnimation(1, 0.30, movement) { BeginTime = delay, EasingFunction = ease };
-            var moveY = new DoubleAnimation(0, _height * (0.18 + 0.05 * (i % 3)), movement) { BeginTime = delay, EasingFunction = ease };
-            var moveX = new DoubleAnimation(0, (_width / Math.Max(1, _shapes.Count)) * (0.5 - blob.CenterXFraction), movement) { BeginTime = delay, EasingFunction = ease };
-            Track(ellipse, UIElement.OpacityProperty, opacity);
-            Track(scale, ScaleTransform.ScaleXProperty, scaleX);
-            Track(scale, ScaleTransform.ScaleYProperty, scaleY);
-            Track(translate, TranslateTransform.YProperty, moveY);
-            Track(translate, TranslateTransform.XProperty, moveX);
-        }
-    }
-
-    private void Track(DependencyObject target, DependencyProperty property, AnimationTimeline animation)
-    {
-        if (target is IAnimatable animatable) animatable.BeginAnimation(property, animation);
-        _clocks.Add((target, property));
-    }
-
-    public void Cancel()
-    {
-        foreach (var (target, property) in _clocks)
-        {
-            try { if (target is IAnimatable animatable) animatable.BeginAnimation(property, null); } catch { }
-        }
-        _clocks.Clear();
-        _shapes.Clear();
-        Children.Clear();
-        _started = false;
     }
 }

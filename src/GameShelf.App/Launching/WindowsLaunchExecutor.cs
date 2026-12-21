@@ -5,10 +5,13 @@ using Microsoft.Win32;
 
 namespace GameShelf.App.Launching;
 
-internal sealed class WindowsLaunchExecutor : ILaunchExecutor
+internal sealed class WindowsLaunchExecutor : ILaunchEvidenceExecutor
 {
     public Task ExecuteAsync(LaunchRequest request, CancellationToken cancellationToken)
-        => Task.Run(() =>
+        => ExecuteWithEvidenceAsync(request, cancellationToken);
+
+    public Task<LaunchProcessEvidence?> ExecuteWithEvidenceAsync(LaunchRequest request, CancellationToken cancellationToken)
+        => Task.Run<LaunchProcessEvidence?>(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             switch (request)
@@ -20,32 +23,48 @@ internal sealed class WindowsLaunchExecutor : ILaunchExecutor
                             throw new Win32Exception(1155);
                     cancellationToken.ThrowIfCancellationRequested();
                     // This is a fixed, validated URI; no registry command strings are read or interpreted.
+                    // Protocol dispatch starts a platform launcher, not a verified game process; report no game identity.
                     using (Process.Start(new ProcessStartInfo(protocol.Uri) { UseShellExecute = true, Verb = "open", ErrorDialog = false })) { }
-                    break;
+                    return null;
                 case LaunchRequest.Executable executable:
-                    using (Process.Start(new ProcessStartInfo(executable.Path)
+                    using (var started = Process.Start(new ProcessStartInfo(executable.Path)
                     {
                         UseShellExecute = false, WorkingDirectory = executable.WorkingDirectory
                         // No user argument editor yet. ArgumentList is empty, separate from FileName.
-                    }) ?? throw new InvalidOperationException("Process creation did not return a process.")) { }
-                    break;
+                    }) ?? throw new InvalidOperationException("Process creation did not return a process."))
+                    {
+                        var startTicks = TryStartTicks(started);
+                        return new LaunchProcessEvidence(started.Id, executable.Path, startTicks);
+                    }
                 case LaunchRequest.StoreApplication application:
-                    Activate(application.Aumid, cancellationToken);
-                    break;
+                    return Activate(application.Aumid, cancellationToken);
                 default: throw new ArgumentException("Unsupported launch request.");
             }
         }, cancellationToken);
 
-    private static void Activate(string aumid, CancellationToken token)
+    private static long? TryStartTicks(Process process)
+    {
+        try { return process.StartTime.ToUniversalTime().Ticks; }
+        catch (Exception e) when (e is InvalidOperationException or Win32Exception or NotSupportedException)
+        { return null; }
+    }
+
+    private static LaunchProcessEvidence? Activate(string aumid, CancellationToken token)
     {
         var type = Type.GetTypeFromCLSID(new Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C"), throwOnError: true)!;
         var instance = Activator.CreateInstance(type)!;
         try
         {
             token.ThrowIfCancellationRequested();
-            var result = ((IApplicationActivationManager)instance).ActivateApplication(aumid, "", 0, out _);
+            var result = ((IApplicationActivationManager)instance).ActivateApplication(aumid, "", 0, out var processId);
             if (result == unchecked((int)0x80070005)) throw new UnauthorizedAccessException();
             if (result < 0) throw new LaunchValidationException(LaunchOutcome.Unavailable);
+            if (processId == 0) return null;
+            var pid = checked((int)processId);
+            long? startTicks = null;
+            try { using var process = Process.GetProcessById(pid); startTicks = TryStartTicks(process); }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception) { }
+            return new LaunchProcessEvidence(pid, null, startTicks);
         }
         finally { Marshal.FinalReleaseComObject(instance); }
     }

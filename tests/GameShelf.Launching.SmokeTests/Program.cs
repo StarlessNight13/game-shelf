@@ -24,6 +24,7 @@ try
     await CheckManualAsync();
     await CheckFreshSourcesAsync();
     await CheckRepeatAndCancellationAsync();
+    await CheckRunningServiceAsync();
     await CheckNativeExecutionAsync();
     Console.WriteLine("PASS: validated platform identities, fresh local sources, inert demos, manual PE/path checks, repeats/cancellation, sanitized errors and owned Windows process creation.");
 }
@@ -194,6 +195,202 @@ async Task CheckRepeatAndCancellationAsync()
     Require((await launcher.LaunchAsync(game, cancel.Token)).Outcome == LaunchOutcome.Cancelled && executor.Requests.Count == 0, "Pre-cancelled invocation dispatched.");
 }
 
+async Task CheckRunningServiceAsync()
+{
+    var sharedRoot = Path.Combine(root, "SharedInstallRoot");
+    var manualPath = Path.Combine(root, "Manual Game.exe");
+    var manual = new GameEntry("manual:fixture", "Manual Fixture", "MANUAL", "#000000",
+        LaunchTarget: "cmd /c must-never-run",
+        Installation: new("manual", "manual:fixture", root, InstallationState.Installed,
+            UserSelectedExecutable: manualPath));
+    var steam = new GameEntry("steam:123", "Steam Fixture", "STEAM", "#000000",
+        LaunchTarget: "cmd /c must-never-run",
+        Installation: new("steam", "123", sharedRoot, InstallationState.Installed));
+    var epic = new GameEntry("epic:Fixture", "Epic Fixture", "EPIC", "#000000",
+        LaunchTarget: "cmd /c must-never-run",
+        Installation: new("epic", "Fixture", sharedRoot, InstallationState.Installed));
+    var storeDirectory = Path.Combine(root, "StoreGame");
+    var store = new GameEntry("xbox:fixture!game", "Store Fixture", "XBOX", "#000000",
+        Installation: new("xbox", "Fixture!Game", storeDirectory, InstallationState.Installed));
+    var demo = new GameEntry("demo-01", "Demo", "Fixture", "#000000", IsDemo: true,
+        Installation: new("manual", "demo-01", root, InstallationState.Installed,
+            UserSelectedExecutable: manualPath));
+
+    var probe = new FakeRunningProbe();
+    var activator = new FakeWindowActivator();
+    using var service = new GameRunningService(probe, activator);
+    var changed = 0;
+    service.RunningChanged += (_, _) => changed++;
+    service.SetLibrary([steam, epic, manual, store, demo]);
+
+    // Windowed helper/updater processes under a shared install root are never game identities.
+    probe.Snapshots =
+    [
+        new(111, Path.Combine(sharedRoot, "helper.exe"), 0x100, 1000),
+        new(112, Path.Combine(sharedRoot, "CrashReporter.exe"), 0x101, 1001),
+        new(113, manualPath, 0x200, 2000)
+    ];
+    service.SetActive(true);
+    await service.RefreshAsync();
+    Require(service.RunningIds.SetEquals([manual.Id]) && changed == 1,
+        "Only the exact validated manual executable path may confirm running; shared-root windowed helpers must not.");
+
+    activator.Calls.Clear();
+    Require(service.TryActivateConfirmed(manual.Id)
+            && activator.Calls.SequenceEqual([((nint)0x200, 113, 2000L)])
+            && !service.TryActivateConfirmed(demo.Id),
+        "Confirmed focus must pass PID, start time and window handle, and demos never focus.");
+    activator.Result = false;
+    Require(!service.TryActivateConfirmed(manual.Id), "Failed window activation was reported as focused.");
+    activator.Result = true;
+
+    // Owned PID evidence requires a readable, matching start time at observation and probe.
+    probe.Snapshots = [new(444, null, 0x300, 4000)];
+    service.ObserveLaunch(store, new LaunchProcessEvidence(444, null, null));
+    await service.RefreshAsync();
+    Require(!service.RunningIds.Contains(store.Id),
+        "Owned Store PID evidence without a start time was accepted.");
+    service.ObserveLaunch(store, new LaunchProcessEvidence(444, null, 4000));
+    probe.Snapshots = [new(444, null, 0x300, null)];
+    await service.RefreshAsync();
+    Require(!service.RunningIds.Contains(store.Id),
+        "Owned PID match accepted when the current process start time was unreadable.");
+    probe.Snapshots = [new(444, null, 0x300, 9999)];
+    await service.RefreshAsync();
+    Require(!service.RunningIds.Contains(store.Id),
+        "Owned PID match accepted a reused PID with a different start time.");
+    probe.Snapshots = [new(444, null, 0x300, 4000)];
+    await service.RefreshAsync();
+    Require(!service.RunningIds.Contains(store.Id),
+        "A rejected reused-PID observation remained eligible and matched later.");
+    service.ObserveLaunch(store, new LaunchProcessEvidence(444, null, 4000));
+    await service.RefreshAsync();
+    Require(service.RunningIds.Contains(store.Id),
+        "Owned Store PID evidence with matching start time did not confirm running.");
+
+    // A launched executable path is retained only when flagged as freshly validated.
+    probe.Snapshots = [new(222, manualPath, 0x222, 2222)];
+    service.ObserveLaunch(steam, new LaunchProcessEvidence(0, manualPath, null));
+    await service.RefreshAsync();
+    Require(!service.RunningIds.Contains(steam.Id),
+        "Unvalidated launch path evidence was trusted as a game identity.");
+    service.ObserveLaunch(steam, new LaunchProcessEvidence(222, manualPath, 2222) { IsValidatedExecutableIdentity = true });
+    await service.RefreshAsync();
+    Require(service.RunningIds.Contains(steam.Id),
+        "Fresh validated executable launch identity did not confirm running.");
+
+    // Rebuild/library changes clear state and drop identities of removed games.
+    probe.Snapshots = [];
+    service.SetLibrary([manual]);
+    await service.RefreshAsync();
+    Require(service.RunningIds.Count == 0,
+        "Library rebuild retained running state for removed games.");
+    probe.Snapshots = [new(113, manualPath, 0x200, 2000)];
+    await service.RefreshAsync();
+    Require(service.RunningIds.SetEquals([manual.Id]) && !service.RunningIds.Contains(steam.Id),
+        "Rebuilt library retained removed game running state.");
+
+    // Production focus validator rechecks window ownership, PID and start time.
+    Require(WindowsRunningWindowActivator.ValidateIdentity(0x100, 111, 1000,
+                _ => true, _ => 111, _ => 1000)
+            && !WindowsRunningWindowActivator.ValidateIdentity(0x100, 111, null,
+                _ => true, _ => 111, _ => 1000)
+            && !WindowsRunningWindowActivator.ValidateIdentity(0x100, 111, 1000,
+                _ => false, _ => 111, _ => 1000)
+            && !WindowsRunningWindowActivator.ValidateIdentity(0x100, 111, 1000,
+                _ => true, _ => 112, _ => 1000)
+            && !WindowsRunningWindowActivator.ValidateIdentity(0x100, 111, 1000,
+                _ => true, _ => 111, _ => null)
+            && !WindowsRunningWindowActivator.ValidateIdentity(0x100, 111, 1000,
+                _ => true, _ => 111, _ => 999),
+        "Production focus validation must reject missing expected start, invalid window, wrong owner, unreadable start and stale PID start.");
+
+    service.Dispose();
+    service.Dispose();
+
+    // Async single-flight probe: blocking capture runs off the caller, coalesces overlaps,
+    // drops stale results on suspend/library change, and never publishes after dispose.
+    var blocking = new BlockingRunningProbe { Snapshots = [new(113, manualPath, 0x200, 2000)] };
+    using var asyncService = new GameRunningService(blocking, new FakeWindowActivator());
+    var asyncEvents = 0;
+    asyncService.RunningChanged += (_, _) => asyncEvents++;
+    asyncService.SetLibrary([manual, steam]);
+    blocking.BlockNext();
+    asyncService.SetActive(true);
+    await blocking.Entered.WaitAsync(TimeSpan.FromSeconds(5));
+    var activeRefresh = asyncService.InFlightRefreshForTesting
+        ?? throw new Exception("Active service did not start a refresh.");
+    var coalesced = asyncService.RefreshAsync();
+    Require(ReferenceEquals(coalesced, activeRefresh) && !coalesced.IsCompleted && blocking.EnteredCount == 1
+            && blocking.MaxConcurrent == 1,
+        "Blocking probe overlapped or blocked the caller instead of single-flight async capture.");
+    blocking.Release();
+    await coalesced;
+    Require(asyncService.RunningIds.SetEquals([manual.Id]) && blocking.MaxConcurrent == 1,
+        "Async probe did not publish confirmed running state or overlapped capture.");
+
+    blocking.BlockNext();
+    var staleTask = asyncService.RefreshAsync();
+    await blocking.Entered.WaitAsync(TimeSpan.FromSeconds(5));
+    asyncService.SetActive(false);
+    blocking.Release();
+    await staleTask;
+    Require(asyncService.RunningIds.Count == 0,
+        "Suspended/stale probe published running state after invalidation.");
+
+    Require(asyncService.RefreshAsync().IsCompleted,
+        "Inactive service should not start a new probe.");
+
+    // Stale completion from the old library must not republish after a rebuild changes the generation.
+    blocking.Snapshots = [new(113, manualPath, 0x200, 2000)];
+    blocking.BlockNext();
+    asyncService.SetActive(true);
+    await blocking.Entered.WaitAsync(TimeSpan.FromSeconds(5));
+    var libraryRefresh = asyncService.InFlightRefreshForTesting!;
+    var eventsBeforeLibraryChange = asyncEvents;
+    blocking.Snapshots = [];
+    asyncService.SetLibrary([manual]);
+    blocking.Release();
+    await libraryRefresh;
+    await asyncService.RefreshAsync();
+    Require(asyncService.RunningIds.Count == 0 && asyncEvents == eventsBeforeLibraryChange,
+        "Stale library-change probe published running state for the replaced library.");
+
+    blocking.BlockNext();
+    var pendingOnDispose = asyncService.RefreshAsync();
+    await blocking.Entered.WaitAsync(TimeSpan.FromSeconds(5));
+    var pendingTask = asyncService.InFlightRefreshForTesting!;
+    asyncService.Dispose();
+    blocking.Release();
+    await pendingTask;
+    Require(asyncService.RunningIds.Count == 0,
+        "Disposed service published stale running state after in-flight probe completed.");
+
+    // Launcher forwards optional executor evidence and marks fresh executable identity validated.
+    var evidenceGame = Game("steam", "123");
+    var evidenceExecutor = new EvidenceExecutor(new LaunchProcessEvidence(555, root, 5555));
+    var evidenceResult = await new GameLauncher((_, _) => Task.FromResult<GameEntry?>(evidenceGame), evidenceExecutor)
+        .LaunchAsync(evidenceGame);
+    Require(evidenceResult.Outcome == LaunchOutcome.Accepted
+            && evidenceResult.ProcessEvidence == new LaunchProcessEvidence(555, root, 5555)
+            && !evidenceResult.ProcessEvidence!.IsValidatedExecutableIdentity,
+        "GameLauncher did not forward optional dispatch process evidence safely.");
+
+    // Idle skip: a library with zero trackable identities must not invoke the process probe
+    // until ObserveLaunch adds an owned PID or validated path.
+    var idleProbe = new BlockingRunningProbe { Snapshots = [new(777, null, 0x700, 7000)] };
+    using var idleService = new GameRunningService(idleProbe, new FakeWindowActivator());
+    idleService.SetLibrary([steam, epic]);
+    idleService.SetActive(true);
+    await idleService.RefreshAsync();
+    Require(idleProbe.EnteredCount == 0 && idleService.RunningIds.Count == 0,
+        "GameRunningService polled processes when no trackable identities existed.");
+    idleService.ObserveLaunch(steam, new LaunchProcessEvidence(777, null, 7000));
+    await idleService.RefreshAsync();
+    Require(idleProbe.EnteredCount == 1 && idleService.RunningIds.SetEquals([steam.Id]),
+        "GameRunningService did not resume polling after ObserveLaunch added an owned PID.");
+}
+
 async Task CheckNativeExecutionAsync()
 {
     // Copy only owned compiled test artifacts to a local directory with spaces, away from the WSL share.
@@ -275,4 +472,82 @@ internal sealed class TestTime : TimeProvider
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
     public override long GetTimestamp() => _timestamp;
     internal void Advance(TimeSpan duration) => _timestamp += duration.Ticks;
+}
+
+internal sealed class FakeRunningProbe : IRunningProcessProbe
+{
+    internal IReadOnlyList<RunningProcessSnapshot> Snapshots { get; set; } = [];
+    public IReadOnlyList<RunningProcessSnapshot> Capture() => Snapshots;
+}
+
+internal sealed class BlockingRunningProbe : IRunningProcessProbe
+{
+    private TaskCompletionSource _gate = CompletedGate();
+    private TaskCompletionSource _entered = NewGate();
+    private int _inFlight;
+    private int _maxConcurrent;
+    private int _enteredCount;
+
+    internal IReadOnlyList<RunningProcessSnapshot> Snapshots { get; set; } = [];
+    internal int EnteredCount => Volatile.Read(ref _enteredCount);
+    internal int MaxConcurrent => Volatile.Read(ref _maxConcurrent);
+    internal Task Entered => Volatile.Read(ref _entered).Task;
+
+    internal void BlockNext()
+    {
+        Volatile.Write(ref _gate, NewGate());
+        Volatile.Write(ref _entered, NewGate());
+    }
+
+    internal void Release() => Volatile.Read(ref _gate).TrySetResult();
+
+    public IReadOnlyList<RunningProcessSnapshot> Capture()
+    {
+        var result = Snapshots;
+        var gate = Volatile.Read(ref _gate);
+        var entered = Volatile.Read(ref _entered);
+        Interlocked.Increment(ref _enteredCount);
+        var concurrent = Interlocked.Increment(ref _inFlight);
+        while (true)
+        {
+            var current = Volatile.Read(ref _maxConcurrent);
+            if (concurrent <= current || Interlocked.CompareExchange(ref _maxConcurrent, concurrent, current) == current) break;
+        }
+        entered.TrySetResult();
+        try { gate.Task.GetAwaiter().GetResult(); }
+        finally { Interlocked.Decrement(ref _inFlight); }
+        return result;
+    }
+
+    private static TaskCompletionSource NewGate() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static TaskCompletionSource CompletedGate()
+    {
+        var gate = NewGate();
+        gate.SetResult();
+        return gate;
+    }
+}
+
+internal sealed class FakeWindowActivator : IRunningWindowActivator
+{
+    internal List<(nint Handle, int ProcessId, long? StartTimeUtcTicks)> Calls { get; } = [];
+    internal bool Result { get; set; } = true;
+    public bool TryActivate(nint windowHandle, int expectedProcessId, long? expectedStartTimeUtcTicks)
+    {
+        Calls.Add((windowHandle, expectedProcessId, expectedStartTimeUtcTicks));
+        return Result;
+    }
+}
+
+internal sealed class EvidenceExecutor(LaunchProcessEvidence evidence) : ILaunchEvidenceExecutor
+{
+    internal LaunchRequest? Request { get; private set; }
+    public async Task ExecuteAsync(LaunchRequest request, CancellationToken cancellationToken)
+        => await ExecuteWithEvidenceAsync(request, cancellationToken);
+    public Task<LaunchProcessEvidence?> ExecuteWithEvidenceAsync(LaunchRequest request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Request = request;
+        return Task.FromResult<LaunchProcessEvidence?>(evidence);
+    }
 }

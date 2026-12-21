@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Text.Json;
+using System.Windows.Controls.Primitives;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation;
@@ -23,9 +25,13 @@ public partial class SettingsWindow : Window
     private readonly ObservableCollection<GamePreference> _rows;
     private readonly Func<Task> _applied;
     private readonly Action? _previewEnded;
+    private readonly Func<UserSettings, DockVisibilityDirection?, string>? _previewAnimation;
+    private readonly Action? _cancelAnimationPreview;
     private readonly Func<UserSettings, Task>? _rollbackApplied;
     private readonly IReadOnlyList<GameEntry> _games;
     private readonly IReadOnlyList<DesktopMonitor> _monitors;
+    private string? _savedDraft;
+    private bool _saveRefreshQueued;
     private bool _saving;
     private bool _committed;
     private bool _runtimeApplied;
@@ -37,22 +43,7 @@ public partial class SettingsWindow : Window
     // InitializeComponent is still creating the remaining named controls.
     private bool _ready;
     private bool _systemParametersSubscribed;
-    private bool _loadingDockLaunchAnimation;
     private bool? _dockLaunchAnimationReducedMotionOverride;
-    private DockLaunchAnimationSpec? _lastDockLaunchAnimationSpec;
-    // Geometry signature last applied to the illustrative preview. A change to
-    // any of these moves/scales the highlighted icon, so a running launch
-    // animation (sized/positioned for the old stage) must be restarted.
-    private (double IconSize, double HorizontalPosition, double BottomOffset, bool Connected)? _lastDockPreviewGeometry;
-    private SettingsCategory? _currentCategory;
-    // Set on the first auto-play for the current DockOptions entry (via
-    // ApplyPageVisibility or Loaded); reset when leaving DockOptions so
-    // re-entering replays exactly once and repeats never duplicate.
-    private bool _dockOptionsAutoPlayed;
-    private readonly System.Windows.Threading.DispatcherTimer _launchAnimationDebounce = new()
-    {
-        Interval = TimeSpan.FromMilliseconds(140)
-    };
     private readonly Action<string?>? _editArtwork;
     private CancellationTokenSource? _keyWork;
     public bool IsSaving => _saving || _rollingBack;
@@ -61,20 +52,30 @@ public partial class SettingsWindow : Window
         IReadOnlyList<DesktopMonitor> monitors, Func<Task> applied, ArtworkConnection? connection = null,
         AutomaticArtworkQueue? artworkQueue = null, Action<string?>? editArtwork = null, string? sources = null, bool artworkPage = false,
         Action? previewEnded = null, bool previewStarted = false, string? styleDataDirectory = null,
-        Func<UserSettings, Task>? rollbackApplied = null)
+        Func<UserSettings, Task>? rollbackApplied = null,
+        Func<UserSettings, DockVisibilityDirection?, string>? previewAnimation = null, Action? cancelAnimationPreview = null)
     {
         InitializeComponent();
+        _previewAnimation = previewAnimation;
+        _cancelAnimationPreview = cancelAnimationPreview;
         _session = session; _applied = applied; _previewEnded = previewEnded; _rollbackApplied = rollbackApplied; _games = games; _monitors = monitors;
         _connection = connection; _artworkQueue = artworkQueue; _editArtwork = editArtwork;
         var styleRoot = styleDataDirectory ?? (Application.Current as App)?.DataDirectory;
         if (!previewStarted) _session.BeginPreview();
         _rows = [];
         Games.ItemsSource = _rows;
-        _launchAnimationDebounce.Tick += LaunchAnimationDebounce_Tick;
         PopulateDockLaunchAnimationSelector();
         PopulateDockVisibilityAnimationSelectors();
         _ready = true;
         Populate();
+        _savedDraft = DraftFingerprint();
+        RefreshSaveState();
+        AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) => QueueSaveRefresh()), true);
+        AddHandler(ToggleButton.CheckedEvent, new RoutedEventHandler(DraftChanged), true);
+        AddHandler(ToggleButton.UncheckedEvent, new RoutedEventHandler(DraftChanged), true);
+        AddHandler(RangeBase.ValueChangedEvent, new RoutedPropertyChangedEventHandler<double>((_, _) => QueueSaveRefresh()), true);
+        AddHandler(Selector.SelectionChangedEvent, new SelectionChangedEventHandler((_, _) => QueueSaveRefresh()), true);
+        _rows.CollectionChanged += (_, _) => QueueSaveRefresh();
         SourcesStatus.Text = sources ?? "Source details become available after refreshing the library.";
         if (_connection is not null) _connection.Changed += ArtworkState_Changed;
         if (_artworkQueue is not null) _artworkQueue.Changed += ArtworkState_Changed;
@@ -86,8 +87,7 @@ public partial class SettingsWindow : Window
         Closing += Closing_Rollback;
         Closed += (_, _) =>
         {
-            CancelDockLaunchAnimationPreview();
-            CancelDockVisibilityPreview();
+            _cancelAnimationPreview?.Invoke();
             UnsubscribeFromSystemParameters();
             CloseUpdates();
             _keyWork?.Cancel(); ApiKey.Clear();
@@ -95,6 +95,32 @@ public partial class SettingsWindow : Window
             if (_artworkQueue is not null) _artworkQueue.Changed -= ArtworkState_Changed;
         };
     }
+
+    private string DraftFingerprint() => JsonSerializer.Serialize(new
+    {
+        Preferences = Draft(),
+        // Keep invalid/unnormalized edits dirty so Save can validate them.
+        Colors = new[] { DockBackgroundCustomColor.Text, DockBackgroundCustomTintColor.Text,
+            DockLaunchAnimationColor.Text, DockAuroraCustomColor1.Text,
+            DockAuroraCustomColor2.Text, DockAuroraCustomColor3.Text }
+    });
+
+    private void DraftChanged(object sender, RoutedEventArgs e) => QueueSaveRefresh();
+
+    private void QueueSaveRefresh()
+    {
+        if (_saveRefreshQueued) return;
+        _saveRefreshQueued = true;
+        // Checkbox bindings must update their source before reading the draft.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+        {
+            _saveRefreshQueued = false;
+            RefreshSaveState();
+        }));
+    }
+
+    private void RefreshSaveState() => Save.IsEnabled = !_saving && !_rollingBack && !_committed
+        && _session.Loaded.CanSave && _savedDraft != DraftFingerprint();
 
     private void Populate()
     {
@@ -115,6 +141,8 @@ public partial class SettingsWindow : Window
         DockHorizontalPositionSlider.Value = current.DockHorizontalPosition;
         DockBottomOffsetSlider.Value = current.DockBottomOffset;
         DockStyleSelector.SelectedIndex = (int)current.DockStyle;
+        SelectDockAnchorMode(current.DockAnchorMode);
+        SelectDockCoverMode(current.DockCoverMode);
         DockBackgroundCustomColor.Text = current.DockBackgroundCustomColor;
         DockBackgroundCustomOpacitySlider.Value = current.DockBackgroundCustomOpacity;
         DockBackgroundCustomTintColor.Text = current.DockBackgroundCustomTintColor;
@@ -128,28 +156,21 @@ public partial class SettingsWindow : Window
         DockRespectReducedMotion.IsChecked = current.DockRespectReducedMotion;
         DockVisibilityAnimationSettingsHelper.TrySelectAppearance(DockAppearanceAnimationSelector, current.DockAppearanceAnimation);
         DockVisibilityAnimationSettingsHelper.TrySelectDisappearance(DockDisappearanceAnimationSelector, current.DockDisappearanceAnimation);
-        _loadingDockLaunchAnimation = true;
-        try
-        {
-            DockLaunchAnimationSpeedSlider.Value = current.DockLaunchAnimationSpeed;
-            DockLaunchAnimationIntensitySlider.Value = current.DockLaunchAnimationIntensity;
-            DockLaunchAnimationColor.Text = current.DockLaunchAnimationColor;
-            DockLaunchAnimationSettingsHelper.TrySelectByTag(DockLaunchAnimationSelector, current.DockLaunchAnimation);
-            DockAuroraBrightnessSlider.Value = current.DockAuroraBrightness;
-            DockAuroraGlowHeightSlider.Value = current.DockAuroraGlowHeight;
-            DockAuroraCustomColor1.Text = current.DockAuroraCustomColor1;
-            DockAuroraCustomColor2.Text = current.DockAuroraCustomColor2;
-            DockAuroraCustomColor3.Text = current.DockAuroraCustomColor3;
-            DockAuroraMorphIntensitySlider.Value = current.DockAuroraMorphIntensity;
-            DockLaunchAnimationSettingsHelper.TrySelectAuroraColorMode(DockAuroraColorModeSelector, current.DockAuroraColorMode);
-            DockLaunchAnimationSettingsHelper.TrySelectAuroraColorMovement(DockAuroraColorMovementSelector, current.DockAuroraColorMovement);
-            _lastDockLaunchAnimationSpec = CurrentDockLaunchAnimationSpec();
-        }
-        finally { _loadingDockLaunchAnimation = false; }
-        UpdateDockPreview();
+        DockLaunchAnimationSpeedSlider.Value = current.DockLaunchAnimationSpeed;
+        DockLaunchAnimationIntensitySlider.Value = current.DockLaunchAnimationIntensity;
+        DockLaunchAnimationColor.Text = current.DockLaunchAnimationColor;
+        DockLaunchAnimationSettingsHelper.TrySelectByTag(DockLaunchAnimationSelector, current.DockLaunchAnimation);
+        DockAuroraBrightnessSlider.Value = current.DockAuroraBrightness;
+        DockAuroraGlowHeightSlider.Value = current.DockAuroraGlowHeight;
+        DockAuroraCustomColor1.Text = current.DockAuroraCustomColor1;
+        DockAuroraCustomColor2.Text = current.DockAuroraCustomColor2;
+        DockAuroraCustomColor3.Text = current.DockAuroraCustomColor3;
+        DockAuroraMorphIntensitySlider.Value = current.DockAuroraMorphIntensity;
+        DockLaunchAnimationSettingsHelper.TrySelectAuroraColorMode(DockAuroraColorModeSelector, current.DockAuroraColorMode);
+        DockLaunchAnimationSettingsHelper.TrySelectAuroraColorMovement(DockAuroraColorMovementSelector, current.DockAuroraColorMovement);
+        UpdateDockOptions();
         UpdateDockVisibilityAnimationDescriptions();
         ItemSize.Value = current.ShelfItemScale * 100;
-        UpdateShelfPreview();
         var choices = new List<MonitorChoice> { new(null, "Follow primary display") };
         choices.AddRange(_monitors.Select(monitor => new MonitorChoice(monitor.DeviceName, monitor.ToString())));
         if (current.MonitorDevice is { } missing && !_monitors.Any(monitor => monitor.DeviceName == missing))
@@ -165,7 +186,7 @@ public partial class SettingsWindow : Window
         foreach (var id in ids)
             _rows.Add(new(id, byId.TryGetValue(id, out var game) ? game.Title + " · " + game.Platform : id + " (currently absent)",
                 !current.HiddenGames.Contains(id, StringComparer.Ordinal)));
-        Status.Text = _session.Loaded.Warning ?? "Apply previews preferences; Save keeps them. Artwork and manual executables keep their own saved choices.";
+        Status.Text = _session.Loaded.Warning ?? "Preview shows unsaved preferences; Save keeps them. Artwork and manual executables keep their own saved choices.";
         try
         {
             Startup.IsChecked = _session.Startup.IsEnabled;
@@ -175,7 +196,7 @@ public partial class SettingsWindow : Window
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         { Startup.IsEnabled = false; _startupReadable = false; Status.Text += " Windows startup state is unavailable; other preferences can still be saved."; }
-        Save.IsEnabled = _session.Loaded.CanSave;
+        RefreshSaveState();
     }
 
     private void Move(int delta)
@@ -188,19 +209,89 @@ public partial class SettingsWindow : Window
     }
     private void Up_Click(object sender, RoutedEventArgs e) => Move(-1);
     private void Down_Click(object sender, RoutedEventArgs e) => Move(1);
-    private void ResetItemSize_Click(object sender, RoutedEventArgs e) => ItemSize.Value = 100;
 
-    private void ItemSize_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateShelfPreview();
 
-    private void UpdateShelfPreview()
+    private void ResetSlider_Click(object sender, RoutedEventArgs e)
     {
-        if (_ready) ShelfPreview.UpdatePreview(Defaults with { ShelfItemScale = ItemSize.Value / 100 });
+        if (_saving || _rollingBack || sender is not Button { Tag: Slider slider }) return;
+        slider.Value = slider.Name switch
+        {
+            "ItemSize" => Defaults.ShelfItemScale * 100,
+            "Horizontal" => Defaults.HorizontalPosition,
+            "Bottom" => Defaults.BottomOffset,
+            "DockIconSizeSlider" => Defaults.DockIconSize,
+            "DockHorizontalPositionSlider" => Defaults.DockHorizontalPosition,
+            "DockBottomOffsetSlider" => Defaults.DockBottomOffset,
+            "DockBackgroundCustomOpacitySlider" => Defaults.DockBackgroundCustomOpacity,
+            "DockBackgroundCustomTintOpacitySlider" => Defaults.DockBackgroundCustomTintOpacity,
+            "DockBackgroundCustomLuminositySlider" => Defaults.DockBackgroundCustomLuminosity,
+            "DockShadowSlider" => Defaults.DockShadowOpacity,
+            "DockLaunchAnimationSpeedSlider" => Defaults.DockLaunchAnimationSpeed,
+            "DockLaunchAnimationIntensitySlider" => Defaults.DockLaunchAnimationIntensity,
+            "DockVisibilityAnimationSpeedSlider" => Defaults.DockVisibilityAnimationSpeedPercent,
+            "DockVisibilityAnimationIntensitySlider" => Defaults.DockVisibilityAnimationIntensityPercent,
+            "DockAuroraBrightnessSlider" => Defaults.DockAuroraBrightness,
+            "DockAuroraGlowHeightSlider" => Defaults.DockAuroraGlowHeight,
+            "DockAuroraMorphIntensitySlider" => Defaults.DockAuroraMorphIntensity,
+            _ => slider.Value
+        };
+        QueueSaveRefresh();
     }
 
-    private void ShelfPreviewMode_Changed(object sender, SelectionChangedEventArgs e)
+    private void ResetOptions_Click(object sender, RoutedEventArgs e)
     {
-        if (_ready && ShelfPreviewMode.SelectedIndex >= 0)
-            ShelfPreview.State = (BoardShelfPreviewState)ShelfPreviewMode.SelectedIndex;
+        if (_saving || _rollingBack || sender is not Button { Tag: string group }) return;
+        switch (group)
+        {
+            case "General":
+                Desktop.IsChecked = Defaults.DesktopMode;
+                if (Startup.IsEnabled) Startup.IsChecked = Defaults.LaunchAtLogon;
+                break;
+            case "Shelf":
+                ItemSize.Value = Defaults.ShelfItemScale * 100;
+                Horizontal.Value = Defaults.HorizontalPosition;
+                Bottom.Value = Defaults.BottomOffset;
+                Monitors.SelectedIndex = 0;
+                break;
+            case "Library": Installed.IsChecked = Defaults.InstalledLibrary; break;
+            case "Artwork": AutomaticArtwork.IsChecked = Defaults.AutomaticArtwork; break;
+            case "Layout": LayoutShelf.IsChecked = true; break;
+            case "DockAppearance":
+                SelectDockCoverMode(Defaults.DockCoverMode);
+                SelectDockAnchorMode(Defaults.DockAnchorMode);
+                break;
+            case "DockPlacement":
+                DockIconSizeSlider.Value = Defaults.DockIconSize;
+                DockHorizontalPositionSlider.Value = Defaults.DockHorizontalPosition;
+                DockMonitors.SelectedIndex = 0;
+                break;
+            case "LaunchAnimation":
+                DockLaunchAnimationSettingsHelper.TrySelectByTag(DockLaunchAnimationSelector, Defaults.DockLaunchAnimation);
+                DockLaunchAnimationSpeedSlider.Value = Defaults.DockLaunchAnimationSpeed;
+                DockLaunchAnimationIntensitySlider.Value = Defaults.DockLaunchAnimationIntensity;
+                DockLaunchAnimationColor.Text = Defaults.DockLaunchAnimationColor;
+                DockAuroraMorphIntensitySlider.Value = Defaults.DockAuroraMorphIntensity;
+                break;
+            case "VisibilityAnimation":
+                DockVisibilityAnimationSettingsHelper.TrySelectAppearance(DockAppearanceAnimationSelector, Defaults.DockAppearanceAnimation);
+                DockVisibilityAnimationSettingsHelper.TrySelectDisappearance(DockDisappearanceAnimationSelector, Defaults.DockDisappearanceAnimation);
+                DockVisibilityAnimationSpeedSlider.Value = Defaults.DockVisibilityAnimationSpeedPercent;
+                DockVisibilityAnimationIntensitySlider.Value = Defaults.DockVisibilityAnimationIntensityPercent;
+                DockRespectReducedMotion.IsChecked = Defaults.DockRespectReducedMotion;
+                break;
+            case "Aurora":
+                DockLaunchAnimationSettingsHelper.TrySelectAuroraColorMode(DockAuroraColorModeSelector, Defaults.DockAuroraColorMode);
+                DockLaunchAnimationSettingsHelper.TrySelectAuroraColorMovement(DockAuroraColorMovementSelector, Defaults.DockAuroraColorMovement);
+                DockAuroraBrightnessSlider.Value = Defaults.DockAuroraBrightness;
+                DockAuroraGlowHeightSlider.Value = Defaults.DockAuroraGlowHeight;
+                DockAuroraCustomColor1.Text = Defaults.DockAuroraCustomColor1;
+                DockAuroraCustomColor2.Text = Defaults.DockAuroraCustomColor2;
+                DockAuroraCustomColor3.Text = Defaults.DockAuroraCustomColor3;
+                break;
+        }
+        UpdateDockOptions();
+        QueueSaveRefresh();
+        Status.Text = "Defaults restored in the draft. Preview to see them or Save to keep them.";
     }
 
     private void ChooseColor_Click(object sender, RoutedEventArgs e)
@@ -225,16 +316,13 @@ public partial class SettingsWindow : Window
 
     private void ResetDock_Click(object sender, RoutedEventArgs e)
     {
-        // A running visibility preview must stop before the illustration geometry resets.
-        DockPreview?.CancelVisibilityAnimationPreview();
         DockIconSizeSlider.Value = UserSettings.DefaultDockIconSize;
         DockHorizontalPositionSlider.Value = UserSettings.DefaultDockHorizontalPosition;
         DockBottomOffsetSlider.Value = UserSettings.DefaultDockBottomOffset;
         DockStyleSelector.SelectedIndex = 0;
+        SelectDockAnchorMode(DockAnchorMode.EdgeConnected);
+        SelectDockCoverMode(DockCoverMode.LiquidBleed);
         DockBackgroundCustomColor.Text = Defaults.DockBackgroundCustomColor;
-        // (geometry handlers above may schedule a debounced restart, but
-        //  UpdateDockPreview(restartLaunchAnimation: true) below cancels any
-        //  pending debounce and plays exactly once.)
         DockBackgroundCustomOpacitySlider.Value = Defaults.DockBackgroundCustomOpacity;
         DockBackgroundCustomTintColor.Text = Defaults.DockBackgroundCustomTintColor;
         DockBackgroundCustomTintOpacitySlider.Value = Defaults.DockBackgroundCustomTintOpacity;
@@ -248,46 +336,70 @@ public partial class SettingsWindow : Window
         DockVisibilityAnimationSettingsHelper.TrySelectAppearance(DockAppearanceAnimationSelector, Defaults.DockAppearanceAnimation);
         DockVisibilityAnimationSettingsHelper.TrySelectDisappearance(DockDisappearanceAnimationSelector, Defaults.DockDisappearanceAnimation);
         UpdateDockVisibilityAnimationDescriptions();
-        _loadingDockLaunchAnimation = true;
-        try
-        {
-            DockLaunchAnimationSpeedSlider.Value = UserSettings.DefaultDockLaunchAnimationSpeed;
-            DockLaunchAnimationIntensitySlider.Value = UserSettings.DefaultDockLaunchAnimationIntensity;
-            DockLaunchAnimationColor.Text = UserSettings.DefaultDockLaunchAnimationColor;
-            DockLaunchAnimationSettingsHelper.TrySelectByTag(DockLaunchAnimationSelector, Defaults.DockLaunchAnimation);
-            DockAuroraBrightnessSlider.Value = UserSettings.DefaultDockAuroraBrightness;
-            DockAuroraGlowHeightSlider.Value = UserSettings.DefaultDockAuroraGlowHeight;
-            DockAuroraCustomColor1.Text = UserSettings.DefaultDockAuroraCustomColor1;
-            DockAuroraCustomColor2.Text = UserSettings.DefaultDockAuroraCustomColor2;
-            DockAuroraCustomColor3.Text = UserSettings.DefaultDockAuroraCustomColor3;
-            DockAuroraMorphIntensitySlider.Value = UserSettings.DefaultDockAuroraMorphIntensity;
-            DockLaunchAnimationSettingsHelper.TrySelectAuroraColorMode(DockAuroraColorModeSelector, DockAuroraColorMode.Rgb);
-            DockLaunchAnimationSettingsHelper.TrySelectAuroraColorMovement(DockAuroraColorMovementSelector, DockAuroraColorMovement.Flowing);
-        }
-        finally { _loadingDockLaunchAnimation = false; }
-        _lastDockLaunchAnimationSpec = null;
-        UpdateDockPreview(restartLaunchAnimation: true);
-        Status.Text = $"Dock options reset to their defaults: Mica background, no tray shadow, 40 DIP icons, centered and 12 DIP above the work area. Launch animation reset to {DockLaunchAnimationCatalog.Get(Defaults.DockLaunchAnimation).DisplayName}. Visibility animation reset to Unfold / Reverse Appearance.";
+        DockLaunchAnimationSpeedSlider.Value = UserSettings.DefaultDockLaunchAnimationSpeed;
+        DockLaunchAnimationIntensitySlider.Value = UserSettings.DefaultDockLaunchAnimationIntensity;
+        DockLaunchAnimationColor.Text = UserSettings.DefaultDockLaunchAnimationColor;
+        DockLaunchAnimationSettingsHelper.TrySelectByTag(DockLaunchAnimationSelector, Defaults.DockLaunchAnimation);
+        DockAuroraBrightnessSlider.Value = UserSettings.DefaultDockAuroraBrightness;
+        DockAuroraGlowHeightSlider.Value = UserSettings.DefaultDockAuroraGlowHeight;
+        DockAuroraCustomColor1.Text = UserSettings.DefaultDockAuroraCustomColor1;
+        DockAuroraCustomColor2.Text = UserSettings.DefaultDockAuroraCustomColor2;
+        DockAuroraCustomColor3.Text = UserSettings.DefaultDockAuroraCustomColor3;
+        DockAuroraMorphIntensitySlider.Value = UserSettings.DefaultDockAuroraMorphIntensity;
+        DockLaunchAnimationSettingsHelper.TrySelectAuroraColorMode(DockAuroraColorModeSelector, DockAuroraColorMode.Rgb);
+        DockLaunchAnimationSettingsHelper.TrySelectAuroraColorMovement(DockAuroraColorMovementSelector, DockAuroraColorMovement.Flowing);
+        UpdateDockOptions();
+        Status.Text = $"Dock options reset to their defaults: Edge-Connected anchor, Liquid Bleed covers, 40 DIP icons, centered position. Launch animation reset to {DockLaunchAnimationCatalog.Get(Defaults.DockLaunchAnimation).DisplayName}. Visibility animation reset to Unfold / Reverse Appearance.";
     }
-    private void Dock_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateDockPreview();
-    private void DockStyle_Changed(object sender, SelectionChangedEventArgs e) => UpdateDockPreview();
-    private void DockBackground_Changed(object sender, SelectionChangedEventArgs e) => UpdateDockPreview();
-    private void DockBackground_TextChanged(object sender, TextChangedEventArgs e) => UpdateDockPreview();
-    private void DockShadow_Toggled(object sender, RoutedEventArgs e) => UpdateDockPreview();
+
+    private static DockAnchorMode NormalizeDockAnchorMode(DockAnchorMode mode) =>
+        Enum.IsDefined(mode) ? mode : DockAnchorMode.EdgeConnected;
+
+    private static DockCoverMode NormalizeDockCoverMode(DockCoverMode mode) =>
+        Enum.IsDefined(mode) ? mode : DockCoverMode.LiquidBleed;
+
+    private void SelectDockAnchorMode(DockAnchorMode mode)
+    {
+        mode = NormalizeDockAnchorMode(mode);
+        DockAnchorModeFloating.IsChecked = mode == DockAnchorMode.Floating;
+        DockAnchorModeEdgeConnected.IsChecked = mode == DockAnchorMode.EdgeConnected;
+    }
+
+    private void SelectDockCoverMode(DockCoverMode mode)
+    {
+        mode = NormalizeDockCoverMode(mode);
+        DockCoverModeLiquidBleed.IsChecked = mode == DockCoverMode.LiquidBleed;
+        DockCoverModeCircles.IsChecked = mode == DockCoverMode.Circles;
+    }
+
+    private DockAnchorMode SelectedDockAnchorMode() =>
+        DockAnchorModeFloating?.IsChecked == true ? DockAnchorMode.Floating : DockAnchorMode.EdgeConnected;
+
+    private DockCoverMode SelectedDockCoverMode() =>
+        DockCoverModeCircles?.IsChecked == true ? DockCoverMode.Circles : DockCoverMode.LiquidBleed;
+    private void DockLiquidMode_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        UpdateDockOptions();
+    }
+
+    private void Dock_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateDockOptions();
+    private void DockStyle_Changed(object sender, SelectionChangedEventArgs e) => UpdateDockOptions();
+    private void DockBackground_Changed(object sender, SelectionChangedEventArgs e) => UpdateDockOptions();
+    private void DockBackground_TextChanged(object sender, TextChangedEventArgs e) => UpdateDockOptions();
+    private void DockShadow_Toggled(object sender, RoutedEventArgs e) => UpdateDockOptions();
     private void DockLaunchAnimation_Changed(object sender, SelectionChangedEventArgs e) =>
-        UpdateDockPreview(restartLaunchAnimation: true);
+        UpdateDockOptions();
     private void DockLaunchAnimation_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
-        UpdateDockPreview(debounceLaunchAnimation: true);
+        UpdateDockOptions();
     private void DockLaunchAnimation_TextChanged(object sender, TextChangedEventArgs e) =>
-        UpdateDockPreview(debounceLaunchAnimation: true);
+        UpdateDockOptions();
     private void DockAurora_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
-        UpdateDockPreview(restartLaunchAnimation:
-            DockLaunchAnimationCatalog.Get(SelectedDockLaunchAnimationKind()).SupportsAuroraLighting);
+        UpdateDockOptions();
     private void DockAurora_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
-        UpdateDockPreview(debounceLaunchAnimation: true);
+        UpdateDockOptions();
     private void DockAurora_TextChanged(object sender, TextChangedEventArgs e) =>
-        UpdateDockPreview(debounceLaunchAnimation: true);
-    private void ReplayDockLaunchAnimation_Click(object sender, RoutedEventArgs e) => ReplayDockLaunchAnimationPreview();
+        UpdateDockOptions();
 
     private void PopulateDockLaunchAnimationSelector()
     {
@@ -340,28 +452,18 @@ public partial class SettingsWindow : Window
         DockAuroraCustomColorsOptions.Visibility = customColors ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>Effective reduced motion shared with the illustration and launch previews.</summary>
+    /// <summary>Effective reduced motion used by animation option descriptions.</summary>
     private bool IsEffectiveReducedMotion => _dockLaunchAnimationReducedMotionOverride ?? !SystemParameters.ClientAreaAnimation;
 
     /// <summary>Visibility animations are suppressed only when this setting respects reduced motion.</summary>
     private bool IsDockVisibilityReducedMotion =>
         DockRespectReducedMotion?.IsChecked == true && IsEffectiveReducedMotion;
 
-    private DockVisibilityAnimationSpec CurrentDockVisibilityAnimationSpec() => DockVisibilityAnimationSpec.Normalize(new()
-    {
-        AppearanceKind = SelectedDockAppearanceAnimationKind(),
-        DisappearanceKind = SelectedDockDisappearanceAnimationKind(),
-        SpeedPercent = DockVisibilityAnimationSpeedSlider.Value,
-        IntensityPercent = DockVisibilityAnimationIntensitySlider.Value,
-        RespectReducedMotion = DockRespectReducedMotion.IsChecked == true
-    });
 
     private void DockVisibilityAnimation_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (!_ready) return;
         UpdateDockVisibilityAnimationDescriptions();
-        // Selection changes do not auto-play; preview is explicit via buttons.
-        DockPreview?.CancelVisibilityAnimationPreview();
     }
 
     private void DockVisibilityAnimation_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -387,15 +489,11 @@ public partial class SettingsWindow : Window
         var reduced = IsDockVisibilityReducedMotion;
         DockVisibilityReducedMotionNote.Visibility = reduced ? Visibility.Visible : Visibility.Collapsed;
         // Reverse Appearance resolves to the appearance kind; None on both means nothing animates.
-        var effectiveDisappearance = disappearance ?? appearance;
-        DockAppearancePreviewButton.IsEnabled = !reduced && appearance != DockVisibilityAnimationKind.None;
-        DockDisappearancePreviewButton.IsEnabled = !reduced && effectiveDisappearance != DockVisibilityAnimationKind.None;
         var animates = DockVisibilityAnimationSettingsHelper.Animates(appearance, disappearance);
         DockVisibilityAnimationSpeedOptions.Visibility = animates ? Visibility.Visible : Visibility.Collapsed;
         DockVisibilityAnimationIntensityOptions.Visibility = animates ? Visibility.Visible : Visibility.Collapsed;
         UpdateDockAuroraOptionVisibility();
         UpdateDockVisibilityAnimationValueLabels();
-        if (reduced) DockPreview?.CancelVisibilityAnimationPreview();
     }
 
     private void UpdateDockVisibilityAnimationValueLabels()
@@ -407,49 +505,6 @@ public partial class SettingsWindow : Window
             DockVisibilityAnimationSettingsHelper.DescribeIntensity(DockVisibilityAnimationIntensitySlider.Value);
     }
 
-    private void DockAppearancePreview_Click(object sender, RoutedEventArgs e)
-    {
-        var appearance = SelectedDockAppearanceAnimationKind();
-        if (appearance == DockVisibilityAnimationKind.None)
-        {
-            Status.Text = "Appearance animation is set to None.";
-            return;
-        }
-        if (DockPreview is null) return;
-        var result = DockPreview.PlayVisibilityPreview(CurrentDockVisibilityAnimationSpec(), DockVisibilityDirection.Appear);
-        var effective = result.Outcome == DockVisibilityPreviewOutcome.Unavailable ? appearance : result.Kind;
-        Status.Text = DescribeVisibilityPreview(result, DockVisibilityAnimationCatalog.DisplayName(effective));
-    }
-
-    private void DockDisappearancePreview_Click(object sender, RoutedEventArgs e)
-    {
-        var appearance = SelectedDockAppearanceAnimationKind();
-        var selected = SelectedDockDisappearanceAnimationKind();
-        var effective = selected ?? appearance;
-        if (effective == DockVisibilityAnimationKind.None)
-        {
-            Status.Text = "Disappearance animation is set to None.";
-            return;
-        }
-        if (DockPreview is null) return;
-        var result = DockPreview.PlayVisibilityPreview(CurrentDockVisibilityAnimationSpec(), DockVisibilityDirection.Disappear);
-        var resolved = result.Outcome == DockVisibilityPreviewOutcome.Unavailable ? effective : result.Kind;
-        var name = DockVisibilityAnimationCatalog.DisplayName(resolved);
-        if (selected is null) name += " (Reverse Appearance)";
-        Status.Text = DescribeVisibilityPreview(result, name);
-    }
-
-    private static string DescribeVisibilityPreview(DockVisibilityPreviewResult result, string name) =>
-        result.Outcome switch
-        {
-            DockVisibilityPreviewOutcome.Played => $"Previewing {name} in the illustration.",
-            DockVisibilityPreviewOutcome.Suppressed =>
-                "Visibility previews are paused because Windows reduced motion is on and this setting is enabled.",
-            DockVisibilityPreviewOutcome.Unavailable =>
-                $"{name} is not available because its style is not registered; no fallback animation was played.",
-            _ => $"{name} has no animation, so the illustration stays visible."
-        };
-
     private DockLaunchAnimationKind SelectedDockLaunchAnimationKind() =>
         DockLaunchAnimationSettingsHelper.SelectedKind(DockLaunchAnimationSelector, Defaults.DockLaunchAnimation);
 
@@ -459,7 +514,7 @@ public partial class SettingsWindow : Window
     internal void SetDockLaunchAnimationReducedMotionForTesting(bool? reduced)
     {
         _dockLaunchAnimationReducedMotionOverride = reduced;
-        UpdateDockPreview();
+        UpdateDockOptions();
         UpdateDockVisibilityAnimationDescriptions();
     }
 
@@ -486,50 +541,22 @@ public partial class SettingsWindow : Window
         });
     }
 
-    /// <summary>Replays the in-dialog launch animation with the current spec (no-op when suppressed).</summary>
-    internal bool ReplayDockLaunchAnimationPreview()
+    private void PreviewLaunchAnimation_Click(object sender, RoutedEventArgs e) => ShowAnimationPreview(null);
+    private void PreviewAppearanceAnimation_Click(object sender, RoutedEventArgs e) => ShowAnimationPreview(DockVisibilityDirection.Appear);
+    private void PreviewDisappearanceAnimation_Click(object sender, RoutedEventArgs e) => ShowAnimationPreview(DockVisibilityDirection.Disappear);
+
+    private void ShowAnimationPreview(DockVisibilityDirection? direction)
     {
-        if (DockPreview is null || IsDockLaunchAnimationReducedMotion) return false;
-        CancelDockLaunchAnimationDebounce();
-        var spec = CurrentDockLaunchAnimationSpec();
-        DockPreview.SetLaunchAnimationSpec(spec);
-        _lastDockLaunchAnimationSpec = spec;
-        return DockPreview.PlayLaunchAnimationPreview();
+        if (_saving || _rollingBack || !ValidateDockLaunchAnimationColor() || !ValidateDockAuroraColors()) return;
+        try
+        {
+            Status.Text = _previewAnimation?.Invoke(Draft(), direction)
+                ?? "Animation preview is available when Settings is opened from a running Dock.";
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        { Status.Text = "The live animation preview could not start. Try again when the Dock is visible and idle."; }
     }
 
-    /// <summary>Runs a pending debounced preview restart now (tests/automation).</summary>
-    internal bool FlushPendingDockLaunchAnimationPreview()
-    {
-        if (!_launchAnimationDebounce.IsEnabled) return false;
-        CancelDockLaunchAnimationDebounce();
-        return ReplayDockLaunchAnimationPreview();
-    }
-
-    private void ScheduleDockLaunchAnimationPreview()
-    {
-        if (IsDockLaunchAnimationReducedMotion || _loadingDockLaunchAnimation) return;
-        _launchAnimationDebounce.Stop();
-        _launchAnimationDebounce.Start();
-    }
-
-    private void LaunchAnimationDebounce_Tick(object? sender, EventArgs e)
-    {
-        _launchAnimationDebounce.Stop();
-        ReplayDockLaunchAnimationPreview();
-    }
-
-    private void CancelDockLaunchAnimationDebounce() => _launchAnimationDebounce.Stop();
-
-    private void CancelDockLaunchAnimationPreview()
-    {
-        CancelDockLaunchAnimationDebounce();
-        DockPreview?.CancelLaunchAnimationPreview();
-    }
-
-    private void CancelDockVisibilityPreview()
-    {
-        DockPreview?.CancelVisibilityAnimationPreview();
-    }
     private bool _syncingMonitors;
     private void Monitors_Changed(object sender, SelectionChangedEventArgs e)
     {
@@ -582,180 +609,45 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void UpdateDockPreview(bool restartLaunchAnimation = false, bool debounceLaunchAnimation = false)
+    private void UpdateDockOptions()
     {
-        // Slider values change while InitializeComponent is still creating named controls.
-        if (!_ready || DockPreview is null) return;
-        var connected = DockStyleSelector.SelectedIndex == 1;
-        var shadow = DockShadow.IsChecked == true;
-        // The background applies in both styles; Connected only omits offset and shadow.
-        DockBottomOffsetSlider.IsEnabled = DockShadow.IsEnabled = !connected;
-        DockShadowSlider.IsEnabled = !connected && shadow;
-        DockShadowOptions.Visibility = shadow ? Visibility.Visible : Visibility.Collapsed;
-        var kind = SelectedDockBackgroundKind();
-        DockCustomColorOptions.Visibility = kind == DockBackgroundKind.CustomColor ? Visibility.Visible : Visibility.Collapsed;
-        DockCustomAcrylicOptions.Visibility = kind == DockBackgroundKind.CustomAcrylic ? Visibility.Visible : Visibility.Collapsed;
-        var spec = CurrentDockBackgroundSpec(kind);
-        UpdateDockBackgroundSwatches(spec);
-        // Geometry edits (icon size, horizontal position, bottom offset,
-        // Connected/Separated) move or scale the highlighted icon. When a
-        // preview is active its overlays were laid out for the old stage, so
-        // the funnel restarts it (debounced/coalesced). Background, shadow
-        // and other non-geometry edits leave the geometry signature unchanged
-        // and never restart a running preview.
-        var geometry = (DockIconSizeSlider.Value, DockHorizontalPositionSlider.Value,
-            DockBottomOffsetSlider.Value, connected);
-        var geometryChanged = _lastDockPreviewGeometry is { } last && !last.Equals(geometry);
-        _lastDockPreviewGeometry = geometry;
-        DockPreview.Connected = connected;
-        DockPreview.Update(DockIconSizeSlider.Value, DockHorizontalPositionSlider.Value,
-            DockBottomOffsetSlider.Value, spec, shadow, DockShadowSlider.Value);
-        UpdateDockLaunchAnimationPreview(restartLaunchAnimation, debounceLaunchAnimation, geometryChanged);
-        // Reduced motion and effect availability also drive the visibility controls.
-        UpdateDockVisibilityAnimationDescriptions();
-    }
-
-    private static DockLaunchAnimationSpec RelevantLaunchPreviewSpec(
-        DockLaunchAnimationMetadata metadata, DockLaunchAnimationSpec spec) => spec with
-    {
-        Speed = metadata.SupportsSpeed ? spec.Speed : 0,
-        Intensity = metadata.SupportsIntensity ? spec.Intensity : 0,
-        ColorHex = metadata.SupportsColor ? spec.ColorHex : string.Empty,
-        AuroraColorMode = metadata.SupportsAuroraLighting ? spec.AuroraColorMode : DockAuroraColorMode.Rgb,
-        AuroraBrightness = metadata.SupportsAuroraLighting ? spec.AuroraBrightness : 1,
-        AuroraGlowHeight = metadata.SupportsAuroraLighting ? spec.AuroraGlowHeight : 0,
-        AuroraColorMovement = metadata.SupportsAuroraLighting ? spec.AuroraColorMovement : DockAuroraColorMovement.Flowing,
-        AuroraCustomColor1Hex = metadata.SupportsAuroraLighting ? spec.AuroraCustomColor1Hex : string.Empty,
-        AuroraCustomColor2Hex = metadata.SupportsAuroraLighting ? spec.AuroraCustomColor2Hex : string.Empty,
-        AuroraCustomColor3Hex = metadata.SupportsAuroraLighting ? spec.AuroraCustomColor3Hex : string.Empty,
-        AuroraMorphIntensity = metadata.SupportsMorphIntensity ? spec.AuroraMorphIntensity : 1
-    };
-
-    /// <summary>
-    /// Single funnel for launch-animation visibility, description, reduced motion and
-    /// in-dialog preview playback. Non-animation, non-geometry edits keep the current
-    /// spec/stage, so an unrelated running preview is never restarted; a changed
-    /// spec signature replays immediately, and a changed geometry signature while a
-    /// preview is active restarts it once via the same debounce as speed/intensity
-    /// edits (rapid slider ticks coalesce into a single trailing restart against
-    /// the new stage size/position). Internal refreshes (high contrast, system
-    /// parameters, swatches) change neither signature and never replay. Fields not used
-    /// by the selected launch kind (for example shared Aurora palette edits while only
-    /// a visibility style uses Aurora) do not replay or cancel an unrelated preview.
-    /// </summary>
-    private void UpdateDockLaunchAnimationPreview(bool restartLaunchAnimation, bool debounceLaunchAnimation,
-        bool geometryChanged = false)
-    {
-        if (DockLaunchAnimationSelector is null || DockPreview is null) return;
+        if (!_ready) return;
         var kind = SelectedDockLaunchAnimationKind();
         var metadata = DockLaunchAnimationCatalog.Get(kind);
         DockLaunchAnimationDescription.Text = metadata.Description;
         DockLaunchAnimationSpeedOptions.Visibility = metadata.SupportsSpeed ? Visibility.Visible : Visibility.Collapsed;
         DockLaunchAnimationIntensityOptions.Visibility = metadata.SupportsIntensity ? Visibility.Visible : Visibility.Collapsed;
         DockLaunchAnimationColorOptions.Visibility = metadata.SupportsColor ? Visibility.Visible : Visibility.Collapsed;
+        DockLaunchAnimationReducedMotionNote.Visibility = IsDockLaunchAnimationReducedMotion ? Visibility.Visible : Visibility.Collapsed;
         UpdateDockAuroraOptionVisibility();
-        var reduced = IsDockLaunchAnimationReducedMotion;
-        DockPreview.SetLaunchAnimationReducedMotion(reduced);
-        DockLaunchAnimationReducedMotionNote.Visibility = reduced ? Visibility.Visible : Visibility.Collapsed;
-        DockLaunchAnimationReplay.IsEnabled = !reduced && kind != DockLaunchAnimationKind.None;
-        if (reduced)
-        {
-            CancelDockLaunchAnimationDebounce();
-            DockPreview.CancelLaunchAnimationPreview();
-            _lastDockLaunchAnimationSpec = CurrentDockLaunchAnimationSpec();
-            return;
-        }
-        var current = CurrentDockLaunchAnimationSpec();
-        var changed = _lastDockLaunchAnimationSpec is not null
-            && !RelevantLaunchPreviewSpec(metadata, _lastDockLaunchAnimationSpec)
-                .Equals(RelevantLaunchPreviewSpec(metadata, current));
-        DockPreview.SetLaunchAnimationSpec(current);
-        if (_loadingDockLaunchAnimation)
-        {
-            _lastDockLaunchAnimationSpec = current;
-            return;
-        }
-        if (debounceLaunchAnimation)
-        {
-            // Slider drags / color typing: coalesce restarts. Invalid color text
-            // previews with the normalized fallback but never blocks here;
-            // ValidateDockLaunchAnimationColor guards Apply/Save.
-            if (changed || restartLaunchAnimation) ScheduleDockLaunchAnimationPreview();
-            _lastDockLaunchAnimationSpec = current;
-        }
-        else if (restartLaunchAnimation || changed)
-        {
-            _lastDockLaunchAnimationSpec = current;
-            CancelDockLaunchAnimationDebounce();
-            DockPreview.PlayLaunchAnimationPreview();
-        }
-        else if (geometryChanged && DockPreview.IsLaunchAnimationActive)
-        {
-            // The highlighted icon moved/scaled mid-play: coalesce into one
-            // debounced restart so the recreated animation lays out against
-            // the new stage instead of the stale one. When no preview is
-            // active a geometry edit alone must not start one.
-            _lastDockLaunchAnimationSpec = current;
-            ScheduleDockLaunchAnimationPreview();
-        }
-        else
-        {
-            _lastDockLaunchAnimationSpec = current;
-        }
+        UpdateDockVisibilityAnimationDescriptions();
     }
-    internal bool IsSystemParametersSubscribed => _systemParametersSubscribed;
 
-    /// <summary>
-    /// Plays the selected launch-animation preview once when the Dock options
-    /// page becomes current (entry via <see cref="ShowCategory"/>/<see cref="Category_Changed"/>
-    /// through <see cref="ApplyPageVisibility"/>, or already current on Loaded).
-    /// Repeats while already on DockOptions — including the internal
-    /// UpdateDockPreview refreshes — never trigger an extra play; leaving the
-    /// page resets the flag (and cancels the preview). Suppressed (None or
-    /// reduced motion) still counts as the entry attempt, so a later Loaded
-    /// or internal refresh cannot replay it.
-    /// </summary>
-    private void TryAutoPlayDockLaunchAnimationPreviewOnEnter()
-    {
-        if (_dockOptionsAutoPlayed || !_ready || DockPreview is null) return;
-        if (_currentCategory != SettingsCategory.DockOptions
-            || DockOptionsPage?.Visibility != Visibility.Visible
-            || LayoutDock?.IsChecked != true) return;
-        _dockOptionsAutoPlayed = true;
-        ReplayDockLaunchAnimationPreview();
-    }
+    internal bool IsSystemParametersSubscribed => _systemParametersSubscribed;
 
     internal async void SettingsWindow_Loaded(object sender, RoutedEventArgs e)
     {
         SubscribeToSystemParameters();
-        TryAutoPlayDockLaunchAnimationPreviewOnEnter();
         await CheckSavedConnectionAsync();
     }
 
     internal void SettingsWindow_Unloaded(object sender, RoutedEventArgs e)
     {
-        CancelDockLaunchAnimationPreview();
-        CancelDockVisibilityPreview();
         UnsubscribeFromSystemParameters();
     }
 
-    // Mirrors the DockView pattern: refresh the illustrative Dock preview and
-    // every swatch immediately when Windows high contrast toggles, and cancel /
-    // re-enable launch-animation previews when Windows reduced motion toggles.
+    // Refresh option availability and system-color swatches when Windows preferences change.
     internal void SystemParameters_StaticPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(SystemParameters.HighContrast))
         {
-            UpdateDockPreview();
+            UpdateDockOptions();
             UpdateDockBackgroundSwatches(CurrentDockBackgroundSpec(), refreshAll: true);
             return;
         }
         if (e.PropertyName == nameof(SystemParameters.ClientAreaAnimation))
         {
-            // When reduced motion turned on, UpdateDockLaunchAnimationPreview
-            // cancels the preview and disables Replay; when it turns off the
-            // note hides and Replay re-enables (no automatic replay).
-            UpdateDockPreview();
+            UpdateDockOptions();
             UpdateDockVisibilityAnimationDescriptions();
         }
     }
@@ -822,9 +714,12 @@ public partial class SettingsWindow : Window
 
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
+        if (_savedDraft == DraftFingerprint()) return;
         if (_saving || _rollingBack || !ValidateDockBackgroundColors()
             || !ValidateDockLaunchAnimationColor() || !ValidateDockAuroraColors()) return;
+        _cancelAnimationPreview?.Invoke();
         _saving = true; Apply.IsEnabled = Save.IsEnabled = Reset.IsEnabled = false;
+        var savedFingerprint = DraftFingerprint();
         Status.Text = "Saving settings… Please wait before closing or exiting.";
         try
         {
@@ -834,15 +729,15 @@ public partial class SettingsWindow : Window
             await _applied();
             await _session.SavePreviewAsync(draft,
                 updateStartup: _startupReadable);
-            _committed = true;
-            try { _previewEnded?.Invoke(); } catch (Exception exception) when (exception is not OutOfMemoryException)
-            { Status.Text = "Settings were saved, but a runtime service did not refresh. Restart Game Shelf to apply all changes."; }
-            _saving = false;
-            DialogResult = true;
+            // The new rollback baseline is the successful save; keep editing in this dialog.
+            _session.BeginPreview();
+            _savedDraft = savedFingerprint;
+            _runtimeApplied = false;
+            Status.Text = "Settings saved. Further edits can be previewed or saved; Cancel restores this save.";
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         { Status.Text = exception is InvalidOperationException ? exception.Message : "Settings could not be saved. The preview remains active; Cancel restores the settings from before this dialog."; }
-        finally { _saving = false; Apply.IsEnabled = true; Save.IsEnabled = _session.Loaded.CanSave; Reset.IsEnabled = true; }
+        finally { _saving = false; Apply.IsEnabled = true; RefreshSaveState(); Reset.IsEnabled = true; }
     }
 
     private UserSettings Draft()
@@ -861,6 +756,8 @@ public partial class SettingsWindow : Window
             DockHorizontalPosition = DockHorizontalPositionSlider.Value,
             DockBottomOffset = DockBottomOffsetSlider.Value,
             DockStyle = DockStyleSelector.SelectedIndex == 1 ? DockStyle.Connected : DockStyle.Separate,
+            DockAnchorMode = SelectedDockAnchorMode(),
+            DockCoverMode = SelectedDockCoverMode(),
             DockBackground = SelectedDockBackgroundKind(),
             DockBackgroundCustomColor = ReadDockColor(DockBackgroundCustomColor, current.DockBackgroundCustomColor),
             DockBackgroundCustomOpacity = DockBackgroundCustomOpacitySlider.Value,
@@ -908,10 +805,8 @@ public partial class SettingsWindow : Window
 
     private bool ValidateDockBackgroundColors()
     {
-        // Only the customization relevant to the selected kind is validated; other
-        // kinds fall back safely in Draft(), and invalid preview text never crashes
-        // because the material resolver falls back too.
-        if (LayoutDock?.IsChecked != true) return true;
+        // Only validate legacy customization fields when the legacy surface controls are enabled.
+        if (LayoutDock?.IsChecked != true || LegacyDockSurfaceOptions?.IsEnabled != true) return true;
         var kind = SelectedDockBackgroundKind();
         var input = kind switch
         {
@@ -931,6 +826,7 @@ public partial class SettingsWindow : Window
     {
         if (_saving || _rollingBack || !ValidateDockBackgroundColors()
             || !ValidateDockLaunchAnimationColor() || !ValidateDockAuroraColors()) return;
+        _cancelAnimationPreview?.Invoke();
         _saving = true; Apply.IsEnabled = Save.IsEnabled = Reset.IsEnabled = false;
         try
         {
@@ -952,7 +848,7 @@ public partial class SettingsWindow : Window
             if (Status.Text != "Preview failed and the previous appearance could not be fully restored. Close Game Shelf and reopen it.")
                 Status.Text = exception is InvalidOperationException ? exception.Message : "Could not apply the preview. Previous settings were restored.";
         }
-        finally { _saving = false; Apply.IsEnabled = true; Save.IsEnabled = _session.Loaded.CanSave; Reset.IsEnabled = true; }
+        finally { _saving = false; Apply.IsEnabled = true; RefreshSaveState(); Reset.IsEnabled = true; }
     }
 
     private async void Closing_Rollback(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -966,6 +862,7 @@ public partial class SettingsWindow : Window
     private async Task<bool> RollbackAsync(bool ending = true)
     {
         if (_committed || !_session.IsPreviewing) return true;
+        _cancelAnimationPreview?.Invoke();
         _rollingBack = true; Apply.IsEnabled = Save.IsEnabled = Reset.IsEnabled = false;
         var restoredSettings = _session.RollbackPreview(keepPreview: true);
         var restored = false;
@@ -992,11 +889,11 @@ public partial class SettingsWindow : Window
                     { Status.Text = "Previous settings were restored, but automatic artwork could not resume."; }
                 }
                 _rollingBack = false;
-                if (!ending) { Apply.IsEnabled = true; Save.IsEnabled = _session.Loaded.CanSave; Reset.IsEnabled = true; }
+                if (!ending) { Apply.IsEnabled = true; RefreshSaveState(); Reset.IsEnabled = true; }
             }
             else
             {
-                _rollingBack = false; Apply.IsEnabled = true; Save.IsEnabled = _session.Loaded.CanSave; Reset.IsEnabled = true;
+                _rollingBack = false; Apply.IsEnabled = true; RefreshSaveState(); Reset.IsEnabled = true;
             }
         }
         return restored;
@@ -1006,6 +903,7 @@ public partial class SettingsWindow : Window
     {
         if (!FluentDialog.Show(this, "Reset order, visibility, metadata and shelf preferences? Existing settings files will be preserved. Artwork, manual entries and Windows startup registration are kept.",
             "Reset Game Shelf settings", "Reset", cancellable: true)) return;
+        _cancelAnimationPreview?.Invoke();
         _saving = true; Apply.IsEnabled = Save.IsEnabled = Reset.IsEnabled = false;
         try
         {
@@ -1074,28 +972,12 @@ public partial class SettingsWindow : Window
     };
     private void ApplyPageVisibility(SettingsCategory category)
     {
-        var enteringDockOptions = category == SettingsCategory.DockOptions
-            && _currentCategory != SettingsCategory.DockOptions;
-        _currentCategory = category;
         GeneralPage.Visibility = category == SettingsCategory.General ? Visibility.Visible : Visibility.Collapsed;
         ShelfOptionsPane.Visibility = category == SettingsCategory.ShelfOptions ? Visibility.Visible : Visibility.Collapsed;
         DockOptionsPage.Visibility = category == SettingsCategory.DockOptions ? Visibility.Visible : Visibility.Collapsed;
         LibraryPage.Visibility = category == SettingsCategory.Library ? Visibility.Visible : Visibility.Collapsed;
         ArtworkPage.Visibility = category == SettingsCategory.Artwork ? Visibility.Visible : Visibility.Collapsed;
         AppearancePage.Visibility = category == SettingsCategory.Appearance ? Visibility.Visible : Visibility.Collapsed;
-        if (category != SettingsCategory.DockOptions)
-        {
-            _dockOptionsAutoPlayed = false;
-            CancelDockLaunchAnimationPreview();
-            CancelDockVisibilityPreview();
-        }
-        else if (enteringDockOptions)
-        {
-            // ShowCategory also sets SelectedItem (Category_Changed reapplies
-            // visibility) and then reapplies it here; the transition check plus
-            // the auto-play flag guarantee exactly one play per entry.
-            TryAutoPlayDockLaunchAnimationPreviewOnEnter();
-        }
     }
     private Task CheckSavedConnectionAsync() => ArtworkPage.Visibility == Visibility.Visible && _connection?.State == ArtworkConnectionState.Saved
         ? KeyActionAsync(false) : Task.CompletedTask;
@@ -1143,7 +1025,7 @@ public partial class SettingsWindow : Window
         ArtworkResults.ItemsSource = filtered;
         ArtworkResults.SelectedItem = filtered.FirstOrDefault(result => result.GameId == selected);
         RetryArtwork.IsEnabled = _connection?.CanRequest == true && _session.Current.AutomaticArtwork;
-        CancelArtwork.IsEnabled = _artworkQueue?.IsRunning == true || _artworkQueue?.Results.Any(result => result.State == "Queued") == true;
+        CancelArtwork.IsEnabled = _artworkQueue?.IsRunning == true || _artworkQueue?.HasQueued == true;
         EditArtwork.IsEnabled = _games.Count > 0 && _editArtwork is not null;
     }
     private void ApiKey_Changed(object sender, RoutedEventArgs e)

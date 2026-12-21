@@ -74,3 +74,9 @@ internal interface ILaunchExecutor
 {
     Task ExecuteAsync(LaunchRequest request, CancellationToken cancellationToken);
 }
+
+/// <summary>Optional executor extension reporting observed OS process identity for status/focus.</summary>
+internal interface ILaunchEvidenceExecutor : ILaunchExecutor
+{
+    Task<LaunchProcessEvidence?> ExecuteWithEvidenceAsync(LaunchRequest request, CancellationToken cancellationToken);
+}

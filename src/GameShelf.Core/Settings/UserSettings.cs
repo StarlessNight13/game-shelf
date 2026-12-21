@@ -90,6 +90,10 @@ public sealed record UserSettings
     /// <summary>Distance in DIPs between the dock and the selected work area's bottom edge.</summary>
     public double DockBottomOffset { get; init; } = DefaultDockBottomOffset;
     public DockStyle DockStyle { get; init; } = DockStyle.Separate;
+    /// <summary>Dock anchor shape: edge-connected (default) or floating above the work-area edge.</summary>
+    public DockAnchorMode DockAnchorMode { get; init; } = DockAnchorMode.EdgeConnected;
+    /// <summary>Dock cover presentation: Liquid Bleed (default) or circular medallions.</summary>
+    public DockCoverMode DockCoverMode { get; init; } = DockCoverMode.LiquidBleed;
     /// <summary>Dock tray background material; appearance only.</summary>
     public DockBackgroundKind DockBackground { get; init; } = DockBackgroundKind.Mica;
     public string DockBackgroundCustomColor { get; init; } = "#101214";
@@ -137,7 +141,8 @@ public sealed record UserSettings
 
     public void Validate()
     {
-        if (!Enum.IsDefined(DockStyle) || Version != 1 || !Enum.IsDefined(Layout) || !Enum.IsDefined(BubbleAppearance)
+        if (!Enum.IsDefined(DockStyle) || !Enum.IsDefined(DockAnchorMode) || !Enum.IsDefined(DockCoverMode)
+            || Version != 1 || !Enum.IsDefined(Layout) || !Enum.IsDefined(BubbleAppearance)
             || !double.IsFinite(HorizontalPosition) || HorizontalPosition is < 0 or > 1
             || !double.IsFinite(BottomOffset) || BottomOffset is < 0 or > 200
             || !double.IsFinite(ShelfItemScale) || ShelfItemScale is < MinimumShelfItemScale or > MaximumShelfItemScale

@@ -217,6 +217,15 @@ public sealed class EnergyChargeAnimation : DockLaunchAnimationDefinitionBase
     protected override DockLaunchAnimationSessionBase StartSession(DockLaunchAnimationContext context) =>
         new Session(context);
 
+    private static readonly DoubleCollection EnergyDashArray = CreateEnergyDashArray();
+
+    private static DoubleCollection CreateEnergyDashArray()
+    {
+        var collection = new DoubleCollection { 6, 4 };
+        collection.Freeze();
+        return collection;
+    }
+
     private sealed class Session : DockLaunchAnimationSessionBase
     {
         public Session(DockLaunchAnimationContext context) : base(context)
@@ -227,7 +236,7 @@ public sealed class EnergyChargeAnimation : DockLaunchAnimationDefinitionBase
                 Width = Math.Max(8, size - 3), Height = Math.Max(8, size - 3),
                 RadiusX = 7, RadiusY = 7,
                 Stroke = context.EffectBrush, StrokeThickness = 2,
-                StrokeDashArray = new DoubleCollection { 6, 4 },
+                StrokeDashArray = EnergyDashArray,
                 Fill = Brushes.Transparent
             };
             CenterOverlay(border, border.Width, border.Height);
@@ -473,11 +482,13 @@ public sealed class ShimmerAnimation : DockLaunchAnimationDefinitionBase
             // The clip lives on this static container (stage-sized), so the moving sweep inside
             // is clipped to the icon bounds and can never draw over neighbours. (Clipping the
             // sweep rectangle itself would move with its RenderTransform and contain nothing.)
+            var clip = new RectangleGeometry(new Rect(0, 0, size, size), 6, 6);
+            clip.Freeze();
             var clipContainer = new Grid
             {
                 Width = size, Height = size,
                 ClipToBounds = true,
-                Clip = new RectangleGeometry(new Rect(0, 0, size, size), 6, 6),
+                Clip = clip,
                 Background = Brushes.Transparent,
                 IsHitTestVisible = false
             };

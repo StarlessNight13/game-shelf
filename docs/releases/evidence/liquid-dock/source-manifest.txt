@@ -1,0 +1,75 @@
+# Sanitized source freeze manifest captured before docs-only closeout edits; private repo root omitted.
+# Doc hashes below are pre-closeout snapshot; production code/project/test hashes are the validated frozen code hashes.
+timestamp_utc=2026-12-21T06:43:46Z
+repo_root=(omitted private path)
+head_commit=b6b77749a369834d3291b6e6317d6cf2b63d1700
+branch=main
+git_diff_sha256=02b543cb65f004bd842834740bb8c2666abbdb7f83c2eda91282774f94074b6f
+--- git status --short ---
+ M GameShelf.slnx
+ M README.md
+ M docs/REFERENCE.md
+ M docs/layout-modes/dock.md
+ M docs/releases/MANUAL_REGRESSION.md
+ M src/GameShelf.App/Hosting/WindowsDesktopHost.cs
+ M src/GameShelf.App/Launching/GameLauncher.cs
+ M src/GameShelf.App/Launching/IGameLauncher.cs
+ M src/GameShelf.App/Launching/LaunchRequest.cs
+ M src/GameShelf.App/Launching/WindowsLaunchExecutor.cs
+ M src/GameShelf.App/MainWindow.xaml.cs
+ M src/GameShelf.App/Settings/DockSettingsPreview.cs
+ M src/GameShelf.App/Settings/SettingsWindow.xaml
+ M src/GameShelf.App/Settings/SettingsWindow.xaml.cs
+ M src/GameShelf.App/Views/DockView.Visibility.cs
+ M src/GameShelf.App/Views/DockView.xaml
+ M src/GameShelf.App/Views/DockView.xaml.cs
+ M src/GameShelf.Core/Settings/UserSettings.cs
+ M tests/GameShelf.App.SmokeTests/DockChecks.cs
+ M tests/GameShelf.Core.SmokeTests/Program.cs
+ M tests/GameShelf.Launching.SmokeTests/Program.cs
+ M tests/GameShelf.Settings.SmokeTests/Program.cs
+?? docs/releases/evidence/
+?? src/GameShelf.App/Launching/GameRunningService.cs
+?? src/GameShelf.App/Presentation/LiquidDock/
+?? src/GameShelf.App/Views/DockView.Liquid.cs
+?? src/GameShelf.Core/Settings/DockAnchorMode.cs
+?? src/GameShelf.Core/Settings/DockCoverMode.cs
+?? tests/GameShelf.LiquidDock.SmokeTests/
+--- untracked src/tests sha256 ---
+a9859cbb0216d23e3107cae221a4b942e94717fc031e6ed2fa6544ac4105d169  src/GameShelf.App/Launching/GameRunningService.cs
+5e163317d3d5023601e6f1f9d074887a7180b05a7ec5f8c12080b698d6c7cecd  src/GameShelf.App/Presentation/LiquidDock/LiquidDockGeometry.cs
+813c732eec65ab5b13d3b5d168c07939f3dd70f3018103f944d5c3423c035680  src/GameShelf.App/Presentation/LiquidDock/LiquidDockGeometryBuilder.cs
+90e56c84ec2871f347f8cda0ae8a1b9f78c896e7f146c23fa1c105f7912af582  src/GameShelf.App/Presentation/LiquidDock/LiquidDockLayout.cs
+ca6868fcd67bf8e12f09945d28ad771c79c8711e677651de45c3bef1b7c0b204  src/GameShelf.App/Presentation/LiquidDock/LiquidDockPhysics.cs
+886610fd8b81cea0c262b5f05560d28cef627ffd98813f97527aee00db7c48f1  src/GameShelf.App/Presentation/LiquidDock/LiquidDockRenderModels.cs
+ed5fcd9e3165b7fcf37d83afc4867b96972aa89f6120f65001aac6491805504c  src/GameShelf.App/Presentation/LiquidDock/LiquidDockRenderSnapshotAdapter.cs
+2694fd2264f736f7c18eb6319cc3e1269320cf903952caed0fc921340cfcbd30  src/GameShelf.App/Presentation/LiquidDock/LiquidDockRenderer.cs
+0fa1374d9468e2b7cdebbdd5948bfc285d21d7afe0831437bd544f8188484f6e  src/GameShelf.App/Presentation/LiquidDock/LiquidDockVisualResources.cs
+9c83f4c3ebf234a353844d64e326009398f94da2a9c3f4c237ac81e35352ba5d  src/GameShelf.App/Views/DockView.Liquid.cs
+66c6213aaedd7aa104ac169a10e1ab494ab8486626848e3f0833091e702a157c  src/GameShelf.Core/Settings/DockAnchorMode.cs
+929fa8901e778d09ccbd94c5ae4b120a7a0933c18edaea51c21a71864d8317d9  src/GameShelf.Core/Settings/DockCoverMode.cs
+98e99c4e162a6cf0e6ab06bbf63c39b0a351fde6767b1ec23cd0ddb5e4d331b6  tests/GameShelf.LiquidDock.SmokeTests/GameShelf.LiquidDock.SmokeTests.csproj
+ffc2d52514d35fd450f76ef216d5a4f15e3be19fd6dbc8b07e0d25706d0e17ad  tests/GameShelf.LiquidDock.SmokeTests/Program.cs
+--- modified files sha256 ---
+f8e25eeb76caf424ead8c50289a836b92053b7b1f21a8727b18530fcabe40ae8  GameShelf.slnx
+8b75f9f8af482a2cbcf84b00c8fcb647133ca33d8d5a0d503c90d1b04336c58f  README.md
+4be305d1cd08de42c44b386ab79a2619a7965ce3c4fc1da249f3d83d9c89414e  docs/REFERENCE.md
+90b3817932a1bd5358c8bc24f1a3e45f9272120794adc66e4ee6796f81a5231e  docs/layout-modes/dock.md
+09446a7d4bbc278efefe81bb9588fe0eed649ea286f8c70e43f117810c880083  docs/releases/MANUAL_REGRESSION.md
+d901bd45de95cf546b50ac77aee2f26e30fc129c1bd05ae7faee08fcbd11614e  src/GameShelf.App/Hosting/WindowsDesktopHost.cs
+9e559466f141f1903f4178d5a618e5f38c4a43e79ff5e375fc94ff13bf61f1cf  src/GameShelf.App/Launching/GameLauncher.cs
+c4700f486182d1ec098aacfff04a04bb8a710f32f20c718cb458487a33a3d2f5  src/GameShelf.App/Launching/IGameLauncher.cs
+019bc2344105d59858fc00f5feb3de66a569a3e704359063b08ddb5f94a2df1b  src/GameShelf.App/Launching/LaunchRequest.cs
+b64d1e9d09a8e675a23cb64ff33d3d39caf8c080f3faa3dee2e56aec68eb7cf9  src/GameShelf.App/Launching/WindowsLaunchExecutor.cs
+f719bf97366a85bb79ede976bddb500531b2ff478698a858ceb8995da8ec45d3  src/GameShelf.App/MainWindow.xaml.cs
+65abad3f2f446c26d9ed45ba3beeaacc132fab091b3e9ebfa77a75d00b76ad6e  src/GameShelf.App/Settings/DockSettingsPreview.cs
+c7706c853bfdec7dbbdb08fde669c0822450101384f4ce0dcdcbb20a78d9e44d  src/GameShelf.App/Settings/SettingsWindow.xaml
+8185862d7b22314e01a045444c2f01f0cf712e3ab3c0343e638d92eadd855cd8  src/GameShelf.App/Settings/SettingsWindow.xaml.cs
+dfef64b77009da588abfc3c48555aa43705899f7ea08da92955c02ca782604dc  src/GameShelf.App/Views/DockView.Visibility.cs
+12839dd400b95994d0f3a7e624cca1afa5fe225d71a74956518deca326e4d563  src/GameShelf.App/Views/DockView.xaml
+9e9ea8404e3165ca93dbb3c78ad5362aa700290c68e23e002225813af6618eea  src/GameShelf.App/Views/DockView.xaml.cs
+6cc14aa8ff9fba883b608fda17df518062a285cfb776bfc36e4779ef8f2a5a41  src/GameShelf.Core/Settings/UserSettings.cs
+a2584c4d65924c9558b292faa0c2756fe586cec2a863a725f64438b2e310ecc4  tests/GameShelf.App.SmokeTests/DockChecks.cs
+37b1158166e05870fe706894afba930368ab27510ee532abb53a3fad19ab7635  tests/GameShelf.Core.SmokeTests/Program.cs
+4cb2d69b5ee07edd371b986491a644612f97d22295b862bfa80e23a60d7e3606  tests/GameShelf.Launching.SmokeTests/Program.cs
+ec6672a672cf978f8a398fc84214915d46378978710418bab11648b6b72f207a  tests/GameShelf.Settings.SmokeTests/Program.cs

@@ -22,7 +22,8 @@ public sealed class WindowsDesktopHost : IDesktopHost
     private readonly DispatcherTimer _refresh;
     private readonly DesktopNative.WinEventCallback _shellEvent;
     private readonly uint _taskbarCreated;
-    private nint _eventHook;
+    private nint _eventHookLifecycle;
+    private nint _eventHookLocation;
     private DesktopShelfWindow? _desktop;
     private FullscreenActivityMonitor? _activity;
     private ExplorerDesktopSurface? _surface;
@@ -195,7 +196,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
             Position(child, surface, monitor); // Re-read DPI after moving to the target monitor.
             child.SetIconBounds(icons);
             Mode = DesktopHostMode.Desktop;
-            SetStatus(IsSuspended ? "Desktop paused while a fullscreen app is visible" : $"Desktop mode on {monitor.DeviceName}");
+            SetStatus(IsSuspended ? "Desktop paused (manual or fullscreen)" : $"Desktop mode on {monitor.DeviceName}");
             child = null; // Host now owns it.
         }
         finally { child?.Release(); }
@@ -257,7 +258,11 @@ public sealed class WindowsDesktopHost : IDesktopHost
             var dockHeight = (int)Math.Ceiling(dockPreferred.Height * scale);
             var dockAnchor = dock.Anchor;
             var dockTargetX = monitor.WorkArea.Left + monitor.WorkArea.Width * Math.Clamp(DockHorizontalPosition, 0, 1);
-            var dockTargetY = monitor.WorkArea.Bottom - Math.Max(0, DockBottomOffset) * scale;
+            // Reference Liquid Dock positional policy: the stage includes its own bottom
+            // clearance (Edge-Connected flush, Floating 26-DIP scaled gap), so the child
+            // always maps flush to the selected work-area bottom; legacy DockBottomOffset
+            // is preserved in preferences but no longer shifts placement.
+            var dockTargetY = monitor.WorkArea.Bottom;
             var dockLeft = Math.Clamp(dockTargetX - dockAnchor.X * scale, monitor.WorkArea.Left, monitor.WorkArea.Right - dockWidth);
             var dockTop = Math.Clamp(dockTargetY - dockAnchor.Y * scale, monitor.WorkArea.Top, monitor.WorkArea.Bottom - dockHeight);
             var point = new DesktopNative.NativePoint { X = (int)Math.Round(dockLeft), Y = (int)Math.Round(dockTop) };
@@ -290,9 +295,18 @@ public sealed class WindowsDesktopHost : IDesktopHost
     private void HookShell(uint processId)
     {
         UnhookShell();
-        _eventHook = DesktopNative.SetWinEventHook(DesktopNative.EventObjectCreate, DesktopNative.EventObjectLocationChange,
-            0, _shellEvent, processId, 0, 0); // WINEVENT_OUTOFCONTEXT, scoped to Explorer.
-        if (_eventHook == 0) throw new Win32Exception("Could not observe desktop changes safely.");
+        // WINEVENT_OUTOFCONTEXT, scoped to Explorer; split ranges to avoid waking for focus/selection/state churn.
+        _eventHookLifecycle = DesktopNative.SetWinEventHook(DesktopNative.EventObjectCreate, DesktopNative.EventObjectHide,
+            0, _shellEvent, processId, 0, 0);
+        if (_eventHookLifecycle == 0)
+            throw new Win32Exception("Could not observe desktop changes safely.");
+        _eventHookLocation = DesktopNative.SetWinEventHook(DesktopNative.EventObjectLocationChange, DesktopNative.EventObjectLocationChange,
+            0, _shellEvent, processId, 0, 0);
+        if (_eventHookLocation == 0)
+        {
+            UnhookShell();
+            throw new Win32Exception("Could not observe desktop changes safely.");
+        }
     }
 
     private void OnShellEvent(nint hook, uint eventId, nint window, int objectId, int childId, uint thread, uint time)
@@ -301,7 +315,9 @@ public sealed class WindowsDesktopHost : IDesktopHost
         if (window != surface.Root && window != surface.IconView && window != surface.IconList) return;
         // Ignore selection/focus churn; topology, visibility and icon geometry affect hosting.
         if (eventId is not (0x8000 or 0x8001 or 0x8002 or 0x8003 or 0x800B)) return;
-        _dispatcher.BeginInvoke(() => ScheduleRefresh("Explorer desktop changed", !surface.IsAlive));
+        var rebuild = !surface.IsAlive;
+        if (_dispatcher.CheckAccess()) ScheduleRefresh("Explorer desktop changed", rebuild);
+        else _dispatcher.BeginInvoke(() => ScheduleRefresh("Explorer desktop changed", rebuild));
     }
 
     private nint NotificationMessage(nint window, int message, nint wParam, nint lParam, ref bool handled)
@@ -313,8 +329,25 @@ public sealed class WindowsDesktopHost : IDesktopHost
         return 0;
     }
 
+    private bool _manualPause;
+    private bool _fullscreenPause;
+    public bool IsManuallyPaused => _manualPause;
+
+    public void SetManualPause(bool paused)
+    {
+        _manualPause = paused;
+        ApplyPause();
+    }
+
     private void ActivityChanged(bool paused)
     {
+        _fullscreenPause = paused;
+        ApplyPause();
+    }
+
+    private void ApplyPause()
+    {
+        var paused = _manualPause || _fullscreenPause;
         if (_disposed || _desktop is not { } child) return;
         // Native child generation guard: child interaction below (for example Show) may trigger
         // synchronous host state changes; do not apply status/refresh to a replaced child.
@@ -339,7 +372,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
         }
         if (childGeneration != _childGeneration || !ReferenceEquals(_desktop, child)) return;
         if (Mode == DesktopHostMode.Desktop)
-            SetStatus(paused ? "Desktop paused while a fullscreen app is visible" : $"Desktop mode on {_monitorDevice}");
+            SetStatus(paused ? "Desktop paused (manual or fullscreen)" : $"Desktop mode on {_monitorDevice}");
     }
 
     private void Child_SurfaceLost(object? sender, EventArgs e) => ScheduleRefresh("Desktop shelf surface was lost", true);
@@ -438,6 +471,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
         _activity?.Dispose();
         _activity = null;
         IsSuspended = false;
+        _fullscreenPause = false;
         UnhookShell();
         var child = _desktop;
         _desktop = null;
@@ -453,9 +487,16 @@ public sealed class WindowsDesktopHost : IDesktopHost
 
     private void UnhookShell()
     {
-        if (_eventHook == 0) return;
-        DesktopNative.UnhookWinEvent(_eventHook);
-        _eventHook = 0;
+        if (_eventHookLifecycle != 0)
+        {
+            DesktopNative.UnhookWinEvent(_eventHookLifecycle);
+            _eventHookLifecycle = 0;
+        }
+        if (_eventHookLocation != 0)
+        {
+            DesktopNative.UnhookWinEvent(_eventHookLocation);
+            _eventHookLocation = 0;
+        }
     }
 
     public Rect GetActiveWorkArea()

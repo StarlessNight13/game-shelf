@@ -1,0 +1,89 @@
+{
+  "environment": {
+    "os": "Windows 11 10.0.26200",
+    "sdk": "10.0.401",
+    "runtime": ".NET 10.0.12",
+    "isolation": "temporary Windows-local snapshot; normal user settings, artwork and startup state untouched"
+  },
+  "source_freeze": {
+    "head_commit": "b6b77749a369834d3291b6e6317d6cf2b63d1700",
+    "git_diff_sha256": "02b543cb65f004bd842834740bb8c2666abbdb7f83c2eda91282774f94074b6f",
+    "includes_preexisting_readme": true,
+    "note": "Validation snapshot includes preexisting dirty README.md and pre-closeout docs. Docs-only changes after validation do not alter frozen production code file hashes recorded in source-manifest.txt.",
+    "source_manifest": "source-manifest.txt"
+  },
+  "final_same_source_validation": {
+    "snapshot": "combined.log (same source freeze, Windows SDK 10.0.401)",
+    "restore": "PASS",
+    "solution_build": {
+      "result": "Build succeeded",
+      "warnings": 0,
+      "errors": 0
+    },
+    "core_smoke": "PASS",
+    "liquid_dock_smoke": "PASS: 91 assertions",
+    "launching_smoke": "PASS",
+    "settings_smoke_background": "PASS: background settings storage, board preview rollback/save, projection, startup, instance and tray callbacks. SKIP: settings and metadata dialogs.",
+    "app_smoke_background_dock_only": {
+      "result": "PASS",
+      "covers": "ordinary build omission, Dock launch/visibility matrices, bounded Liquid Dock view contracts",
+      "skip": "visible input, focus, menu popup and desktop acceptance"
+    },
+    "dll_hashes_before_after_equal": true,
+    "qa_harness_note": "combined.log ends with DockViewQa offscreen build FAIL CS1061 (QA Program internal access to LaunchStateFor). This was a scratch QA program access issue only; corrected via reflection in scratch and rerun against the same source hash (source-check.txt) with Findings: 0."
+  },
+  "final_layout_fix_validation": {
+    "snapshot": "responsive final Release build + App --background --dock-only on Windows",
+    "build": "Build succeeded, 0 warnings / 0 errors",
+    "app_background_dock_only": "PASS: ordinary build omission, Dock launch/visibility matrices, focused background Dock view contracts. SKIP: visible input, focus, menu popup and desktop acceptance.",
+    "note": "Legacy shadow expectation no longer fails; prior shadow-test stop is stale."
+  },
+  "final_offscreen_actual_dockview_qa": {
+    "snapshot": "corrected scratch DockViewQa rerun (qa dockview-qa.log); source-check.txt matches head/diff freeze above",
+    "build": "Build succeeded, 0 warnings / 0 errors",
+    "result": "Passed checks: 8; Findings: 0 (0 product findings)",
+    "scope_limits": "Offscreen/in-memory production DockView harness only; no real HWND, no Composition/DWM frames and no live OS settings/theme changes.",
+    "verified": [
+      "8 states (edge/floating x Liquid Bleed/Circles x idle/hover) rendered at 1040x280; edge flush and open-circular-bottom checks; running pills present/absent as expected; floating shadow dark pixels only with white=0",
+      "morph mid-states (Bleed->Circles, Edge->Floating, Floating->Edge+Circles) closed with left/right gaps <=5.68e-14 DIP",
+      "legacy launch/focus overlays: synthetic IsMouseOver/IsPressed/IsKeyboardFocused diffPixels=0; LaunchRing/LaunchText/StateRing/FocusRing collapsed; LiquidLaunchIndicator used for Launching/Requested/Failed/Demo/Cancelled/Suppressed (47-49 bounded diff pixels; status text verified)",
+      "exact legacy shadow check: Tray.Effect=null, legacyShadowDiffPixels=0",
+      "high contrast trigger bindings resolve to dynamic system resources (6/6 statuses); reduced motion settled with IsFrameSubscribed=False",
+      "title/pill scaling across icon sizes 32/40/64 (title cache distinct font sizes 3/3), DPI 100/125/150 rendering with brightenedPx=0, brightWhitePx=0, endcapLinearArtifacts=0 (no halo)",
+      "narrow viewports clamp to minimum 0.75 scale with 9 DIP title font and 30 DIP buttons; cover/title/pill/medallion separation and nav clarity checks pass across 640/480/400 hover/focus/mode variants",
+      "1050-item library at global index 525 renders non-blank in all four mode combinations (nonBgPx 1625/2656/1627/3452; sliceCount 19-21; extendToEdges False), mode-switch mid-scroll renders 17-item slice nonblank, nav clear at start/mid/end, scroll keeps primary 14->14 window 514->514, focus jump to 800 works, window count 28 realized <=20",
+      "Loaded/Unloaded routed events clean flags/subscription/suspension/timers/launch state; cleanup after 1050 returns 8 items; allocations 39,225 B/frame (8 items) and 59,856 B/frame (1050-item window)"
+    ]
+  },
+  "stale_status_superseded": [
+    "3 CS0246 build failure",
+    "latest Settings lifecycle unrun",
+    "shadow-fix App Dock stops at obsolete shadow expectation",
+    "pending actual-view QA findings / floating-bleed false positive work",
+    "pending running/focus review fixes"
+  ],
+  "reviews": {
+    "numeric_title_settings_runtime": "closed",
+    "final_luna_layout_review": "FAILED usage quota; do not claim pass",
+    "manager_focused_layout_diff_review": "completed with no concrete defect",
+    "external_independent_final_source_review": "gap explicit/not performed",
+    "independent_actual_view_qa": "passed (Findings: 0)",
+    "live_luna_review": "finished with no additional code defect beyond stale docs (already addressed)"
+  },
+  "running_focus_service": {
+    "status": "review closed; runtime corrections applied and validated snapshot",
+    "supported_detection": "validated manual/sessionExecutable identities and owned PID + start-time observations",
+    "known_limits": [
+      "protocol launch (Steam/Epic) without validated local executable not detected",
+      "already-running Store game without owned identity not detected",
+      "protected/unreadable processes not detected"
+    ],
+    "note": "Running pills/focus provide bounded best-effort identity matching, not universal process tracking."
+  },
+  "known_limitations": [
+    "Rebase/window shift reconstructs LiquidDockSimulation and loses the wave across disjoint windows; documented limitation pending actual motion acceptance",
+    "General GameShelf.App.SmokeTests --background known board assertion scoped out; no general App background pass claimed",
+    "Hosting background checks require verified secondary display; not run here",
+    "No feature-complete claim; actual Windows desktop screenshots (8 states/morph), physical input, real games, multi-monitor/mixed DPI/topology/taskbar, live OS high-contrast/reduced-motion toggles and presented FPS/GPU acceptance remain pending; no interactive desktop session authorized"
+  ]
+}

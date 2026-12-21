@@ -65,6 +65,27 @@ internal static partial class Program
             && ReferenceEquals(ordered.Artwork[games[0].Id], newer) && attempts == 2,
             "An earlier batch result replaced a newer artwork selection.");
 
+        // reloadExisting: false retains already-loaded IDs, loads newly added IDs and prunes removed ones.
+        var allGames = (await new DemoGameLibrarySource().ScanAsync()).Take(3).ToArray();
+        loads.Clear(); applied.Clear(); waitForSecond = false;
+        using var incremental = new ArtworkRefreshController((id, _) =>
+        {
+            loads.Add(id);
+            return Task.FromResult(id == allGames[2].Id ? newer : older);
+        }, changes => applied.AddRange(changes));
+        incremental.SetGames([allGames[0], allGames[1]]);
+        await incremental.WhenIdle;
+        Require(loads.Count == 2 && incremental.Artwork.Count == 2, "Initial incremental load failed.");
+        loads.Clear(); applied.Clear();
+        incremental.SetGames([allGames[1], allGames[2]], reloadExisting: false);
+        await incremental.WhenIdle;
+        Require(loads.SequenceEqual([allGames[2].Id])
+            && incremental.Artwork.Count == 2
+            && !incremental.Artwork.ContainsKey(allGames[0].Id)
+            && ReferenceEquals(incremental.Artwork[allGames[1].Id], older)
+            && ReferenceEquals(incremental.Artwork[allGames[2].Id], newer),
+            "Incremental SetGames reloaded existing artwork or failed to add/prune IDs.");
+
         // Cancellation must work even when a loader completes after cancellation.
         applied.Clear(); loads.Clear(); waitForSecond = true;
         refresh.SetGames(games);

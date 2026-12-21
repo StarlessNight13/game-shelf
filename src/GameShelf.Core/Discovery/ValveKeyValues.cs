@@ -5,12 +5,15 @@ namespace GameShelf.Core.Discovery;
 /// <summary>A bounded reader of the text subset used by Steam installation manifests.</summary>
 internal sealed record ValveKeyValues(string? Value, Dictionary<string, ValveKeyValues> Children)
 {
+    private static readonly Dictionary<string, ValveKeyValues> EmptyChildren = new(StringComparer.OrdinalIgnoreCase);
+
     public ValveKeyValues? this[string key] => Children.GetValueOrDefault(key);
     public string? Text(string key) => this[key]?.Value;
 
     public static ValveKeyValues Parse(string text)
     {
         var position = 0;
+        var value = new StringBuilder();
         string? Token()
         {
             while (position < text.Length)
@@ -25,8 +28,9 @@ internal sealed record ValveKeyValues(string? Value, Dictionary<string, ValveKey
             }
             if (position == text.Length) return null;
             var first = text[position++];
-            if (first is '{' or '}') return first.ToString();
-            var value = new StringBuilder();
+            if (first == '{') return "{";
+            if (first == '}') return "}";
+            value.Clear();
             if (first == '"')
             {
                 while (position < text.Length)
@@ -65,7 +69,7 @@ internal sealed record ValveKeyValues(string? Value, Dictionary<string, ValveKey
                 if (key == "{" || key.StartsWith('#')) throw new InvalidDataException("Unsupported KeyValues directive.");
                 var next = Token() ?? throw new InvalidDataException("Missing value.");
                 if (next == "}") throw new InvalidDataException("Missing value.");
-                var node = next == "{" ? Read(depth + 1) : new ValveKeyValues(next, new(StringComparer.OrdinalIgnoreCase));
+                var node = next == "{" ? Read(depth + 1) : new ValveKeyValues(next, EmptyChildren);
                 if (!children.TryAdd(key, node)) throw new InvalidDataException("Ambiguous duplicate key.");
             }
         }

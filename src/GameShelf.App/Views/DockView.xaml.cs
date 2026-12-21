@@ -6,43 +6,36 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using GameShelf.App.Artwork;
 using GameShelf.App.Presentation;
 using GameShelf.App.Presentation.DockVisibilityAnimations;
-using GameShelf.Core.Artwork;
-using GameShelf.Core.Catalog;
-using GameShelf.Core.Settings;
 using GameShelf.App.Presentation.LaunchAnimations;
+using GameShelfCoreCatalog = GameShelf.Core.Catalog;
+using GameShelf.Core.Settings;
 
 namespace GameShelf.App.Views;
 
 /// <summary>
-/// Opt-in horizontal Dock. Stable rest geometry is calculated by <see cref="DockLayout"/>,
-/// spring state by <see cref="DockMotion"/>; this view owns tray, virtualization, focus,
-/// overflow, artwork and event-only activation. It never starts a process.
+/// Opt-in Liquid Dock surface. The live surface is rendered by <see cref="LiquidDockRenderer"/> from
+/// bounded <see cref="LiquidDockSimulation"/> snapshots; buttons remain transparent focus,
+/// automation, launch-animation and menu hosts over the shared visual. It never starts a process.
 /// </summary>
 public sealed partial class DockView : UserControl
 {
     private const double DockPeakScale = 2.25;
     private const double RestCornerRadiusFraction = 0.5;
     private const double PeakCornerRadiusFraction = 0.5;
-    private const double ControlGutter = 36;
-    private const double TrayPadding = 8;
-    private const double TitleHeight = 26;
-    private const double TitleGap = 6;
     private const double TitleTop = 2;
+    private const double TitleGap = 6;
     private const double BottomGutter = 8;
-    private const double MinimumEmptyWidth = 280;
     private const double NavButtonSize = 28;
-    private const double BoundedOvershoot = 0.08;
 
-    private readonly List<GameEntry> _games = [];
+    private readonly List<GameShelfCoreCatalog.GameEntry> _games = [];
     private readonly Dictionary<string, int> _gameIndexes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, GameCasePresentation> _presentations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Button> _buttons = new(StringComparer.Ordinal);
-    private readonly DockMotion _motion = new();
+    private readonly HashSet<string> _runningIds = new(StringComparer.Ordinal);
     private readonly DockLaunchAnimationHost _launchAnimationHost;
     private readonly AuroraPresenterProxy _auroraPresenter = new();
     private readonly DockAuroraScene _auroraScene;
@@ -55,14 +48,11 @@ public sealed partial class DockView : UserControl
     private DockVisibilityAnimationSpec _visibilityAnimation = DockVisibilityAnimationSpec.Default;
     private string? _spotlightKey;
     private string? _lastLaunchId;
-    private DockMetrics _metrics = DockMetrics.ForIconSize(UserSettings.DefaultDockIconSize);
     private double _iconSize = UserSettings.DefaultDockIconSize;
     private double _availableWidth = 1040;
     private string? _artworkDirectory;
     private IReadOnlyDictionary<string, CachedGameArtwork>? _cachedArtwork;
-    private Size _preferredSize;
-    private Size _notifiedPreferredSize = new(double.NaN, double.NaN);
-    private Point _anchor = new(double.NaN, double.NaN);
+    private bool _cachedArtworkOwned;
     private bool _suspended;
     private bool _frameSubscribed;
     private long _lastFrameTimestamp;
@@ -71,22 +61,6 @@ public sealed partial class DockView : UserControl
     private DockBackgroundSpec _backgroundSpec = DockBackgroundSpec.Default;
     private bool _shadowEnabled = UserSettings.DefaultDockShadow;
     private double _shadowOpacity = UserSettings.DefaultDockShadowOpacity;
-    // Keep the shadow within the 8-DIP bottom gutter so it is not clipped at the host edge.
-    private readonly DropShadowEffect _trayShadow = new()
-    {
-        Color = Color.FromArgb(0x66, 0, 0, 0),
-        BlurRadius = 6,
-        ShadowDepth = 2
-    };
-    private double _viewportLeft;
-    private double _viewportWidth;
-    private double _maxScroll;
-    private double _scrollOffset;
-    private double _originX;
-    private double _baselineY;
-    private DockEnvelope? _envelope;
-    private IReadOnlyList<DockFace> _targetFaces = [];
-    private IReadOnlyList<DockFace> _renderedFaces = [];
     private Point? _pointer;
     private bool _pointerActive;
     private bool _keyboardMode;
@@ -101,12 +75,13 @@ public sealed partial class DockView : UserControl
     private DockOutsideClick? _outsideClick;
     private string? _menuTargetId;
     private bool _loaded;
+    private DockStyle _style;
 
     public DockView()
     {
         _launchAnimationHost = new DockLaunchAnimationHost(ApplySpotlightDim);
         InitializeComponent();
-        _auroraScene = new DockAuroraScene(DockSceneHost, RootGrid, _auroraPresenter,
+        _auroraScene = new DockAuroraScene(DockSceneHost, _auroraPresenter,
             () => 0.5,
             () => _buttons.Select(pair => (
                 pair.Key,
@@ -122,6 +97,7 @@ public sealed partial class DockView : UserControl
                 AuroraSpecProvider = () => _launchAnimation,
                 TrayCornerRadiusProvider = () => TraySurface.CornerRadius,
                 SuppressTraySheenProvider = ShouldSuppressTraySheen,
+                TraySheenGeometryProvider = GetTraySheenGeometry,
                 IsPreview = false
             });
         _visibilityController.Completed += OnVisibilityControllerCompleted;
@@ -131,20 +107,15 @@ public sealed partial class DockView : UserControl
         _auroraScene.ActiveStateChanged += OnAuroraActiveStateChanged;
         Loaded += DockView_Loaded;
         Unloaded += DockView_Unloaded;
-        SizeChanged += (_, _) => InvalidateInteractiveBounds();
+        SizeChanged += (_, _) => { InvalidateInteractiveBounds(); };
         UpdateSystemSettings();
         ApplyTheme();
-        RecalculateGeometry();
-        RebuildVisibleControls();
-        RetargetMotion();
-        ApplyMotionSnapshot();
-        // Default is visible in normal desktop/runtime usage; hosting/preview call the
-        // explicit APIs below to animate show/hide.
+        InitializeLiquidSurface();
         _visibilityController.SnapVisible();
     }
 
-    /// <summary>Raised only for a validated release on the same current transformed face.</summary>
-    public event EventHandler<GameEntry>? GameLaunchRequested;
+    /// <summary>Raised only for a validated release on the same current stable commit/game.</summary>
+    public event EventHandler<GameShelfCoreCatalog.GameEntry>? GameLaunchRequested;
     /// <summary>Raised for Play/edit/artwork/favorite/order/remove requests; the host validates them.</summary>
     public event EventHandler<GameActionRequest>? GameActionRequested;
     /// <summary>Raised for the application menu from the tray background or keyboard.</summary>
@@ -157,10 +128,9 @@ public sealed partial class DockView : UserControl
 
     /// <summary>Current tray material bounds in this view's DIPs; empty while hidden.</summary>
     public Rect BackdropBounds => Tray.Visibility == Visibility.Visible
-        ? new Rect(Canvas.GetLeft(Tray), Canvas.GetTop(Tray), Tray.ActualWidth, Tray.ActualHeight)
+        ? new Rect(Canvas.GetLeft(Tray), Canvas.GetTop(Tray), Tray.Width, Tray.Height)
         : Rect.Empty;
 
-    private DockStyle _style;
     public DockStyle TrayStyle
     {
         get => _style;
@@ -169,9 +139,7 @@ public sealed partial class DockView : UserControl
             if (_style == value) return;
             _style = value;
             ApplyTheme();
-            RecalculateGeometry();
-            RetargetMotion();
-            ApplyMotionSnapshot();
+            ApplyLiquidSnapshot();
         }
     }
 
@@ -188,18 +156,17 @@ public sealed partial class DockView : UserControl
                 : UserSettings.DefaultDockIconSize;
             if (Math.Abs(clamped - _iconSize) < 0.0001) return;
             _iconSize = clamped;
-            _metrics = DockMetrics.ForIconSize(clamped);
-            RecalculateGeometry();
-            RebuildVisibleControls();
-            RetargetMotion();
-            InvalidateInteractiveBounds();
+            foreach (var button in _buttons.Values) UpdateIconViewport(button, _iconSize, 1);
+            _lastButtonIconSize = _iconSize;
+            UpdateLiquidMetricsAndWindow(resetSimulation: true, refreshStyle: true);
+            RetargetLiquidMotion();
         }
     }
 
     /// <summary>
-    /// Tray background material, applied immediately without restart. Both
-    /// Connected and Separated styles share this surface; only their geometry
-    /// and shadow differ. High contrast overrides the selected material.
+    /// Legacy Dock Background material. Persisted and applied to the retained legacy
+    /// surface resources for compatibility; the reference Liquid Dock renderer drives
+    /// the visible appearance in both reference modes.
     /// </summary>
     public DockBackgroundSpec BackgroundSpec
     {
@@ -227,23 +194,21 @@ public sealed partial class DockView : UserControl
     internal DockAuroraScene AuroraScene => _auroraScene;
     internal bool LaunchReducedMotion => _launchAnimationHost.ReducedMotion;
 
-    /// <summary>Ambient light presenter (live overlay or preview); null uses the no-op presenter.</summary>
     public IDockAuroraAmbientPresenter? AuroraPresenter
     {
         get => _auroraPresenter.Inner;
         set => _auroraPresenter.Inner = value;
     }
+
     internal CaseLaunchState LaunchStateFor(string gameId) =>
         _launchStates.GetValueOrDefault(gameId, CaseLaunchState.None);
     internal bool HasLaunchFeedback(string gameId) => _launchStates.ContainsKey(gameId);
     internal bool HasFeedbackTimer(string gameId) => _feedbackTimers.ContainsKey(gameId);
     internal int FeedbackTimerCount => _feedbackTimers.Count;
+    internal IReadOnlySet<string> RunningGameIds => _runningIds;
 
-    /// <summary>True while an Aurora transition/ambient session owns the invisible dock.</summary>
     internal bool IsAuroraInputBlocked => _auroraScene.IsInputBlocked;
     private bool AuroraBlocksInput => _auroraScene.IsInputBlocked;
-
-    /// <summary>Scene host hit-test state (tests/diagnostics): false while Aurora owns the scene.</summary>
     internal bool AuroraSceneHitTestVisibleForTesting => DockSceneHost.IsHitTestVisible;
 
     private void OnAuroraActiveStateChanged(bool active)
@@ -260,12 +225,6 @@ public sealed partial class DockView : UserControl
         }
     }
 
-    /// <summary>
-    /// While Aurora dissolved the dock, no click/right-click/wheel/hover/keyboard
-    /// activation may reach the view (its transparent background would otherwise still
-    /// receive the UserControl handlers). Cancels any press, closes actions and clears
-    /// transient pointer state; normal interaction resumes when the session ends.
-    /// </summary>
     private void SuppressAuroraInteraction()
     {
         CloseActions();
@@ -274,20 +233,18 @@ public sealed partial class DockView : UserControl
         _pointerActive = false;
         _keyboardMode = false;
         _hoverId = null;
-        RetargetMotion();
-        ApplyMotionSnapshot();
+        _simulation.ClearPointer();
+        _simulation.ClearFocus();
+        if (_liquidInitialized) ApplyLiquidSnapshot();
     }
 
-    /// <summary>True only while this game's Aurora animation (ignition/dissolve/ambient) is active.</summary>
     internal bool IsAuroraLaunchActive(string gameId) =>
         _launchAnimationHost.ActiveKind(gameId) is { } kind
         && DockLaunchAnimationCatalog.Get(kind).SupportsAuroraLighting;
 
-    /// <summary>Requests the Aurora completion fade because the launched game window became visible.</summary>
     internal bool CompleteAuroraLaunch(string gameId) =>
         IsAuroraLaunchActive(gameId) && _launchAnimationHost.Complete(gameId);
 
-    /// <summary>Removes ambient light and restores the Dock immediately on timeout/cancel.</summary>
     internal void CancelAuroraLaunch(string gameId)
     {
         if (IsAuroraLaunchActive(gameId)) _launchAnimationHost.Cancel(gameId);
@@ -296,6 +253,7 @@ public sealed partial class DockView : UserControl
             ClearLaunchFeedbackFor(gameId);
             UpdateButtonAccessibility();
             UpdateTitle();
+            ApplyLiquidSnapshot();
             InvalidateInteractiveBounds();
         }
         NotifyIfLaunchDeferralCleared();
@@ -305,10 +263,10 @@ public sealed partial class DockView : UserControl
     {
         if (DockLaunchAnimationCatalog.Get(kind).SupportsAuroraLighting && _launchStates.ContainsKey(gameId))
         {
-            // Natural completion of the shared fade: restore feedback/state for the launched game.
             ClearLaunchFeedbackFor(gameId);
             UpdateButtonAccessibility();
             UpdateTitle();
+            ApplyLiquidSnapshot();
             InvalidateInteractiveBounds();
         }
         NotifyIfLaunchDeferralCleared();
@@ -321,12 +279,13 @@ public sealed partial class DockView : UserControl
             ClearLaunchFeedbackFor(gameId);
             UpdateButtonAccessibility();
             UpdateTitle();
+            ApplyLiquidSnapshot();
             InvalidateInteractiveBounds();
         }
         NotifyIfLaunchDeferralCleared();
     }
 
-    /// <summary>Shows the detached Dock tray shadow; Connected style never draws the shadow.</summary>
+    /// <summary>Legacy detached tray shadow; the Liquid Dock renderer draws its own reference shadow.</summary>
     public bool ShadowEnabled
     {
         get => _shadowEnabled;
@@ -338,7 +297,6 @@ public sealed partial class DockView : UserControl
         }
     }
 
-    /// <summary>Detached Dock shadow opacity, clamped to the supported 0–1 range.</summary>
     public double ShadowOpacity
     {
         get => _shadowOpacity;
@@ -353,7 +311,7 @@ public sealed partial class DockView : UserControl
         }
     }
 
-    /// <summary>Work-area width in DIPs; the view reserves its controls and magnification envelope.</summary>
+    /// <summary>Work-area width in DIPs; the stage scales uniformly within this width.</summary>
     public double AvailableWidth
     {
         get => _availableWidth;
@@ -362,31 +320,19 @@ public sealed partial class DockView : UserControl
             if (!double.IsFinite(value) || value <= 0) return;
             if (Math.Abs(value - _availableWidth) < 0.0001) return;
             _availableWidth = value;
-            RecalculateGeometry();
-            RebuildVisibleControls();
-            RetargetMotion();
-            InvalidateInteractiveBounds();
+            UpdateLiquidMetricsAndWindow(resetSimulation: true, refreshStyle: true);
+            ApplyLiquidSnapshot();
+            RetargetLiquidMotion();
         }
     }
 
     public Size PreferredWindowSize => _preferredSize;
 
-    /// <summary>
-    /// Local bottom-centre design anchor of the tray. Defaults to the preferred window's
-    /// bottom centre; the host maps this point to the selected work area without moving it
-    /// during animation.
-    /// </summary>
+    /// <summary>Bottom-centre design anchor of the stage; hosts map it to the selected work area.</summary>
     public Point Anchor
     {
-        get => ResolveAnchor();
-        set
-        {
-            _anchor = value;
-            RecalculateGeometry();
-            RebuildVisibleControls();
-            RetargetMotion();
-            InvalidateInteractiveBounds();
-        }
+        get => new(_preferredSize.Width * 0.5, _preferredSize.Height);
+        set { }
     }
 
     public bool IsSuspended => _suspended;
@@ -398,9 +344,8 @@ public sealed partial class DockView : UserControl
     internal double MaximumScroll => _maxScroll;
     internal bool IsActionsOpen => _actions?.IsOpen == true;
     internal IReadOnlyList<DockFace> RenderedFaces => _renderedFaces;
-    internal DockMotion Motion => _motion;
 
-    public void SetGames(IReadOnlyList<GameEntry> games, string? artworkDirectory = null,
+    public void SetGames(IReadOnlyList<GameShelfCoreCatalog.GameEntry> games, string? artworkDirectory = null,
         IReadOnlyDictionary<string, CachedGameArtwork>? cachedArtwork = null)
     {
         ArgumentNullException.ThrowIfNull(games);
@@ -410,9 +355,6 @@ public sealed partial class DockView : UserControl
         _artworkDirectory = artworkDirectory;
         if (cachedArtwork is not null) _cachedArtwork = cachedArtwork;
 
-        // Cancelling below is silent for Aurora sessions: a retained game still recorded
-        // as Requested would strand its feedback forever (no timer, no restart). Capture
-        // those ids now and schedule the normal bounded clear after the cancel/prune.
         var strandedAuroraRequested = CollectAuroraRequestedFeedback(
             new HashSet<string>(games.Select(game => game.Id), StringComparer.Ordinal));
         _launchAnimationHost.CancelAll();
@@ -423,15 +365,21 @@ public sealed partial class DockView : UserControl
         _games.AddRange(games);
         _gameIndexes.Clear();
         for (var i = 0; i < _games.Count; i++) _gameIndexes[_games[i].Id] = i;
+        _runningIds.Clear();
         PruneLaunchFeedbackToGames();
         ScheduleClearForStrandedAuroraRequested(strandedAuroraRequested);
+        _cachedArtworkOwned = false;
         _presentations.Clear();
         _buttons.Clear();
         IconLayer.Children.Clear();
+        _buttonsDirty = true;
+        _syncedButtonsFirst = -1;
+        _syncedButtonsLast = -1;
+        _lastButtonIconSize = double.NaN;
+        _lastNotifiedInteractiveBounds = null;
+        _hasLastChromeOverflow = false;
         MarkVisibilityItemHostsDirty();
-        _motion.Reset();
-        _targetFaces = [];
-        _renderedFaces = [];
+        MarkWindowRenderItemsDirty();
         _pointer = null;
         _pointerActive = false;
         _keyboardMode = false;
@@ -439,13 +387,12 @@ public sealed partial class DockView : UserControl
         _focusId = null;
         _titleId = null;
         _scrollOffset = 0;
-
-        if (_focusId is not null && !_gameIndexes.ContainsKey(_focusId)) _focusId = null;
-
-        RecalculateGeometry();
-        RebuildVisibleControls();
-        RetargetMotion();
-        ApplyMotionSnapshot();
+        _renderedFacesBuffer.Clear();
+        _targetFacesBuffer.Clear();
+        _renderedFaces = [];
+        _targetFaces = [];
+        UpdateLiquidMetricsAndWindow(resetSimulation: true, refreshStyle: true);
+        RetargetLiquidMotion();
         InvalidateInteractiveBounds();
         NotifyIfLaunchDeferralCleared();
     }
@@ -454,25 +401,48 @@ public sealed partial class DockView : UserControl
     {
         ArgumentNullException.ThrowIfNull(changes);
         Dispatcher.VerifyAccess();
-        if (_cachedArtwork is null)
+        if (_cachedArtwork is null || !_cachedArtworkOwned)
         {
-            _cachedArtwork = new Dictionary<string, CachedGameArtwork>(changes, StringComparer.Ordinal);
-        }
-        else
-        {
-            var merged = new Dictionary<string, CachedGameArtwork>(_cachedArtwork, StringComparer.Ordinal);
+            var merged = _cachedArtwork is null
+                ? new Dictionary<string, CachedGameArtwork>(changes, StringComparer.Ordinal)
+                : new Dictionary<string, CachedGameArtwork>(_cachedArtwork, StringComparer.Ordinal);
             foreach (var (id, art) in changes) merged[id] = art;
             _cachedArtwork = merged;
+            _cachedArtworkOwned = true;
         }
-
+        else if (_cachedArtwork is Dictionary<string, CachedGameArtwork> owned)
+        {
+            foreach (var (id, art) in changes) owned[id] = art;
+        }
         foreach (var (id, art) in changes)
             if (_presentations.TryGetValue(id, out var presentation)) presentation.UpdateArtwork(art);
+        MarkWindowRenderItemsDirty();
+        if (_liquidInitialized) ApplyLiquidSnapshot();
         UpdateButtonAccessibility();
         InvalidateInteractiveBounds();
     }
 
+    internal void SetRunningGames(IEnumerable<string>? runningIds)
+    {
+        var next = new HashSet<string>(StringComparer.Ordinal);
+        if (runningIds is not null)
+        {
+            foreach (var id in runningIds)
+            {
+                if (_gameIndexes.TryGetValue(id, out var index) && !_games[index].IsDemo
+                    && !id.StartsWith("demo-", StringComparison.Ordinal))
+                    next.Add(id);
+            }
+        }
+        if (_runningIds.SetEquals(next)) return;
+        _runningIds.Clear();
+        foreach (var id in next) _runningIds.Add(id);
+        if (_liquidInitialized) ApplyLiquidSnapshot();
+    }
+
     public void ShowLaunchFeedback(string gameId, CaseLaunchState state)
     {
+        if (state == CaseLaunchState.Launching) CancelAnimationPreview();
         if (_suspended) return;
         if (state == CaseLaunchState.None)
         {
@@ -490,8 +460,6 @@ public sealed partial class DockView : UserControl
                 presentation.LaunchState = state;
             CancelFeedbackTimer(gameId);
             _launchAnimationHost.NotifyState(gameId, state);
-            // Aurora keeps its ambient flow after Windows accepts the launch; the
-            // completion fade (or failure/timeout) clears this state later.
             var awaitingWindow = state == CaseLaunchState.Requested
                 && _launchAnimationHost.ActiveKind(gameId) is { } activeKind
                 && DockLaunchAnimationCatalog.Get(activeKind).SupportsAuroraLighting;
@@ -499,6 +467,8 @@ public sealed partial class DockView : UserControl
         }
         UpdateButtonAccessibility();
         UpdateTitle();
+        if (_liquidInitialized) ApplyLiquidSnapshot();
+        if (!_reducedMotion && !_suspended && _loaded && !_simulation.IsSettled) StartLiquidFrames();
         InvalidateInteractiveBounds();
         NotifyIfLaunchDeferralCleared();
     }
@@ -506,13 +476,14 @@ public sealed partial class DockView : UserControl
     public void SetSuspended(bool suspended)
     {
         if (_suspended == suspended) return;
+        if (suspended) CancelAnimationPreview();
         _suspended = suspended;
         IsHitTestVisible = !suspended;
         if (suspended)
         {
             CloseActions();
             CancelPress();
-            StopFrames();
+            StopLiquidFrames();
             _pointer = null;
             _pointerActive = false;
             _keyboardMode = false;
@@ -522,34 +493,27 @@ public sealed partial class DockView : UserControl
             _menuTargetId = null;
             if (IsKeyboardFocusWithin) Keyboard.ClearFocus();
             ClearLaunchFeedback();
-            _motion.Reset();
-            RecalculateGeometry();
-            RebuildVisibleControls();
-            RetargetMotion();
-            ApplyMotionSnapshot();
-            _motion.Suspend();
+            _simulation.ClearPointer();
+            _simulation.ClearFocus();
+            _simulation.Suspend();
             _launchAnimationHost.CancelAll();
             _auroraScene.CancelAll();
             UnregisterAllLaunchEnvironments();
             HandleVisibilitySuspended(true);
+            ApplyLiquidSnapshot();
             InvalidateInteractiveBounds();
             return;
         }
 
         HandleVisibilitySuspended(false);
-        _motion.Resume();
+        _simulation.Resume();
         UpdateSystemSettings();
-        RecalculateGeometry();
-        RebuildVisibleControls();
-        RetargetMotion();
-        ApplyMotionSnapshot();
+        UpdateLiquidMetricsAndWindow(resetSimulation: false, refreshStyle: true);
+        ApplyLiquidSnapshot();
+        RetargetLiquidMotion();
         InvalidateInteractiveBounds();
     }
 
-    /// <summary>
-    /// Escape contract: close an open menu first, then clear transient pointer/keyboard
-    /// presentation. Returns false when the host should handle Escape itself.
-    /// </summary>
     public bool TryDismiss()
     {
         if (_actions is not null)
@@ -573,8 +537,9 @@ public sealed partial class DockView : UserControl
         _hoverId = null;
         _focusId = null;
         if (IsKeyboardFocusWithin) Keyboard.ClearFocus();
-        RetargetMotion();
-        ApplyMotionSnapshot();
+        _simulation.ClearPointer();
+        _simulation.ClearFocus();
+        RetargetLiquidMotion();
         InvalidateInteractiveBounds();
         return true;
     }
@@ -600,37 +565,17 @@ public sealed partial class DockView : UserControl
             return bounds;
         }
 
-        // One stable activation surface over the tray and connected icon envelope prevents
-        // gap crossing from collapsing magnification. It is deliberately not the full window.
-        var activation = ActivationBounds();
-        if (activation is { } surface) Add(surface);
+        if (GetLiquidDockBounds() is { } dockBounds) Add(dockBounds);
         if (TitleHost.IsVisible) Add(BoundsOf(TitleHost));
         if (PreviousButton.IsVisible) Add(BoundsOf(PreviousButton));
         if (NextButton.IsVisible) Add(BoundsOf(NextButton));
         return bounds;
     }
 
+    private Rect? ActivationBounds() => GetLiquidDockBounds();
+
     private Rect BoundsOf(FrameworkElement element) =>
         element.TransformToAncestor(this).TransformBounds(new Rect(element.RenderSize));
-
-    private Rect? ActivationBounds()
-    {
-        if (_renderedFaces.Count == 0 && _targetFaces.Count == 0) return null;
-        var faces = _renderedFaces.Count > 0 ? _renderedFaces : _targetFaces;
-        var left = double.PositiveInfinity;
-        var right = double.NegativeInfinity;
-        foreach (var face in faces)
-        {
-            left = Math.Min(left, face.Left);
-            right = Math.Max(right, face.Right);
-        }
-        if (!double.IsFinite(left) || !double.IsFinite(right)) return null;
-        left = Math.Min(left, -TrayPadding) + _originX;
-        right = Math.Max(right, DockLayout.RestWidth(_games.Count, _metrics) + TrayPadding) + _originX;
-        var top = _baselineY - _metrics.BaseSize * _metrics.MaximumScale - TrayPadding - TitleGap;
-        var bottom = _baselineY + TrayPadding;
-        return new Rect(new Point(left, top), new Point(right, bottom));
-    }
 
     private void DockView_Loaded(object sender, RoutedEventArgs e)
     {
@@ -639,19 +584,19 @@ public sealed partial class DockView : UserControl
         SystemParameters.StaticPropertyChanged += SystemParameters_StaticPropertyChanged;
         UpdateSystemSettings();
         HandleVisibilityLoaded();
-        RecalculateGeometry();
-        RebuildVisibleControls();
-        RetargetMotion();
-        ApplyMotionSnapshot();
+        UpdateLiquidMetricsAndWindow(resetSimulation: false, refreshStyle: true);
+        ApplyLiquidSnapshot();
+        RetargetLiquidMotion();
         InvalidateInteractiveBounds();
     }
 
     private void DockView_Unloaded(object sender, RoutedEventArgs e)
     {
+        CancelAnimationPreview();
         _loaded = false;
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= UserPreferenceChanged;
         SystemParameters.StaticPropertyChanged -= SystemParameters_StaticPropertyChanged;
-        StopFrames();
+        StopLiquidFrames();
         ClearLaunchFeedback();
         _launchAnimationHost.CancelAll();
         _auroraScene.CancelAll();
@@ -664,7 +609,9 @@ public sealed partial class DockView : UserControl
         _keyboardMode = false;
         _hoverId = null;
         _titleId = null;
-        _motion.Suspend();
+        _simulation.ClearPointer();
+        _simulation.ClearFocus();
+        _simulation.Suspend();
         InvalidateInteractiveBounds();
     }
 
@@ -672,13 +619,13 @@ public sealed partial class DockView : UserControl
     {
         _ = Dispatcher.BeginInvoke(() =>
         {
-            if (_loaded && _style == DockStyle.Connected) ApplyTheme();
+            if (_loaded) ApplyTheme();
         });
     }
 
     private void SystemParameters_StaticPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (_style == DockStyle.Connected) ApplyTheme();
+        if (e.PropertyName == nameof(SystemParameters.HighContrast)) ApplyTheme();
         if (e.PropertyName is nameof(SystemParameters.ClientAreaAnimation)
             or nameof(SystemParameters.HighContrast))
             UpdateSystemSettings();
@@ -692,14 +639,15 @@ public sealed partial class DockView : UserControl
             ApplyLaunchReducedMotion(reduced);
             if (reduced)
             {
-                _motion.Suspend();
-                StopFrames();
-                ApplyMotionSnapshot();
+                StopLiquidFrames();
+                _simulation.Suspend();
+                SettleLiquidSimulationForReducedMotion();
+                if (_liquidInitialized) ApplyLiquidSnapshot();
             }
             else
             {
-                _motion.Resume();
-                RetargetMotion();
+                _simulation.Resume();
+                RetargetLiquidMotion();
             }
         }
         SyncVisibilityReducedMotion();
@@ -708,15 +656,13 @@ public sealed partial class DockView : UserControl
         {
             _highContrast = SystemParameters.HighContrast;
             ApplyTheme();
+            if (_liquidInitialized) ApplyLiquidSnapshot();
         }
     }
 
     internal void ApplyLaunchReducedMotion(bool reduced)
     {
         _reducedMotion = reduced;
-        // Host cancellation is silent for Aurora: capture Requested ids first so they get
-        // the normal bounded clear instead of stranding (Launching resumes below as before;
-        // Requested deliberately does not restart).
         var strandedAuroraRequested = reduced ? CollectAuroraRequestedFeedback() : [];
         _launchAnimationHost.SetReducedMotion(reduced);
         if (reduced)
@@ -727,9 +673,6 @@ public sealed partial class DockView : UserControl
             NotifyIfLaunchDeferralCleared();
             return;
         }
-        // Motion restored: resume playback for launches still recorded as Launching.
-        // NotifyState is a no-op for an already-active key; the IsActive guard keeps an
-        // always-false call from restarting a running animation.
         foreach (var (gameId, state) in _launchStates)
             if (state == CaseLaunchState.Launching && _launchEnvironments.ContainsKey(gameId)
                 && !_launchAnimationHost.IsActive(gameId))
@@ -758,21 +701,14 @@ public sealed partial class DockView : UserControl
             Resources["DockNavBackgroundBrush"] = Frozen(DockAppearance.Muted);
             Resources["DockNavBorderBrush"] = Frozen(DockAppearance.Border);
         }
-        // The tray fill comes from ResolveBackground for both styles (native
-        // backdrop blur is unavailable in this host); only Connected geometry
-        // and shadow omission differ above.
-        if (_style == DockStyle.Connected || !_shadowEnabled || _shadowOpacity <= 0)
-        {
-            Tray.Effect = null;
-        }
-        else
-        {
-            _trayShadow.Opacity = _shadowOpacity;
-            Tray.Effect = _trayShadow;
-        }
+        // The Liquid Dock renderer owns its own reference ambient shadow. Never attach the
+        // legacy tray DropShadowEffect to the Tray host that contains the live liquid surface;
+        // legacy Separate + shadow preferences remain persisted but must not leak a second shadow.
+        Tray.Effect = null;
         TrayOutline.BorderThickness = _style == DockStyle.Connected ? new Thickness(1, 1, 1, 0) : new Thickness(1);
         TraySurface.Effect = null;
         UpdateButtonAccessibility();
+        if (_liquidInitialized) ApplyLiquidSnapshot();
     }
 
     private static SolidColorBrush Frozen(Color color)
@@ -782,298 +718,13 @@ public sealed partial class DockView : UserControl
         return brush;
     }
 
-    private void RecalculateGeometry()
-    {
-        var count = _games.Count;
-        var metrics = _metrics;
-        var restWidth = DockLayout.RestWidth(count, metrics);
-        var faceHeight = metrics.BaseSize * metrics.MaximumScale;
-        var gutter = Math.Max(ControlGutter, metrics.BaseSize * 0.7);
-        var available = double.IsFinite(_availableWidth) && _availableWidth > 0 ? _availableWidth : 1040;
-        var minimum = count == 0 ? MinimumEmptyWidth : 2 * gutter + metrics.BaseSize;
-        double width;
-        _envelope = null;
+    private void RetargetMotion() => RetargetLiquidMotion();
+    private void ApplyMotionSnapshot() => ApplyLiquidSnapshot();
 
-        if (count == 0)
-        {
-            width = Math.Min(available, Math.Max(1, Math.Max(minimum, MinimumEmptyWidth)));
-        }
-        else
-        {
-            var desired = restWidth + 2 * metrics.Influence + 2 * gutter + 8;
-            if (desired <= available)
-            {
-                // Bounded, icon-only envelope; the view adds tray/title/control gutters below.
-                _envelope = DockLayout.ComputeEnvelope(count, metrics, 0, BoundedOvershoot);
-                desired = Math.Max(desired, _envelope.Value.Width + 2 * gutter + 8);
-            }
-            width = Math.Min(available, Math.Max(1, Math.Max(minimum, desired)));
-        }
+    private void StartFrames() => StartLiquidFrames();
+    private void StopFrames() => StopLiquidFrames();
 
-        var height = TitleTop + TitleHeight + TitleGap + faceHeight + TrayPadding + (_style == DockStyle.Connected ? 0 : BottomGutter);
-        _preferredSize = new Size(width, height);
-        Width = width;
-        Height = height;
-
-        gutter = Math.Min(gutter, Math.Max(1, width / 4));
-        _viewportLeft = gutter;
-        _viewportWidth = Math.Max(1, width - 2 * gutter);
-        _maxScroll = Math.Max(0, restWidth - _viewportWidth);
-        _scrollOffset = Math.Clamp(_scrollOffset, 0, _maxScroll);
-
-        var anchor = ResolveAnchor();
-        _baselineY = anchor.Y - TrayPadding;
-        if (restWidth <= _viewportWidth)
-        {
-            var centered = anchor.X - restWidth / 2;
-            if (_envelope is { } envelope)
-            {
-                var min = _viewportLeft - envelope.Left;
-                var max = _viewportLeft + _viewportWidth - envelope.Right;
-                centered = Math.Clamp(centered, Math.Min(min, max), Math.Max(min, max));
-            }
-            _originX = centered;
-        }
-        else
-        {
-            _originX = _viewportLeft - _scrollOffset;
-        }
-
-        if (_preferredSize != _notifiedPreferredSize)
-        {
-            _notifiedPreferredSize = _preferredSize;
-            PreferredSizeChanged?.Invoke(this, EventArgs.Empty);
-        }
-    }
-
-    private Point ResolveAnchor()
-    {
-        var width = _preferredSize.Width > 0 ? _preferredSize.Width : _availableWidth;
-        var height = _preferredSize.Height > 0 ? _preferredSize.Height : 200;
-        var faceHeight = _metrics.BaseSize * _metrics.MaximumScale;
-        var minY = TitleTop + TitleHeight + TitleGap + faceHeight + TrayPadding;
-        var maxY = Math.Max(minY, height - (_style == DockStyle.Connected ? 0 : BottomGutter));
-        var x = double.IsFinite(_anchor.X) ? Math.Clamp(_anchor.X, 0, width) : width / 2;
-        var y = double.IsFinite(_anchor.Y) ? Math.Clamp(_anchor.Y, minY, maxY) : maxY;
-        return new Point(x, y);
-    }
-
-    private (int Start, int End) VisibleRange()
-    {
-        var count = _games.Count;
-        if (count == 0) return (0, -1);
-        if (_maxScroll <= 0.5) return (0, count - 1);
-
-        var overscan = _metrics.Influence + _metrics.Nudge + _metrics.BaseSize * _metrics.MaximumScale + 8;
-        var left = _scrollOffset - overscan;
-        var right = _scrollOffset + _viewportWidth + overscan;
-        var start = (int)Math.Floor((left - _metrics.BaseSize / 2) / _metrics.Pitch) - 1;
-        var end = (int)Math.Ceiling((right - _metrics.BaseSize / 2) / _metrics.Pitch) + 1;
-        start = Math.Clamp(start, 0, count - 1);
-        end = Math.Clamp(end, start, count - 1);
-
-        if (_focusId is not null && IndexOf(_focusId) is var focus and >= 0)
-        {
-            start = Math.Min(start, focus);
-            end = Math.Max(end, focus);
-        }
-        if (_pressedId is not null && IndexOf(_pressedId) is var pressed and >= 0)
-        {
-            start = Math.Min(start, pressed);
-            end = Math.Max(end, pressed);
-        }
-        return (start, end);
-    }
-
-    private int IndexOf(string id)
-        => _gameIndexes.TryGetValue(id, out var index) ? index : -1;
-
-    private void RebuildVisibleControls()
-    {
-        var (start, end) = VisibleRange();
-        var wanted = new HashSet<string>(StringComparer.Ordinal);
-        for (var i = start; i <= end; i++) wanted.Add(_games[i].Id);
-
-        var itemsChanged = false;
-        foreach (var id in _buttons.Keys.Where(id => !wanted.Contains(id)).ToArray())
-        {
-            IconLayer.Children.Remove(_buttons[id]);
-            _buttons.Remove(id);
-            UnregisterLaunchEnvironment(id);
-            itemsChanged = true;
-        }
-
-        var baseSize = _metrics.BaseSize;
-        var centers = DockLayout.StableCenters(_games.Count, _metrics);
-        for (var i = start; i <= end; i++)
-        {
-            var game = _games[i];
-            if (!_presentations.TryGetValue(game.Id, out var presentation))
-            {
-                presentation = CreatePresentation(game);
-                _presentations[game.Id] = presentation;
-            }
-
-            if (!_buttons.TryGetValue(game.Id, out var button))
-            {
-                button = CreateIconButton(presentation);
-                _buttons[game.Id] = button;
-                IconLayer.Children.Add(button);
-                RegisterLaunchEnvironment(game.Id, button);
-                itemsChanged = true;
-            }
-            else if (!_launchEnvironments.ContainsKey(game.Id))
-            {
-                RegisterLaunchEnvironment(game.Id, button);
-            }
-
-            button.DataContext = presentation;
-            button.Width = baseSize;
-            button.Height = baseSize;
-            UpdateIconViewport(button, _metrics.BaseSize, 1);
-            Canvas.SetLeft(button, _originX + centers[i] - baseSize / 2);
-            Canvas.SetTop(button, _baselineY - baseSize);
-            Panel.SetZIndex(button, i + 1);
-            UpdateButtonAccessibility(button, presentation);
-        }
-        if (itemsChanged || _visibilityItemHostsDirty)
-        {
-            MarkVisibilityItemHostsDirty();
-            _visibilityController.RefreshItemTargets();
-        }
-    }
-
-    private GameCasePresentation CreatePresentation(GameEntry game)
-    {
-        var presentation = new GameCasePresentation(game, _artworkDirectory, _cachedArtwork?.GetValueOrDefault(game.Id));
-        if (_launchStates.TryGetValue(game.Id, out var state)) presentation.LaunchState = state;
-        return presentation;
-    }
-
-    private Button CreateIconButton(GameCasePresentation presentation)
-    {
-        var button = new Button
-        {
-            DataContext = presentation,
-            Template = (ControlTemplate)Resources["DockIconTemplate"],
-            RenderTransformOrigin = new Point(0.5, 1),
-            RenderTransform = new TransformGroup { Children = { new ScaleTransform(1, 1), new TranslateTransform() } },
-            Cursor = Cursors.Hand,
-            FocusVisualStyle = null,
-            IsTabStop = true,
-            ToolTip = presentation.Title,
-            BorderThickness = new Thickness(0),
-            BorderBrush = Brushes.White
-        };
-        AutomationProperties.SetName(button, presentation.Title);
-        AutomationProperties.SetHelpText(button, presentation.InvocationHelp);
-        button.GotKeyboardFocus += Icon_GotKeyboardFocus;
-        button.ApplyTemplate();
-        if (button.Template.FindName("Face", button) is Border face)
-        {
-            face.Width = _metrics.BaseSize;
-            face.Height = _metrics.BaseSize;
-            face.Clip = new RectangleGeometry();
-            UpdateArtworkClip(face, 1);
-        }
-        return button;
-    }
-
-    private void UpdateButtonAccessibility()
-    {
-        foreach (var button in _buttons.Values)
-            if (button.DataContext is GameCasePresentation presentation)
-                UpdateButtonAccessibility(button, presentation);
-    }
-
-    private void UpdateButtonAccessibility(Button button, GameCasePresentation presentation)
-    {
-        AutomationProperties.SetName(button, presentation.Title);
-        AutomationProperties.SetHelpText(button, presentation.InvocationHelp);
-        AutomationProperties.SetItemStatus(button, StatusText(presentation.LaunchState));
-        button.ToolTip = presentation.Title;
-        button.Foreground = (Brush)Resources["DockTextBrush"];
-        button.BorderBrush = _highContrast ? SystemColors.HighlightBrush : Brushes.White;
-    }
-
-    private static string StatusText(CaseLaunchState state) => state switch
-    {
-        CaseLaunchState.Launching => "Launching…",
-        CaseLaunchState.Requested => "Launch requested",
-        CaseLaunchState.Failed => "Launch failed",
-        CaseLaunchState.Demo => "Demo only",
-        CaseLaunchState.Cancelled => "Launch cancelled",
-        CaseLaunchState.Suppressed => "Already requested",
-        _ => string.Empty
-    };
-
-    private void RetargetMotion()
-    {
-        if (_games.Count == 0)
-        {
-            _targetFaces = [];
-            _renderedFaces = [];
-            _motion.Reset();
-            ApplyMotionSnapshot();
-            return;
-        }
-
-        var pointerContentX = PointerContentX();
-        var (start, end) = VisibleRange();
-        if (start > end)
-        {
-            _targetFaces = [];
-            _renderedFaces = [];
-            ApplyMotionSnapshot();
-            return;
-        }
-
-        // Keep motion indices in the stable full-library order. Only the realized/overscan
-        // range is calculated, but faces are re-indexed to that stable order before retarget.
-        var subsetCount = end - start + 1;
-        var pointerSubset = pointerContentX - start * _metrics.Pitch;
-        var subset = DockLayout.Compute(subsetCount, _metrics, pointerSubset, _baselineY);
-        var faces = new DockFace[subset.Faces.Count];
-        for (var i = 0; i < subset.Faces.Count; i++)
-        {
-            var face = subset.Faces[i];
-            faces[i] = new DockFace(
-                face.Index + start,
-                face.RestCenterX + start * _metrics.Pitch,
-                face.CenterX + start * _metrics.Pitch,
-                face.Size,
-                face.BottomY,
-                face.Scale);
-        }
-
-        _targetFaces = faces;
-        _motion.Retarget(faces);
-        if (_reducedMotion)
-        {
-            if (!_motion.IsSuspended) _motion.Suspend();
-            ApplyMotionSnapshot();
-            return;
-        }
-
-        if (_motion.IsSuspended) _motion.Resume();
-        ApplyMotionSnapshot();
-        if (!_motion.IsSettled) StartFrames();
-    }
-
-    private double PointerContentX()
-    {
-        if (_actions?.IsOpen == true && _menuTargetId is not null && IndexOf(_menuTargetId) is var menuIndex and >= 0)
-            return StableCenter(menuIndex);
-        if (_keyboardMode && _focusId is not null && IndexOf(_focusId) is var focusIndex and >= 0)
-            return StableCenter(focusIndex);
-        if (_pointerActive && _pointer is { } pointer)
-            return pointer.X - _originX;
-        return -_metrics.Influence * 2;
-    }
-
-    private double StableCenter(int index) => _metrics.BaseSize / 2 + index * _metrics.Pitch;
-
-    private void StartFrames()
+    private void StartLiquidFrames()
     {
         if (_frameSubscribed || _suspended || _reducedMotion || !_loaded) return;
         _lastFrameTimestamp = Stopwatch.GetTimestamp();
@@ -1081,7 +732,7 @@ public sealed partial class DockView : UserControl
         _frameSubscribed = true;
     }
 
-    private void StopFrames()
+    private void StopLiquidFrames()
     {
         if (!_frameSubscribed) return;
         CompositionTarget.Rendering -= CompositionTarget_Rendering;
@@ -1092,69 +743,16 @@ public sealed partial class DockView : UserControl
     {
         if (_suspended || _reducedMotion || !_loaded)
         {
-            StopFrames();
+            StopLiquidFrames();
             return;
         }
         var now = Stopwatch.GetTimestamp();
         var elapsed = TimeSpan.FromSeconds((now - _lastFrameTimestamp) / (double)Stopwatch.Frequency);
         _lastFrameTimestamp = now;
         if (elapsed <= TimeSpan.Zero) return;
-
-        var active = _motion.Step(elapsed);
-        ApplyMotionSnapshot();
-        if (!active) StopFrames();
-    }
-
-    private void ApplyMotionSnapshot()
-    {
-        var states = _motion.Snapshot();
-        var byIndex = new Dictionary<int, DockMotionState>(states.Count);
-        foreach (var state in states) byIndex[state.Index] = state;
-
-        var rendered = new List<DockFace>(_buttons.Count);
-        foreach (var button in _buttons.Values)
-        {
-            if (button.DataContext is not GameCasePresentation presentation) continue;
-            var index = IndexOf(presentation.Game.Id);
-            if (index < 0) continue;
-            DockFace face;
-            if (byIndex.TryGetValue(index, out var state))
-                face = new DockFace(index, state.RestCenterX, state.CenterX,
-                    _metrics.BaseSize * state.Scale, _baselineY, state.Scale);
-            else
-                face = _targetFaces.FirstOrDefault(candidate => candidate.Index == index);
-            if (face.Index != index) continue;
-
-            var transform = (TransformGroup)button.RenderTransform;
-            var scale = (ScaleTransform)transform.Children[0];
-            var translate = (TranslateTransform)transform.Children[1];
-            scale.ScaleX = scale.ScaleY = face.Scale;
-            translate.X = face.CenterX - face.RestCenterX;
-            UpdateIconViewport(button, _metrics.BaseSize, face.Scale);
-            rendered.Add(face);
-        }
-
-        rendered.Sort((left, right) => left.Index.CompareTo(right.Index));
-        // Independent springs can briefly approach one another more closely than their
-        // final geometry. Clamp only the rendered centers so faces remain ordered and
-        // activatable throughout a reversal; targets and spring velocity stay untouched.
-        for (var i = 1; i < rendered.Count; i++)
-        {
-            var previous = rendered[i - 1];
-            var current = rendered[i];
-            var minimumCenter = previous.CenterX + (previous.Size + current.Size) / 2;
-            if (current.CenterX >= minimumCenter) continue;
-            current = current with { CenterX = minimumCenter };
-            rendered[i] = current;
-            if (_buttons.TryGetValue(_games[current.Index].Id, out var button))
-                ((TranslateTransform)((TransformGroup)button.RenderTransform).Children[1]).X = current.CenterX - current.RestCenterX;
-        }
-        _renderedFaces = rendered;
-        UpdateTray();
-        UpdateTitle();
-        UpdateOverflowControls();
-        UpdateEmptyState();
-        InvalidateInteractiveBounds();
+        var active = _simulation.Step(elapsed);
+        ApplyLiquidSnapshot();
+        if (!active) StopLiquidFrames();
     }
 
     internal static void UpdateArtworkClip(Border face, double scale)
@@ -1187,119 +785,31 @@ public sealed partial class DockView : UserControl
             focusRing.CornerRadius = new CornerRadius(radius + focusRing.BorderThickness.Left);
     }
 
-    private void UpdateTray()
-    {
-        if (_renderedFaces.Count == 0 || _games.Count == 0)
-        {
-            Tray.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        var left = double.PositiveInfinity;
-        var right = double.NegativeInfinity;
-        foreach (var face in _renderedFaces)
-        {
-            left = Math.Min(left, face.Left);
-            right = Math.Max(right, face.Right);
-        }
-        var trayLeft = left + _originX - TrayPadding;
-        var trayRight = right + _originX + TrayPadding;
-        var trayTop = _baselineY - _metrics.BaseSize - TrayPadding;
-        var trayBottom = _baselineY + TrayPadding;
-        Tray.Visibility = Visibility.Visible;
-        Canvas.SetLeft(Tray, trayLeft);
-        Canvas.SetTop(Tray, trayTop);
-        Tray.Width = Math.Max(1, trayRight - trayLeft);
-        Tray.Height = Math.Max(1, trayBottom - trayTop);
-        var trayRadius = Tray.Height / 2;
-        TraySurface.CornerRadius = (_style == DockStyle.Connected ? new CornerRadius(trayRadius, trayRadius, 0, 0) : new CornerRadius(trayRadius));
-        TrayOutline.CornerRadius = (_style == DockStyle.Connected ? new CornerRadius(trayRadius, trayRadius, 0, 0) : new CornerRadius(trayRadius));
-    }
-
     private void UpdateTitle()
     {
-        var id = _actions?.IsOpen == true ? _menuTargetId : _hoverId;
-        if (id is null && _keyboardMode) id = _focusId;
-        id ??= _lastLaunchId is not null && _launchStates.ContainsKey(_lastLaunchId)
-            ? _lastLaunchId
-            : _launchStates.FirstOrDefault(pair => pair.Value == CaseLaunchState.Launching).Key
-                ?? _launchStates.Keys.FirstOrDefault();
-        var index = id is null ? -1 : IndexOf(id);
-        if (index < 0)
-        {
-            _titleId = null;
-            TitleHost.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        var game = _games[index];
-        var face = _renderedFaces.FirstOrDefault(candidate => candidate.Index == index);
-        if (face.Index != index) face = _targetFaces.FirstOrDefault(candidate => candidate.Index == index);
-        if (face.Index != index) face = new DockFace(index, StableCenter(index), StableCenter(index),
-            _metrics.BaseSize, _baselineY, 1);
-
-        _titleId = id;
-        TitleText.Text = game.Title;
-        TitleHost.Visibility = Visibility.Visible;
-        var maxWidth = Math.Max(80, ActualWidth - 16);
-        TitleText.MaxWidth = Math.Max(40, maxWidth - 18);
-        TitleHost.Measure(new Size(maxWidth, TitleHeight + 8));
-        var titleWidth = Math.Min(maxWidth, TitleHost.DesiredSize.Width);
-        var left = Math.Clamp(face.CenterX + _originX - titleWidth / 2, 4, Math.Max(4, ActualWidth - titleWidth - 4));
-        var top = Math.Clamp(face.Top - TitleGap - TitleHost.DesiredSize.Height, 2,
-            Math.Max(2, _baselineY - TitleHost.DesiredSize.Height - 2));
-        Canvas.SetLeft(TitleHost, left);
-        Canvas.SetTop(TitleHost, top);
-    }
-
-    private void UpdateOverflowControls()
-    {
-        var overflow = _maxScroll > 0.5 && _games.Count > 0;
-        PreviousButton.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
-        NextButton.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
-        PreviousButton.IsEnabled = overflow && _scrollOffset > 0.5;
-        NextButton.IsEnabled = overflow && _scrollOffset < _maxScroll - 0.5;
-        var top = Math.Clamp(_baselineY - NavButtonSize / 2, 2, Math.Max(2, ActualHeight - NavButtonSize - 2));
-        Canvas.SetLeft(PreviousButton, 2);
-        Canvas.SetTop(PreviousButton, top);
-        Canvas.SetLeft(NextButton, Math.Max(2, ActualWidth - NavButtonSize - 2));
-        Canvas.SetTop(NextButton, top);
-    }
-
-    private void UpdateEmptyState()
-    {
-        var empty = _games.Count == 0;
-        EmptyState.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
-        if (empty)
-        {
-            Tray.Visibility = Visibility.Collapsed;
-            TitleHost.Visibility = Visibility.Collapsed;
-        }
+        _titleId = null;
+        if (TitleHost is not null) TitleHost.Visibility = Visibility.Collapsed;
     }
 
     private void ScrollBy(double delta)
     {
         if (AuroraBlocksInput || VisibilityBlocksInput || _maxScroll <= 0.5) return;
-        var next = Math.Clamp(_scrollOffset + delta, 0, _maxScroll);
-        if (Math.Abs(next - _scrollOffset) < 0.01) return;
         CancelPress();
-        _scrollOffset = next;
         _pointer = null;
         _pointerActive = false;
         _hoverId = null;
         _keyboardMode = false;
-        RecalculateGeometry();
-        RebuildVisibleControls();
-        RetargetMotion();
-        ApplyMotionSnapshot();
+        _simulation.ClearPointer();
+        if (!LiquidScrollBy(delta)) return;
+        RetargetLiquidMotion();
         InvalidateInteractiveBounds();
     }
 
     private void PreviousButton_Click(object sender, RoutedEventArgs e) =>
-        ScrollBy(-Math.Max(_metrics.Pitch, _viewportWidth * 0.8));
+        ScrollBy(-Math.Max(_columnWidth, _metrics.StageWidth * 0.8));
 
     private void NextButton_Click(object sender, RoutedEventArgs e) =>
-        ScrollBy(Math.Max(_metrics.Pitch, _viewportWidth * 0.8));
+        ScrollBy(Math.Max(_columnWidth, _metrics.StageWidth * 0.8));
 
     private void EmptySettingsButton_Click(object sender, RoutedEventArgs e)
     {
@@ -1315,10 +825,10 @@ public sealed partial class DockView : UserControl
         _pointer = point;
         _pointerActive = true;
         _keyboardMode = false;
-        var face = HitTestFace(point);
-        _hoverId = face is { } hit ? _games[hit.Index].Id : null;
-        RetargetMotion();
-        ApplyMotionSnapshot();
+        var global = LiquidUpdatePointer(point);
+        _pointerActive = _simulation.PointerActive;
+        _hoverId = global >= 0 && global < _games.Count ? _games[global].Id : null;
+        RetargetLiquidMotion(coalesceIfAnimating: true);
     }
 
     private void DockView_MouseLeave(object sender, MouseEventArgs e)
@@ -1327,8 +837,8 @@ public sealed partial class DockView : UserControl
         _pointer = null;
         _pointerActive = false;
         _hoverId = null;
-        RetargetMotion();
-        ApplyMotionSnapshot();
+        _simulation.ClearPointer();
+        RetargetLiquidMotion();
     }
 
     private void DockView_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -1343,27 +853,31 @@ public sealed partial class DockView : UserControl
         }
 
         var point = e.GetPosition(this);
-        var face = HitTestFace(point);
-        if (face is not { } hit)
+        var index = LiquidHitTest(point);
+        if (index < 0 || index >= _games.Count)
         {
             _pointer = point;
             _pointerActive = true;
             _keyboardMode = false;
             _hoverId = null;
-            RetargetMotion();
-            ApplyMotionSnapshot();
+            var missGlobal = LiquidUpdatePointer(point);
+            _pointerActive = _simulation.PointerActive;
+            _hoverId = missGlobal >= 0 && missGlobal < _games.Count ? _games[missGlobal].Id : null;
+            RetargetLiquidMotion();
             return;
         }
 
-        _pressedId = _games[hit.Index].Id;
-        _pressedIndex = hit.Index;
+        _pressedId = _games[index].Id;
+        _pressedIndex = index;
         _pressPoint = point;
         _pointer = point;
         _pointerActive = true;
         _keyboardMode = false;
         _hoverId = _pressedId;
+        LiquidUpdatePointer(point);
         CaptureMouse();
         if (_buttons.TryGetValue(_pressedId, out var button)) button.Focus();
+        RetargetLiquidMotion();
         e.Handled = true;
     }
 
@@ -1380,9 +894,9 @@ public sealed partial class DockView : UserControl
         if (!string.Equals(_games[index].Id, id, StringComparison.Ordinal)) return;
         if ((point - _pressPoint).Length > Math.Max(SystemParameters.MinimumHorizontalDragDistance,
                 SystemParameters.MinimumVerticalDragDistance)) return;
-        var face = HitTestFace(point);
-        if (face is not { } hit || hit.Index != index) return;
-        GameLaunchRequested?.Invoke(this, _games[index]);
+        var hit = LiquidHitTest(point);
+        if (hit != index) return;
+        RequestLaunch(index);
     }
 
     private void DockView_LostMouseCapture(object sender, MouseEventArgs e)
@@ -1421,10 +935,10 @@ public sealed partial class DockView : UserControl
         }
 
         var point = e.GetPosition(this);
-        var face = HitTestFace(point);
-        if (face is { } hit)
+        var index = LiquidHitTest(point);
+        if (index >= 0 && index < _games.Count)
         {
-            OpenGameActions(hit.Index);
+            OpenGameActions(index);
             e.Handled = true;
             return;
         }
@@ -1443,25 +957,25 @@ public sealed partial class DockView : UserControl
         e.Handled = true;
     }
 
-    private DockFace? HitTestFace(Point point)
+    private void RequestLaunch(int index)
     {
-        // Topmost actual rendered face wins during a transient spring overlap.
-        var faces = _renderedFaces.Count > 0 ? _renderedFaces : _targetFaces;
-        DockFace? found = null;
-        foreach (var face in faces)
-        {
-            var rect = new Rect(face.Left + _originX, face.Top, face.Size, face.Size);
-            if (!rect.Contains(point)) continue;
-            if (found is not { } current || face.Index > current.Index) found = face;
-        }
-        return found;
+        if (_suspended || index < 0 || index >= _games.Count) return;
+        if (!_reducedMotion && !AuroraBlocksInput && !VisibilityBlocksInput)
+            InjectLiquidRipple(index);
+        GameLaunchRequested?.Invoke(this, _games[index]);
+        if (!_reducedMotion && _loaded && !_simulation.IsSettled) StartLiquidFrames();
+    }
+
+    private void InjectLiquidRipple(int globalIndex)
+    {
+        var local = LiquidLocalFromGlobal(globalIndex);
+        if (local >= 0 && local < _windowCount)
+            _simulation.InjectLaunchRipple(local);
     }
 
     private void DockView_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (_suspended) return;
-        // No keyboard launch/menu/focus activation while the dock is dissolved into Aurora
-        // light or hidden/transitioning out; Escape dismissal stays available.
         if ((AuroraBlocksInput || VisibilityBlocksInput) && e.Key != Key.Escape) { e.Handled = true; return; }
         var sourceButton = e.OriginalSource as Button;
         var gameButton = sourceButton is not null && _buttons.ContainsValue(sourceButton);
@@ -1483,10 +997,11 @@ public sealed partial class DockView : UserControl
             case Key.Space:
                 if (sourceButton is not null && !gameButton) return;
                 if (e.IsRepeat) { e.Handled = true; return; }
+                if (AuroraBlocksInput || VisibilityBlocksInput) { e.Handled = true; return; }
                 var launchId = _keyboardMode ? _focusId : _hoverId ?? _focusId;
                 var launchIndex = launchId is null ? -1 : IndexOf(launchId);
                 if (launchIndex < 0) return;
-                GameLaunchRequested?.Invoke(this, _games[launchIndex]);
+                RequestLaunch(launchIndex);
                 e.Handled = true;
                 return;
             case Key.Apps:
@@ -1506,6 +1021,8 @@ public sealed partial class DockView : UserControl
                 return;
         }
     }
+
+    private int IndexOf(string id) => _gameIndexes.TryGetValue(id, out var index) ? index : -1;
 
     private void MoveFocus(Key key)
     {
@@ -1531,26 +1048,22 @@ public sealed partial class DockView : UserControl
         _pointerActive = false;
         _hoverId = null;
         _focusId = _games[index].Id;
-        EnsureIndexVisible(index);
-        RecalculateGeometry();
-        RebuildVisibleControls();
-        RetargetMotion();
-        ApplyMotionSnapshot();
+        _simulation.ClearPointer();
+        var scrolled = EnsureLiquidIndexVisible(index);
+        if (scrolled)
+        {
+            UpdateLiquidMetricsAndWindow(resetSimulation: true, refreshStyle: false);
+        }
+        var local = LiquidLocalFromGlobal(index);
+        if (local >= 0)
+        {
+            _simulation.SetFocus(local);
+        }
+        ApplyLiquidSnapshot();
+        RetargetLiquidMotion();
         if (_buttons.TryGetValue(_focusId, out var button)) button.Focus();
         UpdateTitle();
         InvalidateInteractiveBounds();
-    }
-
-    private void EnsureIndexVisible(int index)
-    {
-        if (_maxScroll <= 0.5) return;
-        var center = StableCenter(index);
-        var half = _metrics.BaseSize * _metrics.MaximumScale / 2 + TrayPadding;
-        var left = center - half;
-        var right = center + half;
-        if (left < _scrollOffset) _scrollOffset = Math.Clamp(left, 0, _maxScroll);
-        else if (right > _scrollOffset + _viewportWidth)
-            _scrollOffset = Math.Clamp(right - _viewportWidth, 0, _maxScroll);
     }
 
     private void Icon_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
@@ -1558,9 +1071,13 @@ public sealed partial class DockView : UserControl
         if (AuroraBlocksInput || VisibilityBlocksInput) return;
         if (sender is not Button { DataContext: GameCasePresentation presentation }) return;
         _focusId = presentation.Game.Id;
-        if (!_pointerActive) _keyboardMode = true;
-        RetargetMotion();
-        ApplyMotionSnapshot();
+        if (!_pointerActive)
+        {
+            _keyboardMode = true;
+            var local = LiquidLocalFromGlobal(IndexOf(_focusId));
+            if (local >= 0) _simulation.SetFocus(local);
+        }
+        RetargetLiquidMotion();
     }
 
     private void DockView_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
@@ -1569,8 +1086,13 @@ public sealed partial class DockView : UserControl
         if (e.NewFocus is Button { DataContext: GameCasePresentation presentation })
         {
             _focusId = presentation.Game.Id;
-            if (!_pointerActive) _keyboardMode = true;
-            RetargetMotion();
+            if (!_pointerActive)
+            {
+                _keyboardMode = true;
+                var local = LiquidLocalFromGlobal(IndexOf(_focusId));
+                if (local >= 0) _simulation.SetFocus(local);
+            }
+            RetargetLiquidMotion();
         }
     }
 
@@ -1580,8 +1102,8 @@ public sealed partial class DockView : UserControl
         if (e.NewFocus is DependencyObject target && IsAncestorOf(target)) return;
         _focusId = null;
         if (!_pointerActive) _keyboardMode = false;
-        RetargetMotion();
-        ApplyMotionSnapshot();
+        _simulation.ClearFocus();
+        RetargetLiquidMotion();
     }
 
     private void OpenGameActions(int index)
@@ -1593,8 +1115,9 @@ public sealed partial class DockView : UserControl
         _hoverId = game.Id;
         _pointer = null;
         _pointerActive = false;
-        RetargetMotion();
-        ApplyMotionSnapshot();
+        var local = LiquidLocalFromGlobal(index);
+        if (local >= 0) _simulation.SetFocus(local);
+        RetargetLiquidMotion();
 
         var target = _buttons.TryGetValue(game.Id, out var button) ? (UIElement)button : Surface;
         var menu = new ContextMenu
@@ -1611,7 +1134,7 @@ public sealed partial class DockView : UserControl
         };
         menu.Items.Add(new MenuItem { Header = game.Title, IsEnabled = false });
         menu.Items.Add(new Separator());
-        Add("Play", () => GameLaunchRequested?.Invoke(this, game));
+        Add("Play", () => RequestLaunch(IndexOf(game.Id)));
         Add("Edit metadata…", () => Request(GameAction.EditMetadata), CanEditGames);
         Add("Artwork…", () => Request(GameAction.Artwork));
         Add("Toggle favorite", () => Request(GameAction.ToggleFavorite), CanEditGames);
@@ -1631,8 +1154,12 @@ public sealed partial class DockView : UserControl
             _menuTargetId = null;
             _hoverId = null;
             _pointerActive = false;
-            RetargetMotion();
-            ApplyMotionSnapshot();
+            _simulation.ClearPointer();
+            if (_focusId is not null && LiquidLocalFromGlobal(IndexOf(_focusId)) is var focusLocal and >= 0)
+                _simulation.SetFocus(focusLocal);
+            else
+                _simulation.ClearFocus();
+            RetargetLiquidMotion();
         };
         _actions = menu;
         menu.IsOpen = true;
@@ -1656,14 +1183,79 @@ public sealed partial class DockView : UserControl
         _menuTargetId = null;
     }
 
+    private GameCasePresentation CreatePresentation(GameShelfCoreCatalog.GameEntry game)
+    {
+        var presentation = new GameCasePresentation(game, _artworkDirectory, _cachedArtwork?.GetValueOrDefault(game.Id));
+        if (_launchStates.TryGetValue(game.Id, out var state)) presentation.LaunchState = state;
+        return presentation;
+    }
+
+    private Button CreateIconButton(GameCasePresentation presentation)
+    {
+        var button = new Button
+        {
+            DataContext = presentation,
+            Template = (ControlTemplate)Resources["DockIconTemplate"],
+            RenderTransformOrigin = new Point(0.5, 1),
+            RenderTransform = new TransformGroup { Children = { new ScaleTransform(1, 1), new TranslateTransform() } },
+            Cursor = Cursors.Hand,
+            FocusVisualStyle = null,
+            IsTabStop = true,
+            ToolTip = presentation.Title,
+            BorderThickness = new Thickness(0),
+            BorderBrush = Brushes.White,
+            Background = Brushes.Transparent
+        };
+        AutomationProperties.SetName(button, presentation.Title);
+        AutomationProperties.SetHelpText(button, presentation.InvocationHelp);
+        button.GotKeyboardFocus += Icon_GotKeyboardFocus;
+        button.ApplyTemplate();
+        if (button.Template.FindName("Face", button) is Border face)
+        {
+            face.Width = _iconSize;
+            face.Height = _iconSize;
+            face.Clip = new RectangleGeometry();
+            UpdateArtworkClip(face, 1);
+        }
+        return button;
+    }
+
+    private void UpdateButtonAccessibility()
+    {
+        foreach (var button in _buttons.Values)
+            if (button.DataContext is GameCasePresentation presentation)
+                UpdateButtonAccessibility(button, presentation);
+    }
+
+    private void UpdateButtonAccessibility(Button button, GameCasePresentation presentation)
+    {
+        AutomationProperties.SetName(button, presentation.Title);
+        AutomationProperties.SetHelpText(button, presentation.InvocationHelp);
+        AutomationProperties.SetItemStatus(button, StatusText(presentation.LaunchState));
+        button.ToolTip = presentation.Title;
+        if (Resources["DockTextBrush"] is Brush text) button.Foreground = text;
+        button.BorderBrush = _highContrast ? SystemColors.HighlightBrush : Brushes.White;
+    }
+
+    private static string StatusText(CaseLaunchState state) => state switch
+    {
+        CaseLaunchState.Launching => "Launching…",
+        CaseLaunchState.Requested => "Launch requested",
+        CaseLaunchState.Failed => "Launch failed",
+        CaseLaunchState.Demo => "Demo only",
+        CaseLaunchState.Cancelled => "Launch cancelled",
+        CaseLaunchState.Suppressed => "Already requested",
+        _ => string.Empty
+    };
+
     private void RegisterLaunchEnvironment(string gameId, Button button)
     {
         if (button.Template.FindName("LaunchContentHost", button) is not FrameworkElement content ||
             button.Template.FindName("LaunchOverlay", button) is not Panel overlay)
             return;
-        var environment = new DockLaunchAnimationEnvironment(content, overlay, _metrics.BaseSize)
+        var environment = new DockLaunchAnimationEnvironment(content, overlay, _iconSize)
         {
-            BaseSizeProvider = () => _metrics.BaseSize,
+            BaseSizeProvider = () => _iconSize,
             BehindOverlayLayer = button.Template.FindName("LaunchBackOverlay", button) as Panel,
             AuroraScene = _auroraScene
         };
@@ -1677,8 +1269,6 @@ public sealed partial class DockView : UserControl
     private void UnregisterLaunchEnvironment(string gameId)
     {
         _launchEnvironments.Remove(gameId);
-        // Restore this icon's exact prior opacity before discarding its entry; the host
-        // unregister below may fire a Spotlight restore/switch callback for other icons.
         if (_spotlightPriorOpacity.Remove(gameId, out var prior)
             && _buttons.TryGetValue(gameId, out var button))
             button.Opacity = prior;
@@ -1687,15 +1277,13 @@ public sealed partial class DockView : UserControl
 
     private void UnregisterAllLaunchEnvironments()
     {
-        // Cancel while every prior opacity is still recorded: cancelling a Spotlight fires
-        // the dim-restore callback, which needs those entries to undim each icon. Discarding
-        // an entry first would leave an early dimmed icon dimmed for good.
         _launchAnimationHost.CancelAll();
         _spotlightKey = null;
         RestoreSpotlightDim();
         foreach (var id in _launchEnvironments.Keys.ToArray())
             _launchAnimationHost.Unregister(id);
         _launchEnvironments.Clear();
+        _buttonsDirty = true;
     }
 
     private void ApplySpotlightDim(string? spotlightKey, bool dimmed)
@@ -1731,12 +1319,6 @@ public sealed partial class DockView : UserControl
         _spotlightPriorOpacity.Clear();
     }
 
-    /// <summary>
-    /// Aurora Requested feedback has no clearing timer while an ambient session runs (the
-    /// watcher/completion path normally clears it). Callers cancelling the host silently
-    /// (SetGames rebuild, reduced motion) collect these ids before cancelling so the
-    /// feedback can be scheduled for the normal 2.4 s clear instead of stranding.
-    /// </summary>
     private List<string> CollectAuroraRequestedFeedback(HashSet<string>? retainedIds = null)
     {
         var ids = new List<string>();
@@ -1762,6 +1344,7 @@ public sealed partial class DockView : UserControl
         if (!scheduled) return;
         UpdateButtonAccessibility();
         UpdateTitle();
+        if (_liquidInitialized) ApplyLiquidSnapshot();
         InvalidateInteractiveBounds();
     }
 
@@ -1776,6 +1359,7 @@ public sealed partial class DockView : UserControl
             ClearLaunchFeedbackFor(gameId);
             UpdateButtonAccessibility();
             UpdateTitle();
+            if (_liquidInitialized) ApplyLiquidSnapshot();
             InvalidateInteractiveBounds();
         };
         _feedbackTimers[gameId] = timer;
@@ -1819,6 +1403,7 @@ public sealed partial class DockView : UserControl
         RestoreSpotlightDim();
         UpdateButtonAccessibility();
         UpdateTitle();
+        if (_liquidInitialized) ApplyLiquidSnapshot();
         InvalidateInteractiveBounds();
         NotifyIfLaunchDeferralCleared();
     }

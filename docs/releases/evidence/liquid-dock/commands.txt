@@ -1,0 +1,32 @@
+Reproducible validation commands (run on Windows from an isolated Windows-local copy of the repository; keep normal settings, artwork and startup untouched).
+
+Final same-source verification (Windows SDK 10.0.401, HEAD b6b77749..., diff sha256 02b543... including preexisting README):
+   dotnet restore GameShelf.slnx
+   dotnet build GameShelf.slnx -c Release
+   dotnet run --project tests/GameShelf.Core.SmokeTests -c Release --no-build --no-restore
+   dotnet run --project tests/GameShelf.LiquidDock.SmokeTests -c Release --no-build --no-restore
+   dotnet run --project tests/GameShelf.Launching.SmokeTests -c Release --no-build --no-restore
+   dotnet run --project tests/GameShelf.Settings.SmokeTests -c Release --no-build --no-restore -- --background
+   dotnet run --project tests/GameShelf.App.SmokeTests -c Release --no-build --no-restore -- --background --dock-only
+Recorded: restore PASS; Release build 0 warnings / 0 errors; Core PASS; "Liquid Dock smoke checks passed: 91 assertions."; Launching PASS; Settings background PASS (dialogs skipped); App background dock-only PASS (ordinary build omission, launch/visibility matrices, focused Dock view contracts; SKIP visible input/focus/menu popup/desktop). Final responsive build/App Dock snapshot also passed 0/0 + App Dock PASS (no stale shadow failure).
+Note: general App --background remains scoped out at known board assertion; Hosting background not run (secondary display unverified).
+
+Offscreen actual DockView QA harness (scratch WPF production DockView harness; not in repo; not interactive desktop):
+   Build a temporary QA project referencing actual Core/App sources in Release and render production DockView states offscreen.
+   Note: combined.log shows a QA Program compile error CS1061 (internal LaunchStateFor access); corrected via reflection in scratch and rerun against same source hash (source-check.txt): build 0/0, Passed checks 8, Findings 0.
+   Verified: 8 states and morph mid-states; synthetic focus/press/mouseover diffPixels=0; legacy LaunchRing/Text collapsed and LiquidLaunchIndicator statuses; Tray.Effect=null legacyShadowDiffPixels=0; HC triggers/reduced motion; title/pill at 32/40/64 icon sizes and 100/125/150 DPI with brightened/white/endcap artifacts 0; narrow clamps to 0.75 scale with 9 DIP title and 30 DIP buttons; 1050-item global 525 all four modes nonblank (nonBgPx 1625/2656/1627/3452), nav clear, scroll primary stable 14->14, focus jump 800; Loaded/Unloaded cleanup; 0 product findings.
+   Scope limit: offscreen/in-memory only (no real HWND, Composition/DWM frames or live OS settings). Rebase/window shift reconstructs simulation and loses the wave across disjoint windows (documented limitation pending actual motion acceptance).
+
+Earlier offscreen renderer harness (scratch WPF renderer harness with synthetic placeholder artwork; not in repo):
+   Copy the six files under src/GameShelf.App/Presentation/LiquidDock/ into an isolated temporary WPF verification project, build Release, run.
+   Reproduced pre-fix 13 closure cases; post-fix PASS for 10 rendered states, 46 checks, LRU/RTL/centering, 125%/150% offscreen DPI and closure checks.
+
+Earlier numeric profile harness (scratch console harness; not in repo):
+   Reference the Liquid Dock numeric sources from a temporary .NET 10 console project, build Release and run profile across 8/100/1000 items with 20/40/60 DIP icon sizes.
+   Observed steady-frame averages 0.0157-0.0572 ms (8/100 items) and 0.1688-0.2500 ms (1000 items) on the single Windows host; 1000-item ripple covered 12 transition frames (undersampling). Numeric profile was not rerun after bounded subset change; see numeric-profile.json. Not presented 60 fps/compositor/hardware acceptance.
+
+Review and acceptance status:
+- Numeric, title, settings and runtime reviews closed; manager focused layout-diff review completed with no concrete defect; independent actual-view QA passed (0 findings).
+- Final Luna layout review FAILED due usage quota; do not claim pass. External independent final source review gap explicit.
+- Running/focus detection supports validated manual/sessionExecutable and owned PID+start-time; protocol Steam/Epic, already-running Store without owned identity and protected/unreadable processes are not detected.
+- Actual Windows desktop acceptance remains pending and requires an authorized interactive session: before/after screenshots for all 8 mockup states and morph, physical input/focus/menu, real games, mixed DPI/multi-monitor/topology/taskbar, live OS high-contrast/reduced-motion changes and presented FPS/GPU measurement. No feature-complete claim.

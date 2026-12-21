@@ -38,6 +38,7 @@ public partial class MainWindow : Window
     private WeakReference<DockView>? _desktopDock;
     private DockView? _previewDock;
     private bool _placingDockPreview;
+    private double _dockHorizontalPosition = UserSettings.DefaultDockHorizontalPosition;
     private LayoutMode _layoutMode = LayoutMode.Shelf;
     private IDesktopHost? _host;
     private string? _monitorDevice;
@@ -51,6 +52,7 @@ public partial class MainWindow : Window
     private IReadOnlyDictionary<string, CachedGameArtwork> _cachedArtwork => _artworkRefresh.Artwork;
     private ArtworkWindow? _artworkWindow;
     private IGameLauncher? _launcher;
+    private GameRunningService? _runningService;
     private readonly CancellationTokenSource _launchLifetime = new();
     /// <summary>Per-attempt watchdog: a launch that has not dispatched within this is cancelled and reported Failed.</summary>
     private const int LaunchWatchdogSeconds = 15;
@@ -79,6 +81,7 @@ public partial class MainWindow : Window
     private IDesktopHost? _lastHost;
     private bool _hasLastHostDesktopMode;
     private bool _lastHostDesktopMode;
+    private bool _previewShelfStale;
     private string? _boardWarning;
     private string? _shelfTitleQuery;
     private LibraryProviderFilter _shelfProvider = LibraryProviderFilter.All;
@@ -115,7 +118,15 @@ public partial class MainWindow : Window
         _displayedFavorites = Preferences.BoardWidgets.FavoriteIds;
         Menu.UpdateGameCounts(result.VisibleCount, result.MatchingCount, ShelfFilterActive);
         var artworkDirectory = (Application.Current as App)?.SampleArtworkDirectory;
-        ApplyShelfFilter(Shelf, result, artworkDirectory);
+        if (_host?.Mode == DesktopHostMode.Desktop || _layoutMode != LayoutMode.Shelf)
+        {
+            _previewShelfStale = true;
+        }
+        else
+        {
+            _previewShelfStale = false;
+            ApplyShelfFilter(Shelf, result, artworkDirectory);
+        }
         if (_desktopShelf?.TryGetTarget(out var desktopShelf) == true)
             ApplyShelfFilter(desktopShelf, result, artworkDirectory);
         ShelfFilterChanged?.Invoke(result);
@@ -134,6 +145,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _layoutMode = EffectiveLayout(Preferences.Layout, out var unsupportedLayout);
+        _dockHorizontalPosition = Preferences.DockHorizontalPosition;
         if (unsupportedLayout) _settingsStatus = "Saved layout is planned and currently unavailable; showing Shelf.";
         if (_layoutMode == LayoutMode.Shelf)
         {
@@ -170,7 +182,7 @@ public partial class MainWindow : Window
         Closed += (_, _) => _drag.Dispose();
         Loaded += MainWindow_Loaded;
         Closing += (_, e) => { if (_settingsWindow?.IsSaving == true || _metadataWindow?.IsSaving == true || _savingGame) e.Cancel = true; };
-        Closed += (_, _) => { _closing = true; CloseShelfFilterPanel(); CancelAllAuroraWatchers(); CancelAllLaunchAttempts(); _launchLifetime.Cancel(); _settingsWindow?.Close(); _metadataWindow?.Close(); _artworkWindow?.Close(); _previewDock?.SetSuspended(true); if (_desktopDock?.TryGetTarget(out var closingDock) == true) closingDock.SetSuspended(true); DisposeAuroraPresenters(); _artworkRefresh.Dispose(); _automaticArtwork.Dispose(); _artworkConnection.Dispose(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); _tray?.Dispose(); _windowSource?.RemoveHook(WindowMessage); };
+        Closed += (_, _) => { _closing = true; CloseShelfFilterPanel(); CancelAllAuroraWatchers(); CancelAllLaunchAttempts(); _launchLifetime.Cancel(); _runningService?.Dispose(); _settingsWindow?.Close(); _metadataWindow?.Close(); _artworkWindow?.Close(); _previewDock?.SetSuspended(true); if (_desktopDock?.TryGetTarget(out var closingDock) == true) closingDock.SetSuspended(true); DisposeAuroraPresenters(); _artworkRefresh.Dispose(); _automaticArtwork.Dispose(); _artworkConnection.Dispose(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); _tray?.Dispose(); _windowSource?.RemoveHook(WindowMessage); };
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -194,13 +206,20 @@ public partial class MainWindow : Window
             _windowSource = HwndSource.FromHwnd(new WindowInteropHelper(this).EnsureHandle());
             _windowSource?.AddHook(WindowMessage);
             _tray = new TrayController(ShowControls, OpenSettings, () => _ = RefreshLibraryAsync(),
-                () => _ = ShowPreviewAsync(), HideDesktopControls, Close);
+                () => _ = ShowPreviewAsync(), HideDesktopControls, Close,
+                options?.Instance?.ControlWindowName,
+                () => SetManualPause(!(_host is WindowsDesktopHost h && h.IsManuallyPaused)),
+                () => _host is WindowsDesktopHost h && h.IsManuallyPaused);
+            _tray.PauseMessage = options?.Instance?.PauseMessage ?? 0;
+            _tray.SetPauseRequested = SetManualPause;
             _tray.AvailabilityChanged += (_, _) => { if (!_tray.IsAvailable && !_closing) ShowControls(); };
             var manual = new ManualGameLibrarySource(Path.Combine(
                 options?.DataDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameShelf"), "manual-games.json"));
             _launcher = new GameLauncher((id, token) => WindowsLibrarySources.FindAsync(id, manual,
                 options?.SteamRoots, options?.EpicManifestDirectories, token), new WindowsLaunchExecutor(),
                 executableOverride: id => Preferences.ExecutableOverrides.GetValueOrDefault(id));
+            _runningService = new GameRunningService(new WindowsRunningProcessProbe(), new WindowsRunningWindowActivator(), Dispatcher);
+            _runningService.RunningChanged += (_, _) => ApplyRunningStateToDocks();
             _library = new LibraryController(WindowsLibrarySources.Create(manual, options?.SteamRoots, options?.EpicManifestDirectories), manual);
             _library.Changed += Library_StateChanged;
             await _library.RefreshAsync(options?.StartWithInstalledGames == true);
@@ -242,6 +261,7 @@ public partial class MainWindow : Window
     {
         if (_host is null) return;
         var desktop = _host.Mode == DesktopHostMode.Desktop;
+        _runningService?.SetActive(_layoutMode == LayoutMode.Dock && !_closing && !_host.IsSuspended);
         if (_layoutMode == LayoutMode.Shelf && !desktop) ConfigureShelfActions(Shelf);
         var waitingForDesktop = _host.IsAttaching || (_initializing && (Application.Current as App)?.StartOnDesktop == true);
         var hostChanged = !ReferenceEquals(_lastHost, _host);
@@ -257,6 +277,11 @@ public partial class MainWindow : Window
         if (!desktop && !waitingForDesktop && !IsVisible && !_closing) ShowControls();
         if (_layoutMode == LayoutMode.Shelf)
         {
+            if (!desktop && _previewShelfStale)
+            {
+                _previewShelfStale = false;
+                ApplyShelfFilter(Shelf, CalculateShelfFilter(), (Application.Current as App)?.SampleArtworkDirectory);
+            }
             Shelf.Visibility = desktop ? Visibility.Collapsed : Visibility.Visible;
             // Only the live shelf owns interaction/feedback clocks. The menu has
             // already moved out of the preview before it is suspended here.
@@ -328,8 +353,9 @@ public partial class MainWindow : Window
             var height = Math.Min(size.Height, workArea.Height);
             var center = workArea.Left + workArea.Width * Math.Clamp(Preferences.DockHorizontalPosition, 0, 1);
             var left = Math.Clamp(center - width / 2, workArea.Left, Math.Max(workArea.Left, workArea.Right - width));
-            var top = Math.Clamp(workArea.Bottom - (Preferences.DockStyle == DockStyle.Connected ? 0 : Preferences.DockBottomOffset) - height,
-                workArea.Top, Math.Max(workArea.Top, workArea.Bottom - height));
+            // Both reference anchors share the stage bottom: Edge-Connected is flush and
+            // Floating carries its own 26-DIP scaled clearance inside the stage height.
+            var top = Math.Clamp(workArea.Bottom - height, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - height));
             Width = width;
             Height = height;
             Left = left;
@@ -359,7 +385,9 @@ public partial class MainWindow : Window
         destination.PopulateAppActions = PopulateAppActions;
     }
 
-    private void Library_StateChanged(object? sender, EventArgs e)
+    private void Library_StateChanged(object? sender, EventArgs e) => Library_StateChanged(null);
+
+    private void Library_StateChanged(IReadOnlyList<GameEntry>? preprojected)
     {
         if (_library is null) return;
         Shelf.CanEditGames = _settings?.Loaded.CanSave == true && !_savingGame && !_library.IsRefreshing;
@@ -370,18 +398,20 @@ public partial class MainWindow : Window
         if (!ReferenceEquals(_displayedSnapshot, _library.Snapshot))
         {
             _displayedSnapshot = _library.Snapshot;
-            _games = Preferences.Project(_library.Snapshot.Games);
+            _games = preprojected ?? Preferences.Project(_library.Snapshot.Games);
             RefreshShelfFilter();
             var artwork = (Application.Current as App)?.SampleArtworkDirectory;
+            _runningService?.SetLibrary(_games);
             if (_previewDock is not null)
                 _previewDock.SetGames(_games, artwork, _cachedArtwork);
             if (_desktopDock?.TryGetTarget(out var desktopDock) == true && desktopDock.IsLoaded)
                 desktopDock.SetGames(_games, artwork, _cachedArtwork);
+            ApplyRunningStateToDocks();
             // SetGames above cancels active Aurora sessions; their watchers would otherwise
             // keep polling for up to the full window-wait timeout. Only this displayed-games
             // replacement cancels watchers, not artwork-only updates.
             CancelAllAuroraWatchers();
-            _artworkRefresh.SetGames(_games);
+            _artworkRefresh.SetGames(_games, reloadExisting: false);
         }
         if (!ReferenceEquals(_artworkSnapshot, _library.Snapshot))
         {
@@ -426,6 +456,14 @@ public partial class MainWindow : Window
         if ((Application.Current as App)?.Instance?.ActivationMessage is uint activation && activation != 0 && message == activation)
         { ShowControls(); handled = true; }
         return 0;
+    }
+
+    private bool SetManualPause(bool paused)
+    {
+        if (_host is not WindowsDesktopHost host) return false;
+        var previous = host.IsManuallyPaused;
+        host.SetManualPause(paused);
+        return previous;
     }
 
     public void ShowControls()
@@ -501,7 +539,8 @@ public partial class MainWindow : Window
                 Layout = _layoutMode,
                 MonitorDevice = _monitorDevice,
                 HorizontalPosition = _host is WindowsDesktopHost placementHost ? placementHost.HorizontalPosition : Preferences.HorizontalPosition,
-                BottomOffset = _host is WindowsDesktopHost offsetHost ? offsetHost.BottomOffset : Preferences.BottomOffset
+                BottomOffset = _host is WindowsDesktopHost offsetHost ? offsetHost.BottomOffset : Preferences.BottomOffset,
+                DockHorizontalPosition = _host is WindowsDesktopHost dockPlacementHost ? dockPlacementHost.DockHorizontalPosition : _dockHorizontalPosition
             };
             async Task RestoreRuntimeAsync(UserSettings persisted)
             {
@@ -511,7 +550,11 @@ public partial class MainWindow : Window
             }
             _settingsWindow = new SettingsWindow(_settings, (_library?.Snapshot.Games ?? []).Select(Preferences.ApplyMetadata).ToArray(), _host?.Monitors ?? [], ApplyPreferencesAsync,
                 _artworkConnection, _automaticArtwork, id => OpenArtwork(id), DescribeSources(), artworkPage, UpdateAutomaticArtwork, previewStarted: true,
-                rollbackApplied: RestoreRuntimeAsync) { Owner = this };
+                rollbackApplied: RestoreRuntimeAsync,
+                previewAnimation: (draft, direction) => _layoutMode != LayoutMode.Dock || _host?.IsSuspended == true
+                    ? "The running Dock must be visible and unpaused to preview animations."
+                    : ActiveDockView()?.PreviewAnimation(draft, direction) ?? "No running Dock is available.",
+                cancelAnimationPreview: () => ActiveDockView()?.CancelAnimationPreview()) { Owner = this };
             try { _settingsWindow.ShowDialog(); }
             finally { _settingsWindow = null; }
         }
@@ -555,7 +598,10 @@ public partial class MainWindow : Window
         var placementChanged = false;
         if (_host is WindowsDesktopHost host)
         {
-            var dockOffset = settings.DockStyle == DockStyle.Connected ? 0 : settings.DockBottomOffset;
+            // Reference anchor modes include their own bottom clearance in the stage height
+            // (Edge-Connected is flush; Floating carries the scaled 26-DIP gap). The legacy
+            // saved bottom offset is preserved in preferences but not applied to placement.
+            const double dockOffset = 0;
             placementChanged = newLayout == LayoutMode.Dock
                 ? host.DockHorizontalPosition != settings.DockHorizontalPosition || host.DockBottomOffset != dockOffset
                 : host.HorizontalPosition != settings.HorizontalPosition || host.BottomOffset != settings.BottomOffset;
@@ -564,11 +610,18 @@ public partial class MainWindow : Window
             host.DockHorizontalPosition = settings.DockHorizontalPosition;
             host.DockBottomOffset = dockOffset;
         }
+        else if (newLayout == LayoutMode.Dock)
+        {
+            placementChanged = Math.Abs(_dockHorizontalPosition - settings.DockHorizontalPosition) > 1e-9;
+        }
+        _dockHorizontalPosition = settings.DockHorizontalPosition;
 
         if (newLayout == LayoutMode.Dock)
         {
             if (_previewDock is not null) ApplyDockAppearance(_previewDock, settings);
             if (_desktopDock?.TryGetTarget(out var dock) == true) ApplyDockAppearance(dock, settings);
+            _runningService?.SetLibrary(_games);
+            ApplyRunningStateToDocks();
         }
         else
         {
@@ -578,12 +631,16 @@ public partial class MainWindow : Window
 
         UpdateAutomaticArtwork();
         if (_library.UsesInstalledLibrary != settings.InstalledLibrary) await _library.RefreshAsync(settings.InstalledLibrary);
-        else if (!_games.SequenceEqual(settings.Project(_library.Snapshot.Games))) ReprojectGames();
         else
         {
-            if (_shelfFavoritesOnly && !_displayedFavorites.SequenceEqual(settings.BoardWidgets.FavoriteIds))
-                RefreshShelfFilter();
-            Library_StateChanged(this, EventArgs.Empty);
+            var projected = settings.Project(_library.Snapshot.Games);
+            if (!_games.SequenceEqual(projected)) ReprojectGames(projected);
+            else
+            {
+                if (_shelfFavoritesOnly && !_displayedFavorites.SequenceEqual(settings.BoardWidgets.FavoriteIds))
+                    RefreshShelfFilter();
+                Library_StateChanged(this, EventArgs.Empty);
+            }
         }
 
         // Retry when the actual host mode differs from the applied mode (e.g. Preview
@@ -601,11 +658,18 @@ public partial class MainWindow : Window
             else if (newLayout == LayoutMode.Dock) PlaceDockPreviewWindow();
             else PlaceShelfPreviewWindow();
         }
+        _runningService?.SetActive(_layoutMode == LayoutMode.Dock && !_closing && _host?.IsSuspended != true);
     }
 
     private static void ApplyDockAppearance(DockView view, UserSettings settings)
     {
+        // Reference modes drive the live Liquid Dock appearance. Persisted legacy style,
+        // background, tray-shadow and bottom-offset values stay untouched in storage and
+        // are still forwarded for compatibility, but no longer control the rendered dock.
         view.IconSize = settings.DockIconSize;
+        view.AnchorMode = settings.DockAnchorMode;
+        view.CoverMode = settings.DockCoverMode;
+        view.HorizontalPosition = settings.DockHorizontalPosition;
         view.TrayStyle = settings.DockStyle;
         view.BackgroundSpec = DockBackgroundSpec.From(settings);
         view.ShadowEnabled = settings.DockShadow;
@@ -700,6 +764,13 @@ public partial class MainWindow : Window
         if (_launcher is null || _library?.IsRefreshing == true) return;
         var current = _games.FirstOrDefault(entry => entry.Id == game.Id);
         if (current is null || _inFlightLaunches.ContainsKey(current.Id)) return;
+        // Confirmed running game: focus its validated window instead of dispatching again.
+        if (!current.IsDemo && _runningService?.TryActivateConfirmed(current.Id) == true)
+        {
+            _launchStatus = $"{current.Title}: focused running window";
+            UpdateStatus();
+            return;
+        }
         var attempt = new LaunchAttempt
         {
             Cts = CancellationTokenSource.CreateLinkedTokenSource(_launchLifetime.Token),
@@ -737,6 +808,11 @@ public partial class MainWindow : Window
                 return;
             }
             if (_launchLifetime.IsCancellationRequested) return;
+            if (result.Outcome == LaunchOutcome.Accepted)
+            {
+                _runningService?.ObserveLaunch(current, result.ProcessEvidence);
+                _ = _runningService?.RefreshAsync();
+            }
             ShowLaunchFeedback(current.Id, result.Outcome switch
             {
                 LaunchOutcome.Accepted => CaseLaunchState.Requested,
@@ -1045,19 +1121,34 @@ public partial class MainWindow : Window
         var favorite = new CheckBox { Content = "Favorites only", IsChecked = _shelfFavoritesOnly, Margin = new Thickness(0, 0, 0, 8) };
         var count = new TextBlock { Margin = new Thickness(0, 0, 0, 8) };
         var syncing = false;
+        var debounce = new DispatcherTimer(DispatcherPriority.Input, Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(120)
+        };
         void Apply()
         {
+            debounce.Stop();
             if (syncing) return;
             syncing = true;
             try { SetShelfFilter(query.Text, (LibraryProviderFilter)(source.SelectedItem ?? LibraryProviderFilter.All), favorite.IsChecked == true); }
             finally { syncing = false; }
         }
-        query.TextChanged += (_, _) => Apply();
+        debounce.Tick += (_, _) => Apply();
+        query.TextChanged += (_, _) =>
+        {
+            if (syncing) return;
+            debounce.Stop();
+            debounce.Start();
+        };
+        query.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) { e.Handled = true; Apply(); }
+        };
         source.SelectionChanged += (_, _) => Apply();
         favorite.Checked += (_, _) => Apply();
         favorite.Unchecked += (_, _) => Apply();
         var clear = new Button { Content = "Clear filters", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
-        clear.Click += (_, _) => ClearShelfFilters();
+        clear.Click += (_, _) => { debounce.Stop(); ClearShelfFilters(); };
         var stack = new StackPanel { Margin = new Thickness(16) };
         stack.Children.Add(new Label { Content = "Search title", Target = query });
         stack.Children.Add(query);
@@ -1081,7 +1172,7 @@ public partial class MainWindow : Window
             finally { syncing = false; }
         }
         ShelfFilterChanged += Sync;
-        panel.Closed += (_, _) => { ShelfFilterChanged -= Sync; _filterPanel = null; };
+        panel.Closed += (_, _) => { debounce.Stop(); ShelfFilterChanged -= Sync; _filterPanel = null; };
         panel.PreviewKeyDown += (_, e) =>
         {
             if (e.Key != Key.Escape || source.IsDropDownOpen) return;
@@ -1093,10 +1184,12 @@ public partial class MainWindow : Window
         return (panel, query, source);
     }
 
-    private void ReprojectGames()
+    private void ReprojectGames() => ReprojectGames(null);
+
+    private void ReprojectGames(IReadOnlyList<GameEntry>? preprojected)
     {
         _displayedSnapshot = null;
-        Library_StateChanged(this, EventArgs.Empty);
+        Library_StateChanged(preprojected);
     }
 
     private void Artwork_Changed(object? sender, ArtworkChangedEventArgs e)
@@ -1107,7 +1200,7 @@ public partial class MainWindow : Window
     private void ApplyArtwork(IReadOnlyDictionary<string, CachedGameArtwork> changes)
     {
         if (_closing) return;
-        Shelf.UpdateArtwork(changes);
+        if (!_previewShelfStale && _layoutMode == LayoutMode.Shelf) Shelf.UpdateArtwork(changes);
         if (_desktopShelf?.TryGetTarget(out var desktopShelf) == true) desktopShelf.UpdateArtwork(changes);
         if (_previewDock is not null) _previewDock.UpdateArtwork(changes);
         if (_desktopDock?.TryGetTarget(out var desktopDock) == true) desktopDock.UpdateArtwork(changes);
@@ -1121,6 +1214,9 @@ public partial class MainWindow : Window
         {
             CanEditGames = _settings?.Loaded.CanSave == true,
             IconSize = Preferences.DockIconSize,
+            AnchorMode = Preferences.DockAnchorMode,
+            CoverMode = Preferences.DockCoverMode,
+            HorizontalPosition = Preferences.DockHorizontalPosition,
             TrayStyle = Preferences.DockStyle,
             BackgroundSpec = DockBackgroundSpec.From(Preferences),
             ShadowEnabled = Preferences.DockShadow,
@@ -1130,12 +1226,21 @@ public partial class MainWindow : Window
             AvailableWidth = workArea.Width
         };
         ConfigureDockView(view);
+        view.SetRunningGames(_runningService?.RunningIds);
         AttachAuroraPresenter(view);
         view.PreferredSizeChanged += (_, _) =>
         {
             if (ReferenceEquals(view, _previewDock) && !_closing) PlaceDockPreviewWindow();
         };
         return view;
+    }
+
+    private void ApplyRunningStateToDocks()
+    {
+        var running = _runningService?.RunningIds;
+        _previewDock?.SetRunningGames(running);
+        if (_desktopDock?.TryGetTarget(out var desktopDock) == true)
+            desktopDock.SetRunningGames(running);
     }
 
     private void ConfigureDockView(DockView view)
@@ -1158,6 +1263,9 @@ public partial class MainWindow : Window
                 {
                     CanEditGames = _settings?.Loaded.CanSave == true,
                     IconSize = Preferences.DockIconSize,
+                    AnchorMode = Preferences.DockAnchorMode,
+                    CoverMode = Preferences.DockCoverMode,
+                    HorizontalPosition = Preferences.DockHorizontalPosition,
                     TrayStyle = Preferences.DockStyle,
                     BackgroundSpec = DockBackgroundSpec.From(Preferences),
                     ShadowEnabled = Preferences.DockShadow,
@@ -1167,13 +1275,14 @@ public partial class MainWindow : Window
                 };
                 view.SetGames(_games, artworkDirectory, _cachedArtwork);
                 ConfigureDockView(view);
+                view.SetRunningGames(_runningService?.RunningIds);
                 AttachAuroraPresenter(view);
                 if (_desktopDock?.TryGetTarget(out var previousDock) == true && !ReferenceEquals(previousDock, view))
                     DisposeAuroraPresenter(previousDock);
                 _desktopDock = new(view);
                 return view;
             })
-            { DockHorizontalPosition = Preferences.DockHorizontalPosition, DockBottomOffset = Preferences.DockStyle == DockStyle.Connected ? 0 : Preferences.DockBottomOffset };
+            { DockHorizontalPosition = Preferences.DockHorizontalPosition, DockBottomOffset = 0 };
             return host;
         }
 

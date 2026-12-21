@@ -8,12 +8,15 @@ namespace GameShelf.App.Launching;
 /// <summary>Waits briefly for a top-level window to start covering a display after dispatch.</summary>
 internal sealed class GameWindowWatcher : IDisposable
 {
+    private static readonly uint CurrentProcessId = (uint)Environment.ProcessId;
     private readonly IReadOnlyDictionary<nint, GameWindowFingerprint> _baseline;
     private readonly Action _visible;
     private readonly Action _timedOut;
     private readonly DispatcherTimer _poll;
     private readonly long _startedAt;
     private readonly TimeSpan _timeout;
+    private IReadOnlyList<DesktopMonitor> _monitors;
+    private long _monitorsRefreshedAt;
     private bool _disposed;
     private bool _started;
 
@@ -24,6 +27,8 @@ internal sealed class GameWindowWatcher : IDisposable
         _visible = visible;
         _timedOut = timedOut;
         _startedAt = Environment.TickCount64;
+        _monitors = DesktopNative.GetMonitors();
+        _monitorsRefreshedAt = _startedAt;
         _poll = new DispatcherTimer(DispatcherPriority.Background, Dispatcher.CurrentDispatcher)
         {
             Interval = TimeSpan.FromMilliseconds(200)
@@ -43,14 +48,20 @@ internal sealed class GameWindowWatcher : IDisposable
     internal void CheckNow()
     {
         if (_disposed || !_started) return;
-        if (Environment.TickCount64 - _startedAt >= _timeout.TotalMilliseconds)
+        var now = Environment.TickCount64;
+        if (now - _startedAt >= _timeout.TotalMilliseconds)
         {
             Stop();
             _timedOut();
             return;
         }
 
-        var monitors = DesktopNative.GetMonitors();
+        if (_monitors.Count == 0 || now - _monitorsRefreshedAt >= 2000)
+        {
+            _monitors = DesktopNative.GetMonitors();
+            _monitorsRefreshedAt = now;
+        }
+        var monitors = _monitors;
         var found = false;
         DesktopNative.EnumWindows((window, _) =>
         {
@@ -88,22 +99,31 @@ internal sealed class GameWindowWatcher : IDisposable
         return baseline;
     }
 
+    private static bool CoversAnyMonitor(Rect bounds, IReadOnlyList<DesktopMonitor> monitors)
+    {
+        for (var i = 0; i < monitors.Count; i++)
+            if (FullscreenActivityMonitor.CoversMonitor(bounds, monitors[i].Bounds))
+                return true;
+        return false;
+    }
+
     private static bool TryGetFullscreenFingerprint(nint window, IReadOnlyList<DesktopMonitor> monitors,
         out GameWindowFingerprint fingerprint)
     {
         fingerprint = default;
         if (!DesktopNative.IsWindowVisible(window) || DesktopNative.IsIconic(window)) return false;
-        DesktopNative.GetWindowThreadProcessId(window, out var process);
         if (DesktopNative.GetAncestor(window, 2) != window) return false;
+        DesktopNative.GetWindowThreadProcessId(window, out var process);
+        if (process == CurrentProcessId) return false;
+        if (!DesktopNative.GetWindowRect(window, out var outer)
+            || !CoversAnyMonitor(outer.ToRect(), monitors)) return false;
         if (DesktopNative.GetCloaked(window, 14, out var cloaked, sizeof(int)) == 0 && cloaked != 0) return false;
-        if (DesktopNative.GetFrameBounds(window, 9, out var frame, Marshal.SizeOf<DesktopNative.NativeRect>()) != 0
-            && !DesktopNative.GetWindowRect(window, out frame)) return false;
-
-        Rect bounds = frame.ToRect();
-        var fullscreen = monitors.Any(monitor => FullscreenActivityMonitor.CoversMonitor(bounds, monitor.Bounds));
-        if (!GameWindowDetection.IsCandidate(fullscreen,
+        var frame = DesktopNative.GetFrameBounds(window, 9, out var dwmFrame, Marshal.SizeOf<DesktopNative.NativeRect>()) == 0
+            ? dwmFrame : outer;
+        if (!CoversAnyMonitor(frame.ToRect(), monitors)) return false;
+        if (!GameWindowDetection.IsCandidate(true,
                 (DesktopNative.GetExStyle(window) & DesktopNative.WsExToolWindow) != 0,
-                process == (uint)Environment.ProcessId, DesktopNative.ClassName(window))) return false;
+                false, DesktopNative.ClassName(window))) return false;
         fingerprint = new GameWindowFingerprint(process, frame.Left, frame.Top,
             Math.Max(0, frame.Right - frame.Left), Math.Max(0, frame.Bottom - frame.Top));
         return true;

@@ -43,8 +43,31 @@ internal static class DockVisibilityAnimationChecks
             .Select(i => new GameEntry($"vis-{i}", $"Visibility {i}", "Fixture", "#384F63"))
             .ToArray();
 
+    private static void CheckSheenSurfaceCoordinates()
+    {
+        var tray = new Grid { Width = 800, Height = 300 };
+        Geometry silhouette = new EllipseGeometry(new Rect(190, 218, 360, 56));
+        var applier = new DockVisibilityTrayApplier(tray, sheenGeometryProvider: () => silhouette);
+        var frame = new DockVisibilityTrayFrame(DockVisibilityFrame.Visible, SheenOpacity: 0.3, SheenOffset: 0.6);
+        applier.Apply(frame, DockStyle.Separate, highContrast: false);
+        var overlay = tray.Children.OfType<Border>().Single();
+        Require(overlay.Margin.Left == 190 && overlay.Margin.Top == 218
+            && overlay.Width == 360 && overlay.Height == 56,
+            "Sheen must cover the offset visible surface rather than its 800x300 stage.");
+        Require(overlay.Clip is { } clip && clip.Bounds.TopLeft == new Point(0, 0)
+            && clip.Bounds.Width == 360 && !clip.FillContains(new Point(0, 0)),
+            "Sheen silhouette must be translated into overlay-local coordinates and retain its shape.");
+        silhouette = new EllipseGeometry(new Rect(220, 210, 300, 64));
+        applier.Apply(frame, DockStyle.Separate, highContrast: false);
+        Require(overlay.Margin.Left == 220 && overlay.Margin.Top == 210 && overlay.Width == 300,
+            "An unchanged animation frame must still follow a changed renderer silhouette.");
+        applier.Restore();
+        Require(tray.Children.Count == 0, "Sheen cleanup must remove the temporary overlay.");
+    }
+
     internal static void Run()
     {
+        CheckSheenSurfaceCoordinates();
         CheckCatalogAndSpec();
         CheckDefinitionContracts();
         CheckNoneAndReverseAppearance();
@@ -1141,8 +1164,7 @@ internal static class DockVisibilityAnimationChecks
                 }
             }
 
-            // Capability invariant: a Transparent tray suppresses decorative sheen while
-            // preserving soft blur when full GPU capability is available.
+            // Legacy background settings must not suppress the current renderer silhouette.
             dock.BackgroundSpec = DockBackgroundSpec.Default with { Kind = DockBackgroundKind.Transparent };
             Layout(dock);
             var transparentBaseline = CaptureDockSnapshot(dock, ids);
@@ -1156,8 +1178,10 @@ internal static class DockVisibilityAnimationChecks
             dock.RequestShowDock(auroraSpec, false);
             dock.VisibilityController.AdvanceForTesting(
                 ScaleTicks(DurationFor(DockVisibilityAnimationKind.AuroraFormation, auroraSpec, dock.TrayStyle), 0.25));
-            Require(((Panel)trayHost).Children.Count == transparentBaseline.TrayHost.Children.Length,
-                "Transparent tray must suppress the decorative sheen overlay.");
+            Require(SystemParameters.HighContrast
+                    ? ((Panel)trayHost).Children.Count == transparentBaseline.TrayHost.Children.Length
+                    : ((Panel)trayHost).Children.OfType<Border>().Any(border => border.Clip is not null),
+                "Liquid surface sheen must use its silhouette independently of hidden legacy background settings.");
             if (SystemParameters.HighContrast)
                 Require(trayHost.Effect is null,
                     "High-contrast transparent tray must omit both tray sheen and blur.");

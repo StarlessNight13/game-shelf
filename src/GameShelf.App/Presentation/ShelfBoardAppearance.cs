@@ -74,13 +74,37 @@ public sealed record ShelfBoardAppearance(double Height, double Width, Brush Bac
     public (Brush Background, Brush Border, Brush Foreground) MenuPalette =>
         ShelfBoardMaterial.MenuPalette(Style, Material ?? Background, Foreground);
 
+    private sealed record CachedBoardImage(string Path, long LastWriteTicks, long Length, ImageSource Image);
+    private static readonly object BoardImageCacheGate = new();
+    private static readonly List<CachedBoardImage> BoardImageCache = [];
+
     /// <summary>Reads and validates a board image (PNG/JPEG, at most 8 MB), decoded at up to 2048 × 512 pixels.</summary>
     public static ImageSource LoadImage(string path)
     {
-        var info = new FileInfo(path);
+        var fullPath = Path.GetFullPath(path);
+        var info = new FileInfo(fullPath);
         if (!info.Exists) throw new FileNotFoundException("The shelf board image is missing.", path);
         if (info.Length is 0 or > ArtworkImage.MaximumBytes) throw new InvalidDataException("Image size is unsupported.");
-        return ArtworkImage.Decode(File.ReadAllBytes(path), 2048, 512);
+        var ticks = info.LastWriteTimeUtc.Ticks;
+        var length = info.Length;
+        lock (BoardImageCacheGate)
+        {
+            for (var i = 0; i < BoardImageCache.Count; i++)
+            {
+                var entry = BoardImageCache[i];
+                if (string.Equals(entry.Path, fullPath, StringComparison.OrdinalIgnoreCase)
+                    && entry.LastWriteTicks == ticks && entry.Length == length)
+                    return entry.Image;
+            }
+        }
+        var decoded = ArtworkImage.Decode(File.ReadAllBytes(fullPath), 2048, 512);
+        lock (BoardImageCacheGate)
+        {
+            BoardImageCache.RemoveAll(entry => string.Equals(entry.Path, fullPath, StringComparison.OrdinalIgnoreCase));
+            if (BoardImageCache.Count >= 4) BoardImageCache.RemoveAt(0);
+            BoardImageCache.Add(new CachedBoardImage(fullPath, ticks, length, decoded));
+        }
+        return decoded;
     }
 
     public static Color? ParseColor(string? value)

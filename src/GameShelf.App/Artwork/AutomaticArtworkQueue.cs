@@ -24,11 +24,29 @@ public sealed class AutomaticArtworkQueue(ArtworkCache cache, ArtworkConnection 
     public event EventHandler<ArtworkChangedEventArgs>? ArtworkChanged;
     public IReadOnlyList<ArtworkJobResult> Results => _results.Values.OrderBy(result => result.Title, StringComparer.OrdinalIgnoreCase).ToArray();
     public bool IsRunning => _pump is { IsCompleted: false };
-    public string Status => _games.Count == 0 ? "No real games in this library. Choose installed games in Library & sources." :
-        $"{(_suspended ? "Paused while the desktop widget is suspended · " : "")}" +
-        $"{(_previewPaused ? "Paused while settings are previewed · " : "")}" +
-        string.Join(" · ", new[] { "Queued", "Fetching", "Completed", "Cached", "Needs review", "Failed", "Cancelled" }
-            .Select(state => $"{_results.Values.Count(result => result.State == state)} {state.ToLowerInvariant()}"));
+    public bool HasQueued => _pending.Count > 0;
+    public string Status => _games.Count == 0 ? "No real games in this library. Choose installed games in Library & sources." : FormatStatus();
+
+    private string FormatStatus()
+    {
+        int queued = 0, fetching = 0, completed = 0, cached = 0, needsReview = 0, failed = 0, cancelled = 0;
+        foreach (var result in _results.Values)
+        {
+            switch (result.State)
+            {
+                case "Queued": queued++; break;
+                case "Fetching": fetching++; break;
+                case "Completed": completed++; break;
+                case "Cached": cached++; break;
+                case "Needs review": needsReview++; break;
+                case "Failed": failed++; break;
+                case "Cancelled": cancelled++; break;
+            }
+        }
+        return $"{(_suspended ? "Paused while the desktop widget is suspended · " : "")}" +
+            $"{(_previewPaused ? "Paused while settings are previewed · " : "")}" +
+            $"{queued} queued · {fetching} fetching · {completed} completed · {cached} cached · {needsReview} needs review · {failed} failed · {cancelled} cancelled";
+    }
 
     public void SetLibrary(IReadOnlyList<GameEntry> games)
     {
@@ -117,11 +135,13 @@ public sealed class AutomaticArtworkQueue(ArtworkCache cache, ArtworkConnection 
             Set(id, "Fetching", "Checking cached artwork…");
             try
             {
-                var saved = await cache.LoadAsync(id, token);
-                if (saved.HasError) { Set(id, "Needs review", "Unreadable cache preserved. Open artwork to repair it."); continue; }
-                if (saved.Cover is not null)
+                var inspection = await cache.InspectAsync(id, token);
+                if (inspection.HasError) { Set(id, "Needs review", "Unreadable cache preserved. Open artwork to repair it."); continue; }
+                if (inspection.HasCover)
                 {
-                    if (await cache.DeriveSpineAsync(id, token)) ArtworkChanged?.Invoke(this, new(id));
+                    if ((!inspection.HasSpine || (inspection.SpineIsDerived && !inspection.SpineMatchesCover))
+                        && await cache.DeriveSpineAsync(id, token))
+                        ArtworkChanged?.Invoke(this, new(id));
                     Set(id, "Cached", "Saved cover and spine retained; no download needed."); continue;
                 }
                 ArtworkGame? match = null;

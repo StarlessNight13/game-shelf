@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.ComponentModel;
@@ -9,6 +10,7 @@ namespace GameShelf.App.Presentation;
 
 public sealed class GameCasePresentation : INotifyPropertyChanged
 {
+    private static readonly ConcurrentDictionary<string, Brush> TintCache = new(StringComparer.OrdinalIgnoreCase);
     private CaseLaunchState _launchState;
     private readonly Lazy<BitmapSource?> _sampleCover, _sampleSpine;
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -29,8 +31,12 @@ public sealed class GameCasePresentation : INotifyPropertyChanged
         Interlocked.Increment(ref ArtworkRefreshDiagnostics.Presentations);
 #endif
         Game = game;
-        Tint = new SolidColorBrush((Color)ColorConverter.ConvertFromString(game.CoverTint));
-        Tint.Freeze();
+        Tint = TintCache.GetOrAdd(game.CoverTint, static hex =>
+        {
+            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+            brush.Freeze();
+            return brush;
+        });
         _sampleCover = new(() => PreviewArtwork.Load(artworkDirectory, game.Id, "cover"));
         _sampleSpine = new(() => PreviewArtwork.Load(artworkDirectory, game.Id, "spine"));
         UpdateArtwork(cachedArtwork);

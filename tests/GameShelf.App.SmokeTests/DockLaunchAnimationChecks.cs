@@ -389,6 +389,7 @@ internal static class DockLaunchAnimationChecks
         var host = dock.LaunchAnimationHost;
         var scene = dock.AuroraScene;
         var root = (Panel)dock.FindName("RootGrid")!;
+        var rootChildCount = root.Children.Count;
         var sceneHost = (FrameworkElement)dock.FindName("DockSceneHost")!;
         var previousOverride = DockAuroraScene.LiquidMorphCapabilityOverrideForTesting;
         try
@@ -425,8 +426,8 @@ internal static class DockLaunchAnimationChecks
             Require(sceneHost.RenderTransform is TransformGroup { Children.Count: 3 }
                 && sceneHost.RenderTransformOrigin == new Point(0.5, 1),
                 "The scene transform must affect the whole dock from a bottom-center origin.");
-            Require(root.Children.OfType<AuroraLiquidOverlay>().Count() == 1,
-                "Liquid Morph must add one bounded liquid overlay; Dissolve must not.");
+            Require(root.Children.Count == rootChildCount,
+                "Liquid Morph must morph the Dock without adding decorative overlays to the root.");
             Require(IsIdentityTransform(Parts(IconFor(dock, ids[1])).Content.RenderTransform)
                 && IconFor(dock, ids[1]).Opacity == 1,
                 "The remaining dock icons must stay stationary during Aurora ignition.");
@@ -440,7 +441,7 @@ internal static class DockLaunchAnimationChecks
             Layout(dock);
             Require(!host.IsActive(ids[0]) && !dock.IsAuroraLaunchActive(ids[0]) && !dock.HasLaunchFeedback(ids[0]),
                 "Aurora fade completion must clear the launch session and feedback state.");
-            Require(fake.Sessions.All(session => session.Disposed) && root.Children.OfType<AuroraLiquidOverlay>().Count() == 0
+            Require(fake.Sessions.All(session => session.Disposed) && root.Children.Count == rootChildCount
                 && scene.AttachedHandleCount == 0 && !scene.IsSceneTransitionActive
                 && (sceneHost.RenderTransform is null || ReferenceEquals(sceneHost.RenderTransform, Transform.Identity))
                 && Math.Abs(sceneHost.Opacity - 1) < 0.0001,
@@ -454,7 +455,7 @@ internal static class DockLaunchAnimationChecks
                 && fake.Requests.Count == 2 && fake.Requests[1].Spec.Kind == DockLaunchAnimationKind.AuroraDissolve
                 && fake.Requests[1].Spec.AuroraColorMode == DockAuroraColorMode.Rgb,
                 "Aurora Dissolve must register independently and share the same ambient presenter.");
-            Require(root.Children.OfType<AuroraLiquidOverlay>().Count() == 0
+            Require(root.Children.Count == rootChildCount
                 && sceneHost.RenderTransform is TransformGroup { Children.Count: 3 },
                 "Dissolve must use the light fade/translation path without Liquid Morph's overlay.");
             // Failure/timeout cancels immediately, restores the dock and clears ambient light.
@@ -474,7 +475,7 @@ internal static class DockLaunchAnimationChecks
             Require(host.ActiveKind(ids[0]) == DockLaunchAnimationKind.AuroraLiquidMorph
                 && scene.LastEffectiveKind == DockLaunchAnimationKind.AuroraDissolve
                 && fake.Requests[^1].Spec.Kind == DockLaunchAnimationKind.AuroraDissolve
-                && root.Children.OfType<AuroraLiquidOverlay>().Count() == 0,
+                && root.Children.Count == rootChildCount,
                 "Unavailable GPU rendering must fall back to Dissolve without changing the saved/active preference kind.");
             dock.ShowLaunchFeedback(ids[0], CaseLaunchState.Cancelled);
             dock.ShowLaunchFeedback(ids[0], CaseLaunchState.None);
@@ -683,6 +684,7 @@ internal static class DockLaunchAnimationChecks
         var host = dock.LaunchAnimationHost;
         var scene = dock.AuroraScene;
         var root = (Panel)dock.FindName("RootGrid")!;
+        var rootChildCount = root.Children.Count;
         var previousOverride = DockAuroraScene.LiquidMorphCapabilityOverrideForTesting;
         var fake = new FakeAmbientPresenter();
         try
@@ -702,7 +704,7 @@ internal static class DockLaunchAnimationChecks
             Require(scene.AttachedHandleCount == 2 && scene.TransitionStartCount == transitionsBefore + 1
                     && fake.Requests.Count == requestsBefore + 1
                     && scene.LastEffectiveKind == DockLaunchAnimationKind.AuroraDissolve
-                    && root.Children.OfType<AuroraLiquidOverlay>().Count() == 0,
+                    && root.Children.Count == rootChildCount,
                 "Mixed Aurora overlap must keep the first kind's scene (Dissolve wins, no second overlay/ambient).");
             // One of two fails: the other keeps the shared light alive; last completion fades.
             dock.ShowLaunchFeedback(ids[1], CaseLaunchState.Failed);
@@ -727,7 +729,7 @@ internal static class DockLaunchAnimationChecks
             Require(scene.AttachedHandleCount == 2 && scene.TransitionStartCount == transitionsBefore + 1
                     && fake.Requests.Count == requestsBefore + 1
                     && scene.LastEffectiveKind == DockLaunchAnimationKind.AuroraLiquidMorph
-                    && root.Children.OfType<AuroraLiquidOverlay>().Count() == 1,
+                    && root.Children.Count == rootChildCount,
                 "Mixed Aurora overlap must keep the first kind's scene (Liquid Morph wins).");
             dock.ShowLaunchFeedback(ids[0], CaseLaunchState.None);
             Require(!host.IsActive(ids[0]) && host.IsActive(ids[1]) && scene.IsSceneTransitionActive
@@ -736,7 +738,7 @@ internal static class DockLaunchAnimationChecks
             dock.ShowLaunchFeedback(ids[1], CaseLaunchState.Failed);
             Require(host.ActiveCount == 0 && !scene.IsSceneTransitionActive && !scene.IsFading
                     && fake.Sessions[^1].Disposed
-                    && root.Children.OfType<AuroraLiquidOverlay>().Count() == 0,
+                    && root.Children.Count == rootChildCount,
                 "Failing the last mixed Aurora launch must restore the dock immediately.");
             dock.ShowLaunchFeedback(ids[1], CaseLaunchState.None);
             AssertClean(dock, [ids[0], ids[1]], "after Liquid-first mixed overlap");
@@ -834,6 +836,7 @@ internal static class DockLaunchAnimationChecks
         var host = dock.LaunchAnimationHost;
         var scene = dock.AuroraScene;
         var root = (Panel)dock.FindName("RootGrid")!;
+        var rootChildCount = root.Children.Count;
         var sceneHost = (FrameworkElement)dock.FindName("DockSceneHost")!;
         var previousOverride = DockAuroraScene.LiquidMorphCapabilityOverrideForTesting;
         var fake = new FakeAmbientPresenter();
@@ -852,7 +855,7 @@ internal static class DockLaunchAnimationChecks
             dock.SetSuspended(true);
             Require(host.ActiveCount == 0 && !scene.IsSceneTransitionActive && !scene.IsFading
                     && !dock.IsAuroraInputBlocked && fake.Sessions[^1].Disposed
-                    && root.Children.OfType<AuroraLiquidOverlay>().Count() == 0
+                    && root.Children.Count == rootChildCount
                     && (sceneHost.RenderTransform is null || ReferenceEquals(sceneHost.RenderTransform, Transform.Identity))
                     && Math.Abs(sceneHost.Opacity - 1) < 0.0001
                     && !dock.HasLaunchFeedback(ids[3]) && dock.FeedbackTimerCount == 0
@@ -870,7 +873,7 @@ internal static class DockLaunchAnimationChecks
             InvokeDockLifecycle(dock, "DockView_Unloaded");
             Require(host.ActiveCount == 0 && !scene.IsSceneTransitionActive && !scene.IsFading
                     && fake.Sessions[^1].Disposed
-                    && root.Children.OfType<AuroraLiquidOverlay>().Count() == 0
+                    && root.Children.Count == rootChildCount
                     && (sceneHost.RenderTransform is null || ReferenceEquals(sceneHost.RenderTransform, Transform.Identity))
                     && Math.Abs(sceneHost.Opacity - 1) < 0.0001
                     && !dock.HasLaunchFeedback(ids[3]) && dock.FeedbackTimerCount == 0,

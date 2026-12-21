@@ -3,12 +3,42 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using GameShelf.App.Presentation;
 
 namespace GameShelf.App.Controls;
 
 public partial class GameCase : Button
 {
+    public static DropShadowEffect SharedDropShadow { get; } = CreateSharedDropShadow();
+
+    private static readonly IEasingFunction EaseOut = CreateEaseOut();
+    private static readonly SolidColorBrush LaunchingBrush = CreateFrozenBrush(0x69, 0xCF, 0xFF);
+    private static readonly SolidColorBrush RequestedBrush = CreateFrozenBrush(0x6C, 0xCB, 0x5F);
+    private static readonly SolidColorBrush FailedBrush = CreateFrozenBrush(0xFF, 0x99, 0xA4);
+    private static readonly SolidColorBrush SuppressedBrush = CreateFrozenBrush(0xF2, 0xC6, 0x6D);
+    private static readonly SolidColorBrush DefaultAccentBrush = CreateFrozenBrush(0xB3, 0xBA, 0xC4);
+
+    private static DropShadowEffect CreateSharedDropShadow()
+    {
+        var effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 10, ShadowDepth = 3, Opacity = 0.32 };
+        effect.Freeze();
+        return effect;
+    }
+
+    private static IEasingFunction CreateEaseOut()
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        ease.Freeze();
+        return ease;
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
     public static readonly DependencyProperty ExpansionProperty = DependencyProperty.Register(
         nameof(Expansion), typeof(double), typeof(GameCase),
         new PropertyMetadata(0.0, OnExpansionChanged));
@@ -133,16 +163,14 @@ public partial class GameCase : Button
         _launchRing.Visibility = _launchPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (!visible) return;
         var pending = LaunchState == CaseLaunchState.Launching;
-        var color = LaunchState switch
+        var accent = LaunchState switch
         {
-            CaseLaunchState.Launching => "#69CFFF",
-            CaseLaunchState.Requested => "#6CCB5F",
-            CaseLaunchState.Failed => "#FF99A4",
-            CaseLaunchState.Suppressed => "#F2C66D",
-            _ => "#B3BAC4"
+            CaseLaunchState.Launching => LaunchingBrush,
+            CaseLaunchState.Requested => RequestedBrush,
+            CaseLaunchState.Failed => FailedBrush,
+            CaseLaunchState.Suppressed => SuppressedBrush,
+            _ => DefaultAccentBrush
         };
-        var accent = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
-        accent.Freeze();
         _launchRing.BorderBrush = _launchSpinner.Stroke = _launchIcon.Foreground = _launchSweep.Background = accent;
         _launchText.Text = status;
         _launchIcon.Text = LaunchState == CaseLaunchState.Requested ? "✓" : LaunchState == CaseLaunchState.Failed ? "×" : "•";
@@ -178,7 +206,7 @@ public partial class GameCase : Button
 
         var animation = new DoubleAnimation(current, target, ShelfMetrics.TransitionDuration)
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            EasingFunction = EaseOut,
             FillBehavior = FillBehavior.HoldEnd
         };
         animation.Completed += (_, _) =>
@@ -210,8 +238,16 @@ public partial class GameCase : Button
 #endif
         var progress = Math.Clamp(Expansion, 0, 1);
         Width = ShelfMetrics.SpineWidth + (ShelfMetrics.CoverWidth - ShelfMetrics.SpineWidth) * progress;
-        if (_coverFace is not null) _coverFace.Opacity = progress;
-        if (_spineFace is not null) _spineFace.Opacity = 1 - progress;
+        if (_coverFace is not null)
+        {
+            _coverFace.Opacity = progress;
+            _coverFace.Visibility = progress > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (_spineFace is not null)
+        {
+            _spineFace.Opacity = 1 - progress;
+            _spineFace.Visibility = progress < 1 ? Visibility.Visible : Visibility.Collapsed;
+        }
         var layer = progress > 0 ? 1 : 0;
         if (_appliedLayer == layer) return;
 

@@ -31,6 +31,8 @@ public sealed class DockLaunchAnimationHost
 
     private readonly Dictionary<string, DockLaunchAnimationEnvironment> _environments = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Active> _active = new(StringComparer.Ordinal);
+    private readonly List<Active> _physicsScratch = [];
+    private readonly List<(string Key, DockLaunchAnimationKind Kind)> _expiredScratch = [];
     private readonly DispatcherTimer _deadlineTimer;
     private readonly Action<string?, bool>? _spotlightDim;
     private readonly DockLaunchSpotlightTracker _spotlightTracker = new();
@@ -206,13 +208,17 @@ public sealed class DockLaunchAnimationHost
     private void SweepDeadlines()
     {
         var now = DateTime.UtcNow;
-        foreach (var pair in _active.Where(pair => now >= pair.Value.DeadlineUtc).ToArray())
+        _expiredScratch.Clear();
+        foreach (var pair in _active)
+            if (now >= pair.Value.DeadlineUtc)
+                _expiredScratch.Add((pair.Key, pair.Value.Spec.Kind));
+        for (var i = 0; i < _expiredScratch.Count; i++)
         {
-            var key = pair.Key;
-            var kind = pair.Value.Spec.Kind;
+            var (key, kind) = _expiredScratch[i];
             Cancel(key);
             SessionTimedOut?.Invoke(key, kind);
         }
+        _expiredScratch.Clear();
     }
 
     /// <summary>Routes one tracker transition to the scene callback exactly once per change.</summary>
@@ -257,8 +263,20 @@ public sealed class DockLaunchAnimationHost
         _lastRenderTime = now;
         if (elapsed <= TimeSpan.Zero || elapsed > TimeSpan.FromMilliseconds(100))
             elapsed = TimeSpan.FromMilliseconds(16);
-        foreach (var active in _active.Values.Where(a => a.Session.IsPhysicsDriven).ToArray())
+        var countBefore = _active.Count;
+        var needsInfraUpdate = false;
+        _physicsScratch.Clear();
+        foreach (var active in _active.Values)
+            if (active.Session.IsPhysicsDriven)
+                _physicsScratch.Add(active);
+        for (var i = 0; i < _physicsScratch.Count; i++)
+        {
+            var active = _physicsScratch[i];
             active.Session.StepPhysics(elapsed); // completion routes back through Cancel
-        UpdateInfrastructure();
+            if (!active.Session.IsPhysicsDriven) needsInfraUpdate = true;
+        }
+        _physicsScratch.Clear();
+        if (needsInfraUpdate || _active.Count != countBefore || _active.Count == 0)
+            UpdateInfrastructure();
     }
 }

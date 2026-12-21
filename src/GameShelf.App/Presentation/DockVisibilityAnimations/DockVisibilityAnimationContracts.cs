@@ -449,6 +449,9 @@ public sealed class DockVisibilitySceneTargets
     /// <summary>Optional predicate returning true when tray specular sheen should be suppressed (e.g. Transparent tray or High Contrast).</summary>
     public Func<bool>? SuppressTraySheenProvider { get; init; }
 
+    /// <summary>Actual surface silhouette in tray-local coordinates; bounds anchor the sheen sweep.</summary>
+    public Func<System.Windows.Media.Geometry?>? TraySheenGeometryProvider { get; init; }
+
     /// <summary>True when running inside the Settings preview illustration.</summary>
     public bool IsPreview { get; init; }
 }

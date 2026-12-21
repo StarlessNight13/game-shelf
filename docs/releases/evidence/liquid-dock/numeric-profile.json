@@ -1,0 +1,60 @@
+{
+  "environment": "Windows 11 10.0.26200, .NET 10.0.12, x64, 16 logical processors; single-host numeric simulation profile only",
+  "harness": "scratch profile harness exercising LiquidDockSimulation; sink=1535724; warmup=10 frames",
+  "note": "Numeric step/snapshot costs in milliseconds and allocated bytes per frame, not WPF rendering, presented-frame pacing or GPU/hardware acceptance.",
+  "scenarios": [
+    {
+      "items": 8,
+      "icon": 20,
+      "steady_ms": {"rest_avg": 0.0293, "hover_avg": 0.0282, "morph_avg": 0.0306, "ripple_avg": 0.0202},
+      "transition_frames": {"hover": 73, "morph": 60, "ripple": 60},
+      "all_settled": true
+    },
+    {
+      "items": 8,
+      "icon": 40,
+      "steady_ms": {"rest_avg": 0.0276, "hover_avg": 0.0436, "morph_avg": 0.0321, "ripple_avg": 0.0281},
+      "steady_p95_ms": {"rest": 0.0305, "hover": 0.0362, "morph": 0.0313, "ripple": 0.0313},
+      "transition_frames": {"hover": 73, "morph": 60, "ripple": 60},
+      "steady_alloc_bytes_per_frame": 6376,
+      "step_alloc_bytes": 0,
+      "all_settled": true
+    },
+    {
+      "items": 8,
+      "icon": 60,
+      "steady_ms": {"rest_avg": 0.0196, "hover_avg": 0.0160, "morph_avg": 0.0167, "ripple_avg": 0.0157},
+      "transition_frames": {"hover": 73, "morph": 60, "ripple": 60},
+      "all_settled": true
+    },
+    {
+      "items": 100,
+      "icon": 40,
+      "steady_ms": {"rest_avg": 0.0537, "hover_avg": 0.0572, "morph_avg": 0.0533, "ripple_avg": 0.0541},
+      "steady_p95_ms": {"rest": 0.0608, "hover": 0.0675, "morph": 0.0584, "ripple": 0.0563},
+      "transition_frames": {"hover": 66, "morph": 76, "ripple": 59},
+      "steady_alloc_bytes_per_frame": 42440,
+      "step_alloc_bytes": 0,
+      "all_settled": true
+    },
+    {
+      "items": 1000,
+      "icon": 40,
+      "steady_ms": {"rest_avg": 0.2343, "hover_avg": 0.2500, "morph_avg": 0.2430, "ripple_avg": 0.1688},
+      "steady_p95_ms": {"rest": 0.2487, "hover": 0.2662, "morph": 0.3212, "ripple": 0.2493},
+      "transition_frames": {"hover": 71, "morph": 86, "ripple": 12},
+      "steady_alloc_bytes_per_frame": 395240,
+      "step_alloc_bytes": 0,
+      "all_settled": true,
+      "finding": "ripple undersampled at 1000 items: only 12 transition frames with active-span step up to 71819.5 DIPs"
+    }
+  ],
+  "ripple_probes": [
+    {"items": 8, "icon": 40, "active_span_dip": 891.5, "initial_max_velocity": 92.228564, "peak_height_deviation": 2.702661, "peak_abs_velocity": 92.228564, "frames": 60, "settled": true},
+    {"items": 8, "icon": 20, "active_span_dip": 445.8, "initial_max_velocity": 46.114282, "peak_height_deviation": 1.351331, "peak_abs_velocity": 46.114282, "frames": 60, "settled": true},
+    {"items": 8, "icon": 60, "active_span_dip": 1337.3, "initial_max_velocity": 138.342845, "peak_height_deviation": 4.053992, "peak_abs_velocity": 138.342845, "frames": 60, "settled": true},
+    {"items": 100, "icon": 40, "active_span_dip": 7469.5, "initial_max_velocity": 89.248104, "peak_height_deviation": 1.517544, "peak_abs_velocity": 89.248104, "frames": 59, "settled": true},
+    {"items": 1000, "icon": 40, "active_span_dip": 71819.5, "initial_max_velocity": 0.024479, "peak_height_deviation": 0.000424, "peak_abs_velocity": 0.024479, "frames": 12, "settled": true}
+  ],
+  "follow_up": "Live large-library path bounds simulation/rendering to the viewport window plus 6 overscan items each side (small libraries simulate the full row). Final offscreen actual-view QA passed with 0 findings, but large-library motion/performance and rebase/disjoint-window wave continuity remain pending actual Windows desktop acceptance; the 1000-item numeric profile was not rerun. Do not treat 1000-item ripple peaks as conservative or numeric costs as 60 fps acceptance."
+}

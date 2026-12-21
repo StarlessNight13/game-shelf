@@ -29,7 +29,8 @@ internal sealed class FullscreenActivityMonitor : IDisposable
         {
             Hook(0x0003, 0x0003); // Foreground transitions, including exclusive-mode Alt+Tab.
             Hook(0x0016, 0x0017); // Minimize start/end.
-            Hook(0x8000, 0x800B); // Top-level create/destroy/show/hide/geometry.
+            Hook(0x8000, 0x8003); // Top-level create/destroy/show/hide.
+            Hook(0x800B, 0x800B); // Top-level geometry changes.
             Hook(0x8017, 0x8018); // Cloak/uncloak, including virtual desktops.
             CheckNow();
         }
@@ -55,6 +56,9 @@ internal sealed class FullscreenActivityMonitor : IDisposable
             if (objectId != 0 || childId != 0 || eventId is not (0x8000 or 0x8001 or 0x8002 or 0x8003 or 0x800B or 0x8017 or 0x8018)) return;
             // Destroyed HWNDs cannot be inspected; one coalesced rescan removes them.
             if (eventId != 0x8001 && DesktopNative.GetAncestor(window, 2) != window) return;
+            if (!IsPaused && eventId == 0x800B
+                && DesktopNative.GetWindowRect(window, out var rect)
+                && !CoversMonitor(rect.ToRect(), _monitor.Bounds)) return;
         }
         if (!_check.IsEnabled) _check.Start();
     }
@@ -68,11 +72,13 @@ internal sealed class FullscreenActivityMonitor : IDisposable
             if (!DesktopNative.IsWindowVisible(window) || DesktopNative.IsIconic(window)
                 || (DesktopNative.GetStyle(window) & DesktopNative.WsChild) != 0) return true;
             DesktopNative.GetWindowThreadProcessId(window, out var process);
-            if (process == _ignoredProcess || DesktopNative.ClassName(window) is
-                "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "#32769") return true;
+            if (process == _ignoredProcess) return true;
+            if (!DesktopNative.GetWindowRect(window, out var outer)
+                || !CoversMonitor(outer.ToRect(), _monitor.Bounds)) return true;
+            if (DesktopNative.IsShellWindowClass(window)) return true;
             if (DesktopNative.GetCloaked(window, 14, out var cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
-            if (DesktopNative.GetFrameBounds(window, 9, out var frame, Marshal.SizeOf<DesktopNative.NativeRect>()) != 0
-                && !DesktopNative.GetWindowRect(window, out frame)) return true;
+            var frame = DesktopNative.GetFrameBounds(window, 9, out var dwmFrame, Marshal.SizeOf<DesktopNative.NativeRect>()) == 0
+                ? dwmFrame : outer;
             if (!CoversMonitor(frame.ToRect(), _monitor.Bounds)) return true;
             paused = true;
             return false;

@@ -46,6 +46,11 @@ public sealed class AuroraAmbientLayer : Grid
     private DockAuroraColorMovement _movement = DockAuroraColorMovement.Flowing;
     private double _localWidth = 1;
     private double _localHeight = 80;
+    private double _arrangedW = double.NaN;
+    private double _arrangedH = double.NaN;
+    private AuroraGlowEdge _arrangedEdge;
+    private double _arrangedOrigin = double.NaN;
+    private int _arrangedLobes = -1;
 
     public AuroraAmbientLayer()
     {
@@ -158,6 +163,15 @@ public sealed class AuroraAmbientLayer : Grid
         if (_disposed) return;
         var w = Math.Max(1, ActualWidth);
         var h = Math.Max(1, ActualHeight);
+        if (_arrangedLobes == _lobes.Count && _arrangedEdge == _edge
+            && Math.Abs(_arrangedW - w) < 0.01 && Math.Abs(_arrangedH - h) < 0.01
+            && Math.Abs(_arrangedOrigin - _originFraction) < 1e-6)
+            return;
+        _arrangedW = w;
+        _arrangedH = h;
+        _arrangedEdge = _edge;
+        _arrangedOrigin = _originFraction;
+        _arrangedLobes = _lobes.Count;
         var side = _edge is AuroraGlowEdge.Left or AuroraGlowEdge.Right;
         _localWidth = side ? h : w;
         _localHeight = side ? w : h;
@@ -384,6 +398,7 @@ public sealed class AuroraAmbientLayer : Grid
     {
         _content.Children.Clear();
         _lobes.Clear();
+        _arrangedLobes = -1;
     }
 
     /// <summary>Permanently releases all clocks/children for a closing overlay or preview.</summary>

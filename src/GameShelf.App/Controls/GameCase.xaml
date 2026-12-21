@@ -1,6 +1,7 @@
 <Button x:Class="GameShelf.App.Controls.GameCase"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:GameShelf.App.Controls"
         Cursor="Hand" Padding="0" BorderThickness="0"
         VerticalAlignment="Bottom" Background="Transparent"
         FocusVisualStyle="{x:Null}"
@@ -11,13 +12,12 @@
   <Button.Template>
     <ControlTemplate TargetType="Button">
       <Grid>
+        <Border x:Name="ShadowBacking" Background="#17191D" CornerRadius="2"
+                IsHitTestVisible="False" Effect="{x:Static controls:GameCase.SharedDropShadow}"/>
         <Border x:Name="Shell" BorderBrush="#B0121418" BorderThickness="1"
                 CornerRadius="2" Background="#17191D">
-          <Border.Effect>
-            <DropShadowEffect Color="Black" BlurRadius="10" ShadowDepth="3" Opacity="0.32"/>
-          </Border.Effect>
           <Grid ClipToBounds="True">
-            <Grid x:Name="CoverFace" Opacity="0">
+            <Grid x:Name="CoverFace" Opacity="0" Visibility="Collapsed">
               <Grid Background="{Binding Tint}">
                 <Grid.Style>
                   <Style TargetType="Grid">

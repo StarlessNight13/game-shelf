@@ -105,7 +105,8 @@ public sealed class DockVisibilityAnimationController : IDisposable
             _trayApplier = new DockVisibilityTrayApplier(
                 trayTarget,
                 targets.TrayCornerRadiusProvider,
-                targets.SuppressTraySheenProvider);
+                targets.SuppressTraySheenProvider,
+                targets.TraySheenGeometryProvider);
         }
         if (targets?.AmbientHost is { } ambientHost)
             _ambientApplier = new DockVisibilityAmbientApplier(ambientHost, targets.AuroraSpecProvider);
