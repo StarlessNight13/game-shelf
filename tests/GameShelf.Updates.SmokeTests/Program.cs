@@ -55,7 +55,7 @@ async Task CheckReleaseSelectionAsync()
 
 async Task CheckDownloadAndHandoffAsync()
 {
-    var payload = Encoding.UTF8.GetBytes("owned inert installer bytes " + UpdateService.RestartCapabilityMarker);
+    var payload = Encoding.UTF8.GetBytes("owned inert installer bytes " + UpdateService.SilentUpdateCapabilityMarker);
     var hash = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
     var handler = new FixtureHandler { Json = ReleaseJson("v1.2.0"), Payload = payload, Checksum = hash };
     using var service = new UpdateService(new HttpClient(handler), Path.Combine(root, "good"), new Version(1, 1, 0));
@@ -72,6 +72,13 @@ async Task CheckDownloadAndHandoffAsync()
     Require(InstallerHandoff.Start(staged, target, starter), "Valid handoff was refused.");
     Require(starter.Calls == 1 && starter.Installer == staged.Path && starter.Target == target.Directory && starter.RestartAfterInstall,
         "Handoff did not dispatch the trusted restart switch and selected directory.");
+    var startInfo = WindowsInstallerProcessStarter.CreateStartInfo(staged.Path, target.Directory, true);
+    Require(startInfo.FileName == staged.Path && startInfo.UseShellExecute
+        && startInfo.ArgumentList.Contains("/VERYSILENT") && startInfo.ArgumentList.Contains("/SUPPRESSMSGBOXES")
+        && startInfo.ArgumentList.Contains("/SP-") && startInfo.ArgumentList.Contains("/NORESTART")
+        && startInfo.ArgumentList.Contains("/RESTARTAPP=1") && startInfo.ArgumentList.Contains("/DIR=" + target.Directory)
+        && startInfo.ArgumentList.Contains("/LOG=" + Path.ChangeExtension(staged.Path, ".install.log")),
+        "The production handoff must hide Setup, prohibit PC reboot, log failures, and request app restart in the exact directory.");
     await File.WriteAllTextAsync(staged.Path, "tampered");
     starter = new RecordingStarter { Result = true };
     Require(!InstallerHandoff.Start(staged, target, starter) && starter.Calls == 0,
@@ -79,15 +86,15 @@ async Task CheckDownloadAndHandoffAsync()
     service.Discard(staged);
     Require(!File.Exists(staged.Path), "Discard did not remove its completed staged installer.");
 
-    var oldPayload = Encoding.UTF8.GetBytes("old installer without updater restart support");
+    var oldPayload = Encoding.UTF8.GetBytes("Game Shelf Setup (Updater Restart Support)");
     var oldHandler = new FixtureHandler { Json = ReleaseJson("v1.3.0"), Payload = oldPayload,
         Checksum = Convert.ToHexString(SHA256.HashData(oldPayload)) };
     using var oldService = new UpdateService(new HttpClient(oldHandler), Path.Combine(root, "old-setup"), new Version(1, 2, 0));
     var oldRelease = (await oldService.CheckAsync())!;
     var oldStaged = await oldService.DownloadAsync(oldRelease);
     starter = new RecordingStarter { Result = true };
-    Require(!oldStaged.SupportsAutomaticRestart && InstallerHandoff.Start(oldStaged, target, starter)
-        && !starter.RestartAfterInstall, "An older installer was incorrectly given the updater restart switch.");
+    Require(!oldStaged.SupportsSilentUpdate && !InstallerHandoff.Start(oldStaged, target, starter)
+        && starter.Calls == 0, "An unsupported installer must not start a visible or non-restarting update.");
 }
 
 async Task CheckCorruptAndOversizedAsync()

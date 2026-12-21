@@ -858,3 +858,14 @@ Validation: XAML XML parsing, control-reference inspection and `git diff --check
 - [ ] Windows restore/Release build; Core, Settings background and App Dock background suites.
 - [ ] Authorized Windows before/after screenshots: width/height, both cover/anchor modes, small/large libraries, scrolling ends, DPI, monitor bounds and hover/animation clearance.
 - [ ] Preview/Save/Cancel, individual/group reset, restart/legacy settings, physical input and desktop host regions after resizing. Hosting background only with verified secondary display.
+
+
+## Silent in-app updates (2026-12-21)
+
+Implemented: **Update and restart** verifies the staged package again, runs Inno Setup with `/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART`, pins the existing installation directory, writes a sibling `*.install.log` and requests app restart after successful installation. The updater-only installer Run entry now executes in silent mode; ordinary installs retain their optional launch checkbox. A new capability marker prevents older restart-only packages (whose Run entry skips silent mode) from being offered for in-app installation; those releases use manual updating. Old app versions retain visible Setup until upgraded. Standard per-user installation/normal-profile restrictions and settings rollback before exit remain. No automatic checks or unattended update schedule added.
+
+Validation: XAML XML parsing, updater/installer capability and restart-flag consistency, changed local documentation links and `git diff --check` passed on Linux. Added inert updater regressions for production silent arguments, exact destination/log/restart settings and rejection of older restart-only installers. No installer or app was launched. .NET SDK, Windows and Inno Setup are unavailable here, so solution restore/Release build, Updates smoke suite, Settings background checks and package verification were not run.
+
+- [ ] Windows restore/Release build; Updates smoke suite and Settings `--background`; compile/package integrity checks using owned artifacts in a disposable account.
+- [ ] Authorized Windows update from a standard per-user install: no wizard/progress, exact install location, one app restart, version updated, settings/artwork/startup/shortcuts preserved, no PC reboot; ordinary manual Setup launch choices unchanged.
+- [ ] Authorized failure/cancellation checks: busy save, unsaved preview rollback, corrupted/replaced stage, unsupported old package, locked files/install failure logs and manual recovery; install failure must not imply successful update. No interactive or clean-machine acceptance claimed.

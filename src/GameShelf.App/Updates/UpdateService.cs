@@ -18,7 +18,7 @@ public sealed class UpdateService : IDisposable
     public static readonly TimeSpan DefaultOperationTimeout = TimeSpan.FromMinutes(10);
     private const int MaximumReleaseJsonBytes = 256 * 1024;
     private const int MaximumChecksumBytes = 1024;
-    internal const string RestartCapabilityMarker = "Game Shelf Setup (Updater Restart Support)";
+    internal const string SilentUpdateCapabilityMarker = "Game Shelf Setup (Updater Restart Support) (Silent Update Support)";
     private static readonly Regex StableTag = new(@"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
@@ -136,9 +136,9 @@ public sealed class UpdateService : IDisposable
             if (total <= 0 || !CryptographicOperations.FixedTimeEquals(
                 Convert.FromHexString(actualHash), Convert.FromHexString(expectedHash)))
                 throw new InvalidDataException("The installer SHA-256 did not match its release checksum.");
-            var supportsRestart = ContainsInstallerMarker(installerPath, RestartCapabilityMarker);
+            var supportsSilentUpdate = ContainsInstallerMarker(installerPath, SilentUpdateCapabilityMarker);
             progress?.Report(1);
-            return new StagedUpdate(release, installerPath, total, actualHash, supportsRestart);
+            return new StagedUpdate(release, installerPath, total, actualHash, supportsSilentUpdate);
         }
         catch
         {

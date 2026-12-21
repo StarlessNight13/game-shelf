@@ -66,7 +66,7 @@ Successful pushes to `main` publish stable [GitHub Releases](https://github.com/
 
 Both bundle the .NET runtime, so no SDK or Desktop Runtime is required to run them. Startup is opt-in and no service is installed. Packages are unsigned; checksums detect corruption but do not authenticate the publisher.
 
-**Settings → General** can explicitly check for a newer stable release. For the standard per-user install using the normal data folder, it can download the installer, verify its SHA-256 sidecar and open Setup; portable and nonstandard installs are upgraded manually. Unsaved Settings previews are discarded before installer handoff.
+**Settings → General** can explicitly check for a newer stable release. For the standard per-user install using the normal data folder, it can download the update, verify its SHA-256 sidecar and offer **Update and restart** to install silently and reopen Game Shelf. This requires a release package declaring silent-update support; older packages must be installed manually. Unsaved settings edits/previews are discarded after confirmation. The updater does not request a PC reboot; portable and nonstandard installs are upgraded manually. Unsaved Settings previews are discarded before installer handoff.
 
 Installer removal preserves settings, artwork and credentials by default. For installation, upgrades, rollback, complete removal and credential cleanup, see [PORTABLE.md](docs/releases/PORTABLE.md).
 

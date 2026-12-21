@@ -89,7 +89,7 @@
             <WrapPanel>
               <Button x:Name="CheckUpdates" Content="Check for updates" Click="CheckUpdates_Click" Margin="0,0,8,8"/>
               <Button x:Name="DownloadUpdate" Content="Download update" Click="DownloadUpdate_Click" IsEnabled="False" Margin="0,0,8,8"/>
-              <Button x:Name="InstallUpdate" Content="Install update" Click="InstallUpdate_Click" IsEnabled="False" Margin="0,0,8,8"/>
+              <Button x:Name="InstallUpdate" Content="Update and restart" Click="InstallUpdate_Click" IsEnabled="False" Margin="0,0,8,8"/>
               <Button x:Name="CancelUpdate" Content="Cancel update" Click="CancelUpdate_Click" IsEnabled="False" Margin="0,0,0,8"/>
               <Button Content="View GitHub releases" Click="ViewReleases_Click" Margin="0,0,0,8"/>
             </WrapPanel>
