@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/GameShelf.App/Updates/*.cs" Link="Updates/%(Filename)%(Extension)" />
+    <None Include="../../packaging/GameShelf.iss" Link="GameShelf.iss" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

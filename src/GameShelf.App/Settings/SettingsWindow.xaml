@@ -445,6 +445,11 @@
             <CheckBox x:Name="Installed" Content="Use installed games"/>
             <TextBlock x:Name="SourcesStatus" TextWrapping="Wrap" Margin="0,0,0,16" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
             <Button x:Name="ResetLibraryOptions" Content="Reset source options" Tag="Library" Click="ResetOptions_Click" HorizontalAlignment="Left" Margin="0,8,0,12" AutomationProperties.Name="Reset source options to defaults"/>
+            <CheckBox x:Name="UsageSorting" Content="Sort games by usage" Checked="UsageSorting_Changed" Unchecked="UsageSorting_Changed"/>
+            <TextBlock Text="Counts successful launch requests through Game Shelf. Most used games start at the selected side or center." TextWrapping="Wrap" Margin="0,0,0,8"/>
+            <ComboBox x:Name="UsageDirection" SelectedIndex="2" IsEnabled="{Binding ElementName=UsageSorting, Path=IsChecked}" SelectionChanged="UsageDirection_Changed" AutomationProperties.Name="Usage sorting direction" Margin="0,0,0,12">
+              <ComboBoxItem Content="Right to left (RTL)"/><ComboBoxItem Content="Left to right (LTR)"/><ComboBoxItem Content="Center out"/>
+            </ComboBox>
             <TextBlock Text="Case order and visibility · uncheck to hide" Margin="0,0,0,8"/>
             <Grid Height="230">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -454,7 +459,7 @@
                 </Style></ListBox.ItemContainerStyle>
                 <ListBox.ItemTemplate><DataTemplate><CheckBox IsChecked="{Binding Visible, Mode=TwoWay}" Content="{Binding Label}" Padding="4" Margin="0"/></DataTemplate></ListBox.ItemTemplate>
               </ListBox>
-              <StackPanel Grid.Column="1" Margin="10,0,0,0"><Button Content="Move up" Click="Up_Click" Margin="0,0,0,8"/><Button Content="Move down" Click="Down_Click"/></StackPanel>
+              <StackPanel x:Name="ManualOrderButtons" Grid.Column="1" Margin="10,0,0,0"><Button Content="Move up" Click="Up_Click" Margin="0,0,0,8"/><Button Content="Move down" Click="Down_Click"/></StackPanel>
             </Grid>
           </StackPanel>
         </settings:SettingsPage>

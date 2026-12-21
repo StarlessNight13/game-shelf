@@ -41,6 +41,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
     $built = Join-Path $stage ([IO.Path]::GetFileName($installer))
     if (!(Test-Path -LiteralPath $built)) { throw 'Compiler did not produce the expected installer.' }
+    # The in-app updater only installs quietly when this marker survives compilation intact.
+    if ((Get-Item -LiteralPath $built).VersionInfo.FileDescription.Trim() -cne 'Game Shelf Setup (Updater Restart Support) (Silent Update)') {
+        throw 'Installer is missing its complete silent-update marker.'
+    }
     $hash = (Get-FileHash -LiteralPath $built -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $([IO.Path]::GetFileName($installer))" | Set-Content -LiteralPath (Join-Path $stage 'installer.sha256') -Encoding ASCII
     Move-Item -LiteralPath $built -Destination $installer

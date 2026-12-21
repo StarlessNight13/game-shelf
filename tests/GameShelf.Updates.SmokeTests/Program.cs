@@ -13,6 +13,7 @@ try
     await CheckCorruptAndOversizedAsync();
     await CheckCancellationAsync();
     CheckInstallTargetDetection();
+    CheckInstallerMarker();
     Console.WriteLine("PASS: stable numeric release selection, pinned assets, bounded streamed checksum download, cancellation, tamper refusal, and default install target detection.");
 }
 finally { Directory.Delete(root, recursive: true); }
@@ -70,9 +71,10 @@ async Task CheckDownloadAndHandoffAsync()
     var target = new InstallTarget(Path.Combine(root, "installed"));
     var starter = new RecordingStarter { Result = true };
     Require(InstallerHandoff.Start(staged, target, starter), "Valid handoff was refused.");
-    Require(starter.Calls == 1 && starter.Installer == staged.Path && starter.Target == target.Directory && starter.RestartAfterInstall,
+    Require(starter.Calls == 1 && starter.Installer == staged.Path && starter.Target == target.Directory
+        && starter.Silent && starter.RestartAfterInstall,
         "Handoff did not dispatch the trusted restart switch and selected directory.");
-    var startInfo = WindowsInstallerProcessStarter.CreateStartInfo(staged.Path, target.Directory, true);
+    var startInfo = WindowsInstallerProcessStarter.CreateStartInfo(staged.Path, target.Directory, silent: true, restartAfterInstall: true);
     Require(startInfo.FileName == staged.Path && startInfo.UseShellExecute
         && startInfo.ArgumentList.Contains("/VERYSILENT") && startInfo.ArgumentList.Contains("/SUPPRESSMSGBOXES")
         && startInfo.ArgumentList.Contains("/SP-") && startInfo.ArgumentList.Contains("/NORESTART")
@@ -93,8 +95,38 @@ async Task CheckDownloadAndHandoffAsync()
     var oldRelease = (await oldService.CheckAsync())!;
     var oldStaged = await oldService.DownloadAsync(oldRelease);
     starter = new RecordingStarter { Result = true };
-    Require(!oldStaged.SupportsSilentUpdate && !InstallerHandoff.Start(oldStaged, target, starter)
-        && starter.Calls == 0, "An unsupported installer must not start a visible or non-restarting update.");
+    Require(!oldStaged.SupportsSilentUpdate && oldStaged.SupportsAutomaticRestart
+        && InstallerHandoff.Start(oldStaged, target, starter)
+        && starter.Calls == 1 && !starter.Silent && starter.RestartAfterInstall,
+        "A restart-only installer must open visibly and request an app restart.");
+    var visible = WindowsInstallerProcessStarter.CreateStartInfo(oldStaged.Path, target.Directory, silent: false, restartAfterInstall: false);
+    Require(!visible.ArgumentList.Any(argument => argument is "/VERYSILENT" or "/SILENT" or "/SUPPRESSMSGBOXES" or "/SP-")
+        && visible.ArgumentList.Contains("/NORESTART") && visible.ArgumentList.Contains("/DIR=" + target.Directory)
+        && !visible.ArgumentList.Contains("/RESTARTAPP=1"),
+        "The visible fallback must show Setup and its messages in the exact install directory.");
+    await File.WriteAllTextAsync(oldStaged.Path, "tampered");
+    starter = new RecordingStarter { Result = true };
+    Require(!InstallerHandoff.Start(oldStaged, target, starter) && starter.Calls == 0,
+        "A tampered visible installer reached the process starter.");
+
+    var plainPayload = Encoding.UTF8.GetBytes("owned inert installer without markers");
+    var plainHandler = new FixtureHandler { Json = ReleaseJson("v1.4.0"), Payload = plainPayload,
+        Checksum = Convert.ToHexString(SHA256.HashData(plainPayload)) };
+    using var plainService = new UpdateService(new HttpClient(plainHandler), Path.Combine(root, "plain-setup"), new Version(1, 3, 0));
+    var plainStaged = await plainService.DownloadAsync((await plainService.CheckAsync())!);
+    starter = new RecordingStarter { Result = true };
+    Require(InstallerHandoff.Start(plainStaged, target, starter) && !starter.Silent && !starter.RestartAfterInstall,
+        "An installer without capability markers must open visibly without a restart request.");
+}
+
+void CheckInstallerMarker()
+{
+    const string key = "VersionInfoDescription=";
+    var description = File.ReadLines(Path.Combine(AppContext.BaseDirectory, "GameShelf.iss"))
+        .Single(line => line.StartsWith(key, StringComparison.Ordinal))[key.Length..];
+    Require(description == UpdateService.SilentUpdateCapabilityMarker
+        && description.Length <= UpdateService.MaximumInstallerMarkerLength,
+        "The packaged silent-update marker must match the updater and fit Inno Setup's 60-character field.");
 }
 
 async Task CheckCorruptAndOversizedAsync()
@@ -250,13 +282,15 @@ sealed class RecordingStarter : IInstallerProcessStarter
     internal int Calls { get; private set; }
     internal string? Installer { get; private set; }
     internal string? Target { get; private set; }
+    internal bool Silent { get; private set; }
     internal bool RestartAfterInstall { get; private set; }
     internal bool Result { get; init; }
-    public bool Start(string installerPath, string targetDirectory, bool restartAfterInstall)
+    public bool Start(string installerPath, string targetDirectory, bool silent, bool restartAfterInstall)
     {
         Calls++;
         Installer = installerPath;
         Target = targetDirectory;
+        Silent = silent;
         RestartAfterInstall = restartAfterInstall;
         return Result;
     }

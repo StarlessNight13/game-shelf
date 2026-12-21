@@ -68,7 +68,7 @@ public partial class SettingsWindow
     {
         CheckUpdates.IsEnabled = !busy;
         DownloadUpdate.IsEnabled = !busy && _availableUpdate is not null && _installTarget is not null;
-        InstallUpdate.IsEnabled = !busy && _stagedUpdate?.SupportsSilentUpdate == true && _installTarget is not null;
+        InstallUpdate.IsEnabled = !busy && _stagedUpdate is not null && _installTarget is not null;
         CancelUpdate.IsEnabled = busy;
     }
 
@@ -114,8 +114,8 @@ public partial class SettingsWindow
             UpdateProgress.Value = 100;
             UpdateStatus.Text = staged.SupportsSilentUpdate
                 ? "Download verified. Update and restart will install quietly and reopen Game Shelf. The update package is unsigned."
-                : "This release does not support silent updates. Download and install it manually from GitHub Releases.";
-            InstallUpdate.Content = "Update and restart";
+                : "Download verified. This release cannot update quietly, so its installer will open for you to finish. The update package is unsigned.";
+            InstallUpdate.Content = staged.SupportsSilentUpdate ? "Update and restart" : "Open installer";
         }
         catch (OperationCanceledException) { if (!_updatesClosed) UpdateStatus.Text = "Download cancelled."; }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -134,12 +134,18 @@ public partial class SettingsWindow
 
     private async void InstallUpdate_Click(object sender, RoutedEventArgs e)
     {
-        if (_saving || _rollingBack || _updateWork is not null || _stagedUpdate?.SupportsSilentUpdate != true || _installTarget is null) return;
+        if (_saving || _rollingBack || _updateWork is not null || _stagedUpdate is null || _installTarget is null) return;
         if (Owner is not MainWindow { CanExitForUpdate: true })
         { UpdateStatus.Text = "Game Shelf is busy saving. Wait for it to finish before installing."; return; }
-        if (!FluentDialog.Show(this, "Game Shelf will close briefly, install the update quietly, and reopen. Unsaved settings edits and previews will be discarded. Save your settings first if you want to keep them. Continue?",
-                "Update Game Shelf", "Update and restart", cancellable: true)) return;
-        if (_saving || _rollingBack || _updatesClosed || _updateWork is not null || _stagedUpdate?.SupportsSilentUpdate != true || _installTarget is null) return;
+        var (action, button) = _stagedUpdate switch
+        {
+            { SupportsSilentUpdate: true } => ("Game Shelf will close briefly, install the update quietly, and reopen.", "Update and restart"),
+            { SupportsAutomaticRestart: true } => ("Game Shelf will close and the installer will open. Game Shelf reopens after Setup finishes.", "Open installer"),
+            _ => ("Game Shelf will close and the installer will open. Start Game Shelf again after Setup finishes.", "Open installer")
+        };
+        if (!FluentDialog.Show(this, action + " Unsaved settings edits and previews will be discarded. Save your settings first if you want to keep them. Continue?",
+                "Update Game Shelf", button, cancellable: true)) return;
+        if (_saving || _rollingBack || _updatesClosed || _updateWork is not null || _stagedUpdate is null || _installTarget is null) return;
         CheckUpdates.IsEnabled = DownloadUpdate.IsEnabled = InstallUpdate.IsEnabled = false;
         if (!await RollbackAsync(ending: false) || _updatesClosed)
         { if (!_updatesClosed) SetUpdateBusy(false); return; }

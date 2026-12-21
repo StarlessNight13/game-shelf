@@ -90,6 +90,7 @@ public partial class ShelfView : UserControl
     public event EventHandler<GameActionRequest>? GameActionRequested;
     public Action<ContextMenu>? PopulateAppActions { get; set; }
     public bool CanEditGames { get; set; }
+    public bool CanReorderGames { get; set; } = true;
     public bool IsFilterActive { get; set; }
     internal bool IsSuspended { get; private set; }
     internal bool IsPointerTracking => _pointerCheck.IsEnabled;
@@ -618,8 +619,8 @@ public partial class ShelfView : UserControl
         Add("Toggle favorite", () => Request(GameAction.ToggleFavorite), CanEditGames);
         menu.Items.Add(new Separator());
         var index = _presentations.TryGetValue(game.Id, out var pres) ? Cases.Items.IndexOf(pres) : -1;
-        Add("Move left", () => Request(GameAction.MoveLeft), CanEditGames && !IsFilterActive && index > 0);
-        Add("Move right", () => Request(GameAction.MoveRight), CanEditGames && !IsFilterActive && index < Cases.Items.Count - 1);
+        Add("Move left", () => Request(GameAction.MoveLeft), CanEditGames && CanReorderGames && !IsFilterActive && index > 0);
+        Add("Move right", () => Request(GameAction.MoveRight), CanEditGames && CanReorderGames && !IsFilterActive && index < Cases.Items.Count - 1);
         menu.Items.Add(new Separator());
         Add("Remove from shelf", () => Request(GameAction.Remove), CanEditGames);
         menu.Items.Add(new Separator());

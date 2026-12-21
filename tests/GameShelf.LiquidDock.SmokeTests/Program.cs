@@ -179,6 +179,57 @@ Throws<ArgumentOutOfRangeException>(() => sim.SetFocus(8), "Out-of-range focus m
 Throws<ArgumentOutOfRangeException>(() => sim.UpdatePointer(double.NaN, 10), "NaN pointer coordinates must be rejected.");
 Throws<ArgumentOutOfRangeException>(() => sim.InjectLaunchRipple(8), "Out-of-range ripple index must be rejected.");
 
+// An open Liquid Bleed cover owns its full expanded width for hover and click.
+foreach (var anchor in new[] { LiquidDockAnchor.EdgeConnected, LiquidDockAnchor.Floating })
+foreach (var count in new[] { 1, 2, 3, 8, 16, 40 })
+{
+    var coverMetrics = responsive with { BleedColumnWidth = 1588.0 / count };
+    var edge = anchor == LiquidDockAnchor.EdgeConnected ? 1.0 : 0.0;
+    LiquidDockRect Cover(int index) => LiquidDockLayout.ComputeAccordion(count, index, 1, edge, coverMetrics).Slots[index].Bounds;
+    bool Covers(int index, double x) => index >= 0
+        && (index == 0 || x >= Cover(index).Left - 1e-6) && (index == count - 1 || x <= Cover(index).Right + 1e-6);
+
+    var sweep = new LiquidDockSimulation(count, coverMetrics, LiquidDockCoverStyle.LiquidBleed, anchor);
+    foreach (var direction in new[] { 1, -1 })
+    {
+        var visited = new HashSet<int>();
+        var previous = -1;
+        for (var step = 0; step <= 1580; step++)
+        {
+            var x = direction > 0 ? 10 + step : 1590 - step;
+            var clicked = sweep.HitTest(x, 250);
+            sweep.UpdatePointer(x, 250);
+            var current = sweep.PrimaryIndex;
+            Require(clicked == current && Covers(current, x), "Hover and click must choose the cover drawn under the pointer.");
+            Require(previous < 0 || current == previous || !Covers(previous, x) || x == Cover(previous).Right,
+                "Hover must not leave a cover while the pointer is still on it.");
+            visited.Add(current);
+            previous = current;
+        }
+        Require(visited.Count == count, "Sweeping the dock must reach every cover in both directions.");
+    }
+    var raised = new LiquidDockSimulation(count, coverMetrics, LiquidDockCoverStyle.LiquidBleed, anchor);
+    raised.SetFocus(count / 2);
+    while (raised.Step(TimeSpan.FromMilliseconds(16))) { }
+    var raisedCover = Cover(count / 2);
+    var raisedTop = raised.Snapshot().Shape.TopPoints
+        .Where(point => point.X >= raisedCover.Left && point.X <= raisedCover.Right).MinBy(point => point.Y);
+    Require(raised.PointerTargetAt(raisedTop.X, raisedTop.Y + 1) == count / 2
+        && raised.HitTest(raisedTop.X, raisedTop.Y + 1) == count / 2,
+        "An open cover must keep hover and click up to its raised top.");
+    Require(new LiquidDockSimulation(count, coverMetrics, LiquidDockCoverStyle.LiquidBleed, anchor)
+        .PointerTargetAt(800, 125) == -1, "The raised reach must not open a resting dock from above.");
+    for (var x = 10; x <= 1590; x += 7)
+    {
+        var entry = new LiquidDockSimulation(count, coverMetrics, LiquidDockCoverStyle.LiquidBleed, anchor);
+        entry.UpdatePointer(x, 250);
+        var first = entry.PrimaryIndex;
+        entry.UpdatePointer(x, 250);
+        Require(Covers(first, x) && entry.PrimaryIndex == first,
+            "Entering the dock must choose a cover that still contains the pointer after it expands.");
+    }
+}
+
 var rippleSim = new LiquidDockSimulation(8);
 var rippleRestShape = rippleSim.Snapshot().Shape;
 rippleSim.InjectLaunchRipple(2);

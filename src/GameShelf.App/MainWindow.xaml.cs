@@ -394,6 +394,10 @@ public partial class MainWindow : Window
         if (_desktopShelf?.TryGetTarget(out var editableShelf) == true) editableShelf.CanEditGames = Shelf.CanEditGames;
         if (_previewDock is not null) _previewDock.CanEditGames = Shelf.CanEditGames;
         if (_desktopDock?.TryGetTarget(out var editableDock) == true) editableDock.CanEditGames = Shelf.CanEditGames;
+        Shelf.CanReorderGames = !Preferences.UsageSortingEnabled;
+        if (_desktopShelf?.TryGetTarget(out var sortingShelf) == true) sortingShelf.CanReorderGames = Shelf.CanReorderGames;
+        if (_previewDock is not null) _previewDock.CanReorderGames = Shelf.CanReorderGames;
+        if (_desktopDock?.TryGetTarget(out var sortingDock) == true) sortingDock.CanReorderGames = Shelf.CanReorderGames;
         if (_library.IsRefreshing) _launchStatus = null;
         if (!ReferenceEquals(_displayedSnapshot, _library.Snapshot))
         {
@@ -833,6 +837,16 @@ public partial class MainWindow : Window
                 StartAuroraWindowWatcher(current.Id, windowBaseline);
             _launchStatus = _inFlightLaunches.Count > 1 ? $"{current.Title}: {result.Message}" : result.Message;
             UpdateStatus();
+            if (accepted && !current.IsDemo && _settings is not null)
+            {
+                try
+                {
+                    await _settings.RecordLaunchAsync(current.Id);
+                    if (Preferences.UsageSortingEnabled) ReprojectGames();
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                { _launchStatus = result.Message + " Usage could not be saved."; }
+            }
             if (result.IsError || result.Outcome == LaunchOutcome.PreviewOnly)
                 FluentDialog.Show(this, result.Message, result.IsError ? "Could not launch game" : "Game Shelf");
         }
@@ -1055,6 +1069,7 @@ public partial class MainWindow : Window
         string? neighborId = null;
         if (request.Action != GameAction.Remove)
         {
+            if (Preferences.UsageSortingEnabled) return;
             if (_layoutMode == LayoutMode.Shelf && ShelfFilterActive) return;
             var visible = _games.Select(game => game.Id).ToList();
             var index = visible.IndexOf(original.Id);
@@ -1219,6 +1234,7 @@ public partial class MainWindow : Window
         var view = new DockView
         {
             CanEditGames = _settings?.Loaded.CanSave == true,
+            CanReorderGames = !Preferences.UsageSortingEnabled,
             DockWidthPercent = Preferences.DockWidthPercent,
             DockHeight = Preferences.DockHeight,
             DockCornerRadius = Preferences.DockCornerRadius,
@@ -1270,6 +1286,7 @@ public partial class MainWindow : Window
                 var view = new DockView
                 {
                     CanEditGames = _settings?.Loaded.CanSave == true,
+            CanReorderGames = !Preferences.UsageSortingEnabled,
                     DockWidthPercent = Preferences.DockWidthPercent,
                     DockHeight = Preferences.DockHeight,
                     DockCornerRadius = Preferences.DockCornerRadius,
@@ -1298,7 +1315,7 @@ public partial class MainWindow : Window
 
         var shelfHost = new WindowsDesktopHost(() =>
         {
-            var view = new ShelfView { CanEditGames = _settings?.Loaded.CanSave == true, ItemScale = Preferences.ShelfItemScale };
+            var view = new ShelfView { CanReorderGames = !Preferences.UsageSortingEnabled, CanEditGames = _settings?.Loaded.CanSave == true, ItemScale = Preferences.ShelfItemScale };
             view.ClearFiltersRequested += (_, _) => ClearShelfFilters();
             ApplyShelfFilter(view, CalculateShelfFilter(), artworkDirectory);
             view.CaseInvoked += Shelf_CaseInvoked;

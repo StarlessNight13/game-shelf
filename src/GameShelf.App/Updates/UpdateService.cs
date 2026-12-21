@@ -18,7 +18,10 @@ public sealed class UpdateService : IDisposable
     public static readonly TimeSpan DefaultOperationTimeout = TimeSpan.FromMinutes(10);
     private const int MaximumReleaseJsonBytes = 256 * 1024;
     private const int MaximumChecksumBytes = 1024;
-    internal const string SilentUpdateCapabilityMarker = "Game Shelf Setup (Updater Restart Support) (Silent Update Support)";
+    // Inno Setup truncates VersionInfoDescription to 60 characters, so every marker must fit within that field.
+    internal const int MaximumInstallerMarkerLength = 60;
+    internal const string RestartCapabilityMarker = "Game Shelf Setup (Updater Restart Support)";
+    internal const string SilentUpdateCapabilityMarker = RestartCapabilityMarker + " (Silent Update)";
     private static readonly Regex StableTag = new(@"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
@@ -137,8 +140,9 @@ public sealed class UpdateService : IDisposable
                 Convert.FromHexString(actualHash), Convert.FromHexString(expectedHash)))
                 throw new InvalidDataException("The installer SHA-256 did not match its release checksum.");
             var supportsSilentUpdate = ContainsInstallerMarker(installerPath, SilentUpdateCapabilityMarker);
+            var supportsRestart = supportsSilentUpdate || ContainsInstallerMarker(installerPath, RestartCapabilityMarker);
             progress?.Report(1);
-            return new StagedUpdate(release, installerPath, total, actualHash, supportsSilentUpdate);
+            return new StagedUpdate(release, installerPath, total, actualHash, supportsSilentUpdate, supportsRestart);
         }
         catch
         {

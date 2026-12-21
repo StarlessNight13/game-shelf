@@ -26,6 +26,33 @@ catch (OperationCanceledException)
     // Expected behavior.
 }
 
+// Usage ordering: all directions, stable ranking, hidden entries and manual restoration.
+var usageGames = games.Take(4).ToArray();
+var usageSettings = new UserSettings
+{
+    GameLaunchCounts = usageGames.Select((game, index) => (game.Id, Count: 4L - index))
+        .ToDictionary(item => item.Id, item => item.Count)
+};
+Require(usageSettings.UsageSortingEnabled && usageSettings.UsageSortDirection == UsageSortDirection.CenterOut,
+    "Usage sorting must default on, center out.");
+foreach (var (direction, expected) in new[]
+{
+    (UsageSortDirection.LeftToRight, new[] { 0, 1, 2, 3 }),
+    (UsageSortDirection.RightToLeft, new[] { 3, 2, 1, 0 }),
+    (UsageSortDirection.CenterOut, new[] { 2, 0, 1, 3 })
+})
+    Require((usageSettings with { UsageSortDirection = direction }).Project(usageGames)
+        .Select(game => game.Id).SequenceEqual(expected.Select(index => usageGames[index].Id)), "Usage direction mismatch.");
+Require((usageSettings with { HiddenGames = [usageGames[0].Id] }).Project(usageGames)
+    .Select(game => game.Id).SequenceEqual(new[] { usageGames[2].Id, usageGames[1].Id, usageGames[3].Id }),
+    "Hidden games must not consume center-out slots.");
+Require((usageSettings with { UsageSortingEnabled = false, GameOrder = usageGames.Reverse().Select(game => game.Id).ToArray() })
+    .Project(usageGames).Select(game => game.Id).SequenceEqual(usageGames.Reverse().Select(game => game.Id)),
+    "Turning usage sorting off must restore manual order.");
+var usageRoundTrip = System.Text.Json.JsonSerializer.Deserialize<UserSettings>(System.Text.Json.JsonSerializer.Serialize(usageSettings))!;
+usageRoundTrip.Validate();
+Require(usageRoundTrip.GameLaunchCounts.SequenceEqual(usageSettings.GameLaunchCounts), "Usage counts must round trip.");
+
 // Layout-mode preference contract.
 var defaults = new UserSettings();
 Require(defaults.BubbleAppearance == BubbleAppearance.Circle, "Default bubble appearance must be Circle.");

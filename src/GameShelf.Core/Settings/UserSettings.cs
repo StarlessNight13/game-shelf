@@ -147,6 +147,9 @@ public sealed record UserSettings
     /// <summary>When true, Dock visibility animations are suppressed if Windows reduced motion is enabled.</summary>
     public bool DockRespectReducedMotion { get; init; } = true;
     public bool LaunchAtLogon { get; init; }
+    public bool UsageSortingEnabled { get; init; } = true;
+    public UsageSortDirection UsageSortDirection { get; init; } = UsageSortDirection.CenterOut;
+    public Dictionary<string, long> GameLaunchCounts { get; init; } = new(StringComparer.Ordinal);
     public string[] GameOrder { get; init; } = [];
     public string[] HiddenGames { get; init; } = [];
     public Dictionary<string, GameMetadata> Metadata { get; init; } = new(StringComparer.Ordinal);
@@ -155,7 +158,7 @@ public sealed record UserSettings
 
     public void Validate()
     {
-        if (!Enum.IsDefined(DockStyle) || !Enum.IsDefined(DockAnchorMode) || !Enum.IsDefined(DockCoverMode)
+        if (!Enum.IsDefined(UsageSortDirection) || !Enum.IsDefined(DockStyle) || !Enum.IsDefined(DockAnchorMode) || !Enum.IsDefined(DockCoverMode)
             || Version != 1 || !Enum.IsDefined(Layout) || !Enum.IsDefined(BubbleAppearance)
             || !double.IsFinite(HorizontalPosition) || HorizontalPosition is < 0 or > 1
             || !double.IsFinite(BottomOffset) || BottomOffset is < 0 or > 200
@@ -200,6 +203,10 @@ public sealed record UserSettings
             || BoardImagePath is not null && (BoardImagePath.Length is 0 or > MaximumBoardImagePathLength
                 || BoardImagePath.Any(char.IsControl) || !Path.IsPathFullyQualified(BoardImagePath)))
             throw new InvalidDataException("Unsupported shelf board values.");
+        if (GameLaunchCounts is null || GameLaunchCounts.Count > 10000
+            || GameLaunchCounts.Any(p => string.IsNullOrWhiteSpace(p.Key) || p.Key.Length > 256
+                || p.Key.Any(char.IsControl) || p.Value < 0))
+            throw new InvalidDataException("Invalid game usage counts.");
         foreach (var ids in new[] { GameOrder, HiddenGames })
             if (ids is null || ids.Length > 10000 || ids.Any(id => string.IsNullOrWhiteSpace(id)
                 || id.Length > 256 || id.Any(char.IsControl)) || ids.Distinct(StringComparer.Ordinal).Count() != ids.Length)
@@ -234,7 +241,23 @@ public sealed record UserSettings
         var positions = GameOrder.Select((id, index) => (id, index)).ToDictionary(item => item.id, item => item.index, StringComparer.Ordinal);
         var hidden = HiddenGames.ToHashSet(StringComparer.Ordinal);
         // Stable ordering preserves the catalog order for newly discovered entries.
-        return games.Where(game => !hidden.Contains(game.Id))
+        var ordered = games.Where(game => !hidden.Contains(game.Id))
             .OrderBy(game => positions.GetValueOrDefault(game.Id, int.MaxValue)).Select(ApplyMetadata).ToArray();
+        if (!UsageSortingEnabled) return ordered;
+        var ranked = ordered.OrderByDescending(game => GameLaunchCounts.GetValueOrDefault(game.Id)).ToArray();
+        var result = new GameEntry[ranked.Length];
+        for (var rank = 0; rank < ranked.Length; rank++)
+        {
+            var index = UsageSortDirection switch
+            {
+                UsageSortDirection.LeftToRight => rank,
+                UsageSortDirection.RightToLeft => ranked.Length - 1 - rank,
+                // For even counts the left middle slot wins; alternate right, left, right.
+                _ => rank % 2 == 0 ? (ranked.Length - 1) / 2 - rank / 2
+                    : (ranked.Length - 1) / 2 + (rank + 1) / 2
+            };
+            result[index] = ranked[rank];
+        }
+        return result;
     }
 }

@@ -77,9 +77,10 @@ public sealed record LiquidDockSnapshot(
     IReadOnlyList<LiquidDockItemSnapshot> Items);
 
 /// <summary>
-/// Pure accordion and hit-testing math plus the stateful Liquid Dock simulation. Input target
-/// selection always uses the stable, non-hover layout for the selected style/anchor, never the
-/// animated positions, so pointer and keyboard targets cannot oscillate with spring motion.
+/// Pure accordion and hit-testing math plus the stateful Liquid Dock simulation. Circles select
+/// from the stable, non-hover layout. Liquid Bleed selects from the settled expanded layout so the
+/// open cover owns its full width. Neither uses animated positions, so targets cannot oscillate
+/// with spring motion.
 /// </summary>
 public static class LiquidDockLayout
 {
@@ -245,14 +246,76 @@ public static class LiquidDockLayout
         return best;
     }
 
-    /// <summary>Vertical pointer-entry test using the stable target style/anchor and rest width.</summary>
+    /// <summary>
+    /// Liquid Bleed cover under the pointer. The current cover keeps the pointer across its whole
+    /// expanded width; leaving it moves to the nearest cover whose own expanded width contains the
+    /// pointer, so the choice stays put once the row settles. End covers include the dock flanks.
+    /// </summary>
+    public static int SelectBleedCover(
+        double stageX,
+        int currentPrimary,
+        LiquidDockAccordionLayout stableLayout,
+        LiquidDockAnchor anchor,
+        LiquidDockMetrics metrics)
+    {
+        ArgumentNullException.ThrowIfNull(stableLayout);
+        ArgumentNullException.ThrowIfNull(metrics);
+        metrics.Validate();
+        ValidateAnchor(anchor);
+        if (!double.IsFinite(stageX))
+            throw new ArgumentOutOfRangeException(nameof(stageX), stageX, "Pointer stage X must be finite.");
+
+        var count = stableLayout.Count;
+        var edge = anchor == LiquidDockAnchor.EdgeConnected ? 1.0 : 0.0;
+        var activeHalf = LiquidDockGeometry.ActiveHalfWidth(stableLayout.TotalWidth * 0.5, 1, edge, metrics);
+        if (count == 0 || Math.Abs(stageX - metrics.CenterX) > activeHalf) return -1;
+
+        var index = currentPrimary;
+        if (index < 0 || index >= count)
+        {
+            index = 0;
+            while (index < count - 1 && stageX >= stableLayout.Slots[index].Bounds.Right) index++;
+        }
+
+        // Walk one way only: neighbouring expanded covers overlap, so this ends at the first match.
+        var direction = 0;
+        while (true)
+        {
+            var (left, right) = ExpandedCoverBounds(index, count, edge, metrics);
+            var next = stageX < left ? -1 : stageX >= right ? 1 : 0;
+            if (next == 0 || next == -direction || index + next < 0 || index + next >= count) return index;
+            direction = next;
+            index += next;
+        }
+    }
+
+    private static (double Left, double Right) ExpandedCoverBounds(int primary, int count, double edge, LiquidDockMetrics metrics)
+    {
+        var total = 0.0;
+        var left = 0.0;
+        var right = 0.0;
+        for (var i = 0; i < count; i++)
+        {
+            if (i == primary) left = total;
+            total += ColumnWidthUnchecked(i, primary, 1, edge, metrics, count);
+            if (i == primary) right = total;
+        }
+        var origin = metrics.CenterX - total * 0.5;
+        return (origin + left, origin + right);
+    }
+
+    /// <summary>
+    /// Vertical pointer-entry test using the stable target style/anchor and rest width.
+    /// <paramref name="headroom"/> (reference DIPs) overrides the default reach above the resting dock.
+    /// </summary>
     public static bool IsPointerInDock(
         double stageX,
         double stageY,
         LiquidDockAccordionLayout stableLayout,
         LiquidDockCoverStyle coverStyle,
         LiquidDockAnchor anchor,
-        LiquidDockMetrics metrics)
+        LiquidDockMetrics metrics,
+        double headroom = PointerRegionHeadroom)
     {
         ArgumentNullException.ThrowIfNull(stableLayout);
         ArgumentNullException.ThrowIfNull(metrics);
@@ -272,7 +335,7 @@ public static class LiquidDockLayout
             LiquidDockGeometry.FloatingDockHeight * scale,
             LiquidDockGeometry.EdgeHeightCircles * scale,
             edge);
-        return stageY >= topY - PointerRegionHeadroom * scale
+        return stageY >= topY - headroom * scale
             && stageY <= metrics.StageHeight + PointerRegionBottomSlop * scale
             && stageX >= metrics.CenterX - activeHalf - PointerRegionSideSlop * scale
             && stageX <= metrics.CenterX + activeHalf + PointerRegionSideSlop * scale;
@@ -296,14 +359,7 @@ public static class LiquidDockLayout
             throw new ArgumentOutOfRangeException(nameof(stageX), "Hit-test coordinates must be finite.");
 
         var scale = metrics.Scale;
-        var edge = anchor == LiquidDockAnchor.EdgeConnected ? 1.0 : 0.0;
-        var bottomY = metrics.StageHeight - LiquidDockGeometry.FloatingClearance * scale * (1 - edge);
-        var topY = bottomY - LiquidDockPhysics.Lerp(
-            LiquidDockGeometry.FloatingDockHeight * scale,
-            LiquidDockGeometry.EdgeHeightCircles * scale,
-            edge);
-        if (stageY < topY - PointerRegionHeadroom * scale || stageY > metrics.StageHeight)
-            return -1;
+        if (!IsInClickRows(stageY, anchor, metrics)) return -1;
 
         var best = -1;
         var bestDistance = double.PositiveInfinity;
@@ -318,6 +374,19 @@ public static class LiquidDockLayout
             }
         }
         return best;
+    }
+
+    internal static bool IsInClickRows(double stageY, LiquidDockAnchor anchor, LiquidDockMetrics metrics,
+        double headroom = PointerRegionHeadroom)
+    {
+        var scale = metrics.Scale;
+        var edge = anchor == LiquidDockAnchor.EdgeConnected ? 1.0 : 0.0;
+        var bottomY = metrics.StageHeight - LiquidDockGeometry.FloatingClearance * scale * (1 - edge);
+        var topY = bottomY - LiquidDockPhysics.Lerp(
+            LiquidDockGeometry.FloatingDockHeight * scale,
+            LiquidDockGeometry.EdgeHeightCircles * scale,
+            edge);
+        return stageY >= topY - headroom * scale && stageY <= metrics.StageHeight;
     }
 
     internal static void ValidateStyle(LiquidDockCoverStyle coverStyle)
@@ -581,7 +650,8 @@ public sealed class LiquidDockSimulation
             _stableLayout,
             _coverStyle,
             _anchor,
-            _metrics);
+            _metrics,
+            PointerHeadroom);
         _pointerActive = inside;
         if (inside) _focusedIndex = -1;
         ResolvePrimaryFromInput();
@@ -664,17 +734,33 @@ public sealed class LiquidDockSimulation
     public int ActivateFocused() =>
         _focusedIndex >= 0 && _focusedIndex < _count ? _focusedIndex : -1;
 
-    /// <summary>Stable click hit test for the selected style/anchor, returning an item index or -1.</summary>
-    public int HitTest(double stageX, double stageY) =>
-        LiquidDockLayout.HitTest(stageX, stageY, _stableLayout, _coverStyle, _anchor, _metrics);
+    /// <summary>Click hit test matching the hover target, returning an item index or -1.</summary>
+    public int HitTest(double stageX, double stageY)
+    {
+        if (_coverStyle != LiquidDockCoverStyle.LiquidBleed)
+            return LiquidDockLayout.HitTest(stageX, stageY, _stableLayout, _coverStyle, _anchor, _metrics);
+        if (!double.IsFinite(stageY))
+            throw new ArgumentOutOfRangeException(nameof(stageY), stageY, "Hit-test coordinates must be finite.");
+        var index = SelectPointerTarget(stageX);
+        return LiquidDockLayout.IsInClickRows(stageY, _anchor, _metrics, PointerHeadroom) ? index : -1;
+    }
 
     /// <summary>Non-mutating pointer target at the supplied coordinates, or -1 outside the dock.</summary>
     public int PointerTargetAt(double stageX, double stageY)
     {
-        if (!LiquidDockLayout.IsPointerInDock(stageX, stageY, _stableLayout, _coverStyle, _anchor, _metrics))
+        if (!LiquidDockLayout.IsPointerInDock(stageX, stageY, _stableLayout, _coverStyle, _anchor, _metrics, PointerHeadroom))
             return -1;
-        return LiquidDockLayout.SelectPointerTarget(stageX, _stableLayout, _metrics);
+        return SelectPointerTarget(stageX);
     }
+
+    // An open Bleed cover rises above the resting dock and keeps the pointer up to its raised top.
+    private double PointerHeadroom => _coverStyle == LiquidDockCoverStyle.LiquidBleed && _primaryIndex >= 0
+        ? Math.Max(LiquidDockLayout.PointerRegionHeadroom, LiquidDockGeometry.PeakHeight(1, _metrics) / _metrics.Scale)
+        : LiquidDockLayout.PointerRegionHeadroom;
+
+    private int SelectPointerTarget(double stageX) => _coverStyle == LiquidDockCoverStyle.LiquidBleed
+        ? LiquidDockLayout.SelectBleedCover(stageX, _primaryIndex, _stableLayout, _anchor, _metrics)
+        : LiquidDockLayout.SelectPointerTarget(stageX, _stableLayout, _metrics);
 
     public void InjectLaunchRipple(int index)
     {
@@ -918,7 +1004,7 @@ public sealed class LiquidDockSimulation
     {
         if (_pointerActive)
         {
-            _primaryIndex = LiquidDockLayout.SelectPointerTarget(_pointerX, _stableLayout, _metrics);
+            _primaryIndex = SelectPointerTarget(_pointerX);
         }
         else
         {

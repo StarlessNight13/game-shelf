@@ -28,7 +28,8 @@ OutputDir=..\artifacts\packages
 OutputBaseFilename=GameShelf-{#AppVersion}-win-x64-Setup
 VersionInfoVersion={#NumericVersion}
 VersionInfoTextVersion={#AppVersion}
-VersionInfoDescription=Game Shelf Setup (Updater Restart Support) (Silent Update Support)
+; The updater reads this marker. Inno Setup truncates it beyond 60 characters.
+VersionInfoDescription=Game Shelf Setup (Updater Restart Support) (Silent Update)
 SetupIconFile=..\GameShelf-icon.ico
 UninstallDisplayIcon={app}\GameShelf.App.exe
 CloseApplications=yes

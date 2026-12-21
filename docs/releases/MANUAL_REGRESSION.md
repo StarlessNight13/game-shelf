@@ -875,6 +875,25 @@ Validation: XAML XML parsing, updater/installer capability and restart-flag cons
 - [ ] Authorized failure/cancellation checks: busy save, unsaved preview rollback, corrupted/replaced stage, unsupported old package, locked files/install failure logs and manual recovery; install failure must not imply successful update. No interactive or clean-machine acceptance claimed.
 
 
+## Visible installer fallback and silent marker fix (2026-12-21)
+
+Fixed: Inno Setup truncates `VersionInfoDescription` to 60 characters, so the original 66-character silent marker was cut off in the published v1.0.18/v1.0.19 installers and never recognized. The marker now fits, the Updates suite checks it against `packaging/GameShelf.iss`, and `Publish-Installer.ps1` rejects a built installer without the complete marker. Installed v1.0.18/v1.0.19 look for the uncut marker and need one manual installer run.
+
+Implemented: a verified package without silent support is no longer refused. **Open installer** confirms, closes Game Shelf and opens the visible Setup wizard with the existing directory; restart is requested when the package supports it. This supersedes the manual-only behavior described above.
+
+Validation: Release solution build (cross-targeted from Linux, 0 warnings), Updates smoke suite on Linux and Windows, and Settings `--background` on Windows passed. The truncated marker was confirmed in the published v1.0.18/v1.0.19 installers. Settings dialogs, Inno compilation and real installer runs were not exercised.
+
+- [ ] Authorized Windows check: a package without silent support opens the wizard in the existing folder, and cancelling Setup leaves the installed version usable.
+- [ ] A newly published installer passes the marker check and updates quietly from an installed build containing this fix.
+
+## Liquid Bleed cover hit area (2026-12-21)
+
+Fixed: hover and click used the narrow resting columns while the open Liquid Bleed cover is drawn about 2.8 times wider than distant covers, so its edges selected a neighbouring game. An open cover now keeps hover and click across its full expanded width and up to its raised top; leaving it selects the next cover containing the pointer. The open cover is carried over when a large library rebuilds its visible window. Circles are unchanged.
+
+Validation (this change on top of `2f47e47`, isolated from other uncommitted work): Release solution build with 0 warnings, Liquid Dock and Dock numeric suites passed, with new sweep, entry, click and raised-edge checks. App `--background --dock-only` on Windows stops at two assertions that also fail on the unmodified commit: the first-item hit test uses a Y coordinate below the 224-DIP view, and the Circles + Floating clearance check. With those bypassed in a scratch copy, the remaining checks passed and results matched the unmodified commit. No physical pointer input was exercised.
+
+- [ ] Authorized Windows pointer check: slow and fast sweeps both ways, first/last cover, raised top edge, click/right-click at cover edges, scrolled large library, both anchors.
+
 ## Screen-relative Dock and responsive Liquid Bleed (2026-12-21)
 
 Implemented: 25–100% work-area width, default 100%, replacing absolute width; height remains independent. Liquid Bleed distributes width across covers, with a scaled 30-DIP minimum for large-library scrolling. Hover preserves the row width while expanding the primary cover and shrinking distant covers, including first/last items; stronger Bleed wave and raised edge-connected end profile improve available click area. Circles retain ordinary spacing. Floating radius slider/reset (0–60 DIP, default 20, scaled and capped at half visible height) updates the actual contour. Saved percentage/radius flow through Preview/Save/Cancel and live appearance application. Legacy absolute width remains stored but is superseded; Shelf is unchanged.
@@ -884,3 +903,14 @@ Validation: XAML XML parsing, control/type-reference inspection, changed documen
 - [ ] Windows restore/Release build; Core and Liquid Dock smoke suites, Settings `--background`, App `--background --dock-only`.
 - [ ] Authorized before/after actual Windows screenshots: screen-relative sizing, Bleed fill, Circle spacing, radius endpoints, both anchors, first/middle/last hover, few/many games, animation clearance and no crop at 100%/mixed DPI.
 - [ ] Authorized pointer/keyboard, native host hit regions, menus and launch feedback; hover stability during compression, scrolling boundaries, Preview/Save/Cancel/reset/restart and monitor/work-area changes. Hosting background only with a verified secondary display.
+
+
+## Usage sorting (2026-12-21)
+
+Implemented default-on usage sorting shared by Shelf and Dock, with RTL, LTR and Center out (default). Counts reflect accepted non-demo launch requests through Game Shelf, not play duration or external launches. Counts persist even with sorting off and survive Settings Cancel without committing draft preferences. Manual ordering controls and action dispatch are disabled while enabled; disabling restores manual ordering. Added Core direction/hidden/manual-restoration/persistence contracts.
+
+Validation: source review, XAML XML parsing and `git diff --check` on Linux. Windows/.NET SDK unavailable; no build or smoke suites run. No interactive desktop tests or captures performed.
+
+- [ ] Windows restore/Release build; Core and Launching smoke suites, Settings and App background suites for affected consumers.
+- [ ] Authorized desktop before/after screenshots and interaction: all directions with odd/even libraries, ties, hidden games, menu and Settings movement disabled, Preview/Save/Cancel/reset/restart, launch feedback/animations during reorder.
+- [ ] Owned launch fixture: accepted increments once; failed/suppressed/cancelled/demo attempts do not; concurrent launches and launches during Settings preview preserve counts and draft rollback. Real-game acceptance pending.

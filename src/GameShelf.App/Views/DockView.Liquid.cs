@@ -310,7 +310,12 @@ public sealed partial class DockView
                 && double.IsFinite(previousPointerX) && double.IsFinite(previousPointerY))
             {
                 var viewportX = previousPointerX + previousShiftX;
+                // Carry the open cover over so the pointer keeps it across its expanded width.
+                var primaryLocal = previousSimulation.PrimaryIndex + previousStart - _windowStart;
+                if (previousSimulation.PrimaryIndex >= 0 && primaryLocal >= 0 && primaryLocal < _windowCount)
+                    _simulation.SetFocus(primaryLocal);
                 _simulation.UpdatePointer(viewportX - newShiftX, previousPointerY);
+                if (!_simulation.PointerActive) _simulation.ClearFocus();
             }
             else
             {

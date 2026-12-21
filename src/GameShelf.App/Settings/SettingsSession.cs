@@ -81,6 +81,24 @@ public sealed class SettingsSession(JsonSettingsStore store, ILogonStartup start
         finally { _gate.Release(); }
     }
 
+    public async Task RecordLaunchAsync(string gameId)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            if (!Loaded.CanSave) return;
+            var counts = new Dictionary<string, long>(Current.GameLaunchCounts, StringComparer.Ordinal);
+            if (!counts.ContainsKey(gameId) && counts.Count >= 10000) return;
+            counts[gameId] = counts.GetValueOrDefault(gameId) is var count && count < long.MaxValue ? count + 1 : long.MaxValue;
+            // Usage survives Cancel, without persisting an unsaved preference preview.
+            var saved = (_previewOriginal ?? Current) with { GameLaunchCounts = counts };
+            await store.SaveAsync(saved);
+            Loaded = Loaded with { Settings = Current with { GameLaunchCounts = counts } };
+            if (_previewOriginal is not null) _previewOriginal = saved;
+        }
+        finally { _gate.Release(); }
+    }
+
     private async Task SaveCoreAsync(UserSettings settings, bool updateStartup, bool previewSave)
     {
         await _gate.WaitAsync();
@@ -97,6 +115,7 @@ public sealed class SettingsSession(JsonSettingsStore store, ILogonStartup start
 
     private async Task SaveCoreUnderGateAsync(UserSettings settings, bool updateStartup, bool previewSave)
     {
+        settings = settings with { GameLaunchCounts = Current.GameLaunchCounts };
         settings.Validate();
         if (!Loaded.CanSave) throw new InvalidDataException("Reset the preserved settings before saving.");
         var previous = updateStartup && startup.IsEnabled;

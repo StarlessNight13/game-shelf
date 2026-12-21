@@ -42,12 +42,12 @@ public static class InstallerHandoff
         ArgumentNullException.ThrowIfNull(starter);
         try
         {
-            if (!update.SupportsSilentUpdate || !File.Exists(update.Path) || new FileInfo(update.Path).Length != update.Length
+            if (!File.Exists(update.Path) || new FileInfo(update.Path).Length != update.Length
                 || !string.Equals(Path.GetFileName(update.Path), update.Release.InstallerAssetName, StringComparison.Ordinal)) return false;
             using var stream = File.OpenRead(update.Path);
             var hash = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
             if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(hash), Convert.FromHexString(update.Sha256))) return false;
-            return starter.Start(update.Path, target.Directory, update.SupportsSilentUpdate);
+            return starter.Start(update.Path, target.Directory, update.SupportsSilentUpdate, update.SupportsAutomaticRestart);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or CryptographicException
             or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
@@ -59,23 +59,26 @@ public static class InstallerHandoff
 
 internal interface IInstallerProcessStarter
 {
-    bool Start(string installerPath, string targetDirectory, bool restartAfterInstall);
+    bool Start(string installerPath, string targetDirectory, bool silent, bool restartAfterInstall);
 }
 
 internal sealed class WindowsInstallerProcessStarter : IInstallerProcessStarter
 {
-    public bool Start(string installerPath, string targetDirectory, bool restartAfterInstall)
+    public bool Start(string installerPath, string targetDirectory, bool silent, bool restartAfterInstall)
     {
-        using var process = Process.Start(CreateStartInfo(installerPath, targetDirectory, restartAfterInstall));
+        using var process = Process.Start(CreateStartInfo(installerPath, targetDirectory, silent, restartAfterInstall));
         return process is not null;
     }
 
-    internal static ProcessStartInfo CreateStartInfo(string installerPath, string targetDirectory, bool restartAfterInstall)
+    internal static ProcessStartInfo CreateStartInfo(string installerPath, string targetDirectory, bool silent, bool restartAfterInstall)
     {
         var start = new ProcessStartInfo(installerPath) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(installerPath)! };
-        start.ArgumentList.Add("/VERYSILENT");
-        start.ArgumentList.Add("/SUPPRESSMSGBOXES");
-        start.ArgumentList.Add("/SP-");
+        if (silent)
+        {
+            start.ArgumentList.Add("/VERYSILENT");
+            start.ArgumentList.Add("/SUPPRESSMSGBOXES");
+            start.ArgumentList.Add("/SP-");
+        }
         start.ArgumentList.Add("/NORESTART");
         start.ArgumentList.Add("/LOG=" + Path.ChangeExtension(installerPath, ".install.log"));
         start.ArgumentList.Add("/DIR=" + targetDirectory);

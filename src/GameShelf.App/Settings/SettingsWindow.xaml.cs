@@ -126,6 +126,8 @@ public partial class SettingsWindow : Window
     {
         var current = _session.Current;
         Installed.IsChecked = current.InstalledLibrary;
+        UsageSorting.IsChecked = current.UsageSortingEnabled;
+        UsageDirection.SelectedIndex = (int)current.UsageSortDirection;
         Desktop.IsChecked = current.DesktopMode;
         AutomaticArtwork.IsChecked = current.AutomaticArtwork;
         var layout = current.Layout;
@@ -201,8 +203,16 @@ public partial class SettingsWindow : Window
         RefreshSaveState();
     }
 
+    private void UsageDirection_Changed(object sender, SelectionChangedEventArgs e) => QueueSaveRefresh();
+
+    private void UsageSorting_Changed(object sender, RoutedEventArgs e)
+    {
+        if (ManualOrderButtons is not null) ManualOrderButtons.IsEnabled = UsageSorting.IsChecked != true;
+    }
+
     private void Move(int delta)
     {
+        if (UsageSorting.IsChecked == true) return;
         var index = Games.SelectedIndex;
         if (index < 0 || index + delta < 0 || index + delta >= _rows.Count) return;
         _rows.Move(index, index + delta);
@@ -257,7 +267,11 @@ public partial class SettingsWindow : Window
                 Bottom.Value = Defaults.BottomOffset;
                 Monitors.SelectedIndex = 0;
                 break;
-            case "Library": Installed.IsChecked = Defaults.InstalledLibrary; break;
+            case "Library":
+                Installed.IsChecked = Defaults.InstalledLibrary;
+                UsageSorting.IsChecked = Defaults.UsageSortingEnabled;
+                UsageDirection.SelectedIndex = (int)Defaults.UsageSortDirection;
+                break;
             case "Artwork": AutomaticArtwork.IsChecked = Defaults.AutomaticArtwork; break;
             case "Layout": LayoutShelf.IsChecked = true; break;
             case "DockAppearance":
@@ -757,6 +771,8 @@ public partial class SettingsWindow : Window
         {
             ShelfItemScale = ItemSize.Value / 100,
             InstalledLibrary = Installed.IsChecked == true,
+            UsageSortingEnabled = UsageSorting.IsChecked == true,
+            UsageSortDirection = (UsageSortDirection)Math.Max(0, UsageDirection.SelectedIndex),
             DesktopMode = Desktop.IsChecked == true,
             AutomaticArtwork = AutomaticArtwork.IsChecked == true,
             Layout = LayoutDock.IsChecked == true ? LayoutMode.Dock : LayoutMode.Shelf,

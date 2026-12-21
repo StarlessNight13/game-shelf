@@ -145,6 +145,7 @@ public sealed partial class DockView : UserControl
     }
 
     public bool CanEditGames { get; set; }
+    public bool CanReorderGames { get; set; } = true;
 
     private double _dockWidthPercent = 100;
     private double _dockCornerRadius = 20;
@@ -1174,8 +1175,8 @@ public sealed partial class DockView : UserControl
         Add("Artwork…", () => Request(GameAction.Artwork));
         Add("Toggle favorite", () => Request(GameAction.ToggleFavorite), CanEditGames);
         menu.Items.Add(new Separator());
-        Add("Move left", () => Request(GameAction.MoveLeft), CanEditGames && index > 0);
-        Add("Move right", () => Request(GameAction.MoveRight), CanEditGames && index < _games.Count - 1);
+        Add("Move left", () => Request(GameAction.MoveLeft), CanEditGames && CanReorderGames && index > 0);
+        Add("Move right", () => Request(GameAction.MoveRight), CanEditGames && CanReorderGames && index < _games.Count - 1);
         menu.Items.Add(new Separator());
         Add("Remove from shelf", () => Request(GameAction.Remove), CanEditGames);
         menu.Items.Add(new Separator());
