@@ -15,11 +15,11 @@ foreach (var edge in new[] { 0.0, 1.0 })
     var idle = LiquidDockLayout.ComputeAccordion(16, -1, 1, edge, responsive);
     foreach (var focus in new[] { 0, 7, 15 })
     {
-        var hovered = LiquidDockLayout.ComputeAccordion(16, focus, 1, edge, responsive);
-        Require(Near(hovered.Slots.Sum(slot => slot.Width), idle.Slots.Sum(slot => slot.Width)),
+        var accordionRow = LiquidDockLayout.ComputeAccordion(16, focus, 1, edge, responsive);
+        Require(Near(accordionRow.Slots.Sum(slot => slot.Width), idle.Slots.Sum(slot => slot.Width)),
             "Hover must redistribute the existing width without pushing the row out of view.");
-        Require(hovered.Slots[focus].Width > idle.Slots[focus].Width * 2
-            && hovered.Slots[focus < 8 ? 15 : 0].Width < idle.Slots[0].Width,
+        Require(accordionRow.Slots[focus].Width > idle.Slots[focus].Width * 2
+            && accordionRow.Slots[focus < 8 ? 15 : 0].Width < idle.Slots[0].Width,
             "The hovered cover must grow while the opposite side shrinks, including end covers.");
     }
     var circles = LiquidDockLayout.ComputeAccordion(16, -1, 0, edge, responsive);
