@@ -110,11 +110,12 @@ public static class LiquidDockLayout
 
         var mode = LiquidDockPhysics.Clamp01(modeT);
         var edge = LiquidDockPhysics.Clamp01(edgeT);
-        return ColumnWidthUnchecked(index, primaryIndex, mode, edge, metrics.Scale);
+        return ColumnWidthUnchecked(index, primaryIndex, mode, edge, metrics);
     }
 
-    internal static double ColumnWidthUnchecked(int index, int primaryIndex, double mode, double edge, double scale)
+    internal static double ColumnWidthUnchecked(int index, int primaryIndex, double mode, double edge, LiquidDockMetrics metrics, int count = 0)
     {
+        var scale = metrics.Scale;
         var bleedWidth = LiquidDockPhysics.Lerp(80, 74, edge);
         var circleWidth = LiquidDockPhysics.Lerp(70, 68, edge);
         if (primaryIndex >= 0)
@@ -130,6 +131,20 @@ public static class LiquidDockLayout
                 : distance == 1
                     ? LiquidDockPhysics.Lerp(71, 69, edge)
                     : LiquidDockPhysics.Lerp(68.5, 66.5, edge);
+        }
+
+        if (metrics.ResponsiveBleed)
+        {
+            var weight = 1.0;
+            var weightSum = (double)count;
+            if (primaryIndex >= 0 && count > 0)
+            {
+                var neighbours = (primaryIndex > 0 ? 1 : 0) + (primaryIndex < count - 1 ? 1 : 0);
+                weightSum = 2.8 + neighbours * 1.15 + (count - 1 - neighbours) * 0.65;
+                var distance = Math.Abs(index - primaryIndex);
+                weight = distance == 0 ? 2.8 : distance == 1 ? 1.15 : 0.65;
+            }
+            bleedWidth = metrics.BleedColumnWidth / scale * weight * (count > 0 ? count / weightSum : 1);
         }
 
         var width = (circleWidth * (1 - mode) + bleedWidth * mode) * scale;
@@ -157,12 +172,11 @@ public static class LiquidDockLayout
 
         var mode = LiquidDockPhysics.Clamp01(modeT);
         var edge = LiquidDockPhysics.Clamp01(edgeT);
-        var scale = metrics.Scale;
         var widths = new double[count];
         var total = 0.0;
         for (var i = 0; i < count; i++)
         {
-            widths[i] = ColumnWidthUnchecked(i, primaryIndex, mode, edge, scale);
+            widths[i] = ColumnWidthUnchecked(i, primaryIndex, mode, edge, metrics, count);
             total += widths[i];
         }
         if (!double.IsFinite(total))
@@ -715,7 +729,7 @@ public sealed class LiquidDockSimulation
         var totalTargetWidth = 0.0;
         for (var i = 0; i < _count; i++)
         {
-            var width = LiquidDockLayout.ColumnWidthUnchecked(i, _primaryIndex, modeT, edgeT, scale);
+            var width = LiquidDockLayout.ColumnWidthUnchecked(i, _primaryIndex, modeT, edgeT, _metrics, _count);
             _targetWidths[i] = width;
             totalTargetWidth += width;
         }
@@ -779,7 +793,7 @@ public sealed class LiquidDockSimulation
             var center = _metrics.CenterX;
             var hEdge = LiquidDockGeometry.EdgeHeight(modeT, _metrics);
             var peakHeight = LiquidDockGeometry.PeakHeight(modeT, _metrics);
-            var dropHalf = LiquidDockGeometry.DropHalfWidth(contentHalf, _metrics);
+            var dropHalf = LiquidDockGeometry.DropHalfWidth(contentHalf, _metrics, modeT);
             var bottomY = shape.DockBottomY;
             var floatingTopY = shape.FloatingShapeTopY;
             var floatingHeight = shape.FloatingDockHeight;
@@ -810,7 +824,9 @@ public sealed class LiquidDockSimulation
                 var slotWidth = Math.Max(0, clipRight - clipLeft);
                 var hover = LiquidDockPhysics.Clamp01(_itemHover[i].Value);
                 var uItem = LiquidDockPhysics.Clamp((x - center) / minimumDropSpan, -1, 1);
-                var localDropHeight = hEdge * LiquidDockGeometry.DropletProfile(uItem);
+                var profile = LiquidDockGeometry.DropletProfile(uItem);
+                if (_metrics.ResponsiveBleed) profile = modeT * 0.75 + (1 - modeT * 0.75) * profile;
+                var localDropHeight = hEdge * profile;
                 var pin = LiquidDockGeometry.PinFactor(uItem);
                 var rawWave = Math.Max(0, _wave.SampleAtX(x, activeLeft, activeRight));
                 var localWaveHeight = rawWave * LiquidDockPhysics.Lerp(1, pin, edgeT);

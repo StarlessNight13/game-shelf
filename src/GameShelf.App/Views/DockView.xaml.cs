@@ -146,17 +146,29 @@ public sealed partial class DockView : UserControl
 
     public bool CanEditGames { get; set; }
 
-    private double _dockWidth = UserSettings.DefaultDockWidth;
-    public double DockWidth
+    private double _dockWidthPercent = 100;
+    private double _dockCornerRadius = 20;
+    public double DockWidthPercent
     {
-        get => _dockWidth;
+        get => _dockWidthPercent;
         set
         {
-            var width = double.IsFinite(value)
-                ? Math.Clamp(value, UserSettings.MinimumDockWidth, UserSettings.MaximumDockWidth)
-                : UserSettings.DefaultDockWidth;
-            if (Math.Abs(width - _dockWidth) < 0.0001) return;
-            _dockWidth = width;
+            var width = double.IsFinite(value) ? Math.Clamp(value, 25, 100) : 100;
+            if (Math.Abs(width - _dockWidthPercent) < 0.0001) return;
+            _dockWidthPercent = width;
+            UpdateLiquidMetricsAndWindow(resetSimulation: true, refreshStyle: true);
+            RetargetLiquidMotion();
+        }
+    }
+
+    public double DockCornerRadius
+    {
+        get => _dockCornerRadius;
+        set
+        {
+            var radius = double.IsFinite(value) ? Math.Clamp(value, 0, 60) : 20;
+            if (Math.Abs(radius - _dockCornerRadius) < 0.0001) return;
+            _dockCornerRadius = radius;
             UpdateLiquidMetricsAndWindow(resetSimulation: true, refreshStyle: true);
             RetargetLiquidMotion();
         }

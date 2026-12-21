@@ -126,7 +126,7 @@ public sealed partial class DockView
     private void UpdateLiquidMetricsAndWindow(bool resetSimulation, bool refreshStyle)
     {
         var scale = _iconSize / LiquidDockMetrics.ReferenceIconSize;
-        var desiredWidth = _dockWidth;
+        var desiredWidth = _availableWidth * _dockWidthPercent / 100;
         var available = double.IsFinite(_availableWidth) && _availableWidth > 0 ? _availableWidth : desiredWidth;
         if (!double.IsFinite(scale) || scale <= 0)
             scale = LiquidMinimumUsableScale;
@@ -150,7 +150,9 @@ public sealed partial class DockView
         {
             IconSize = effectiveIcon,
             StageWidth = stageWidth,
-            StageHeight = LiquidDockMetrics.ReferenceStageHeight * scale
+            StageHeight = LiquidDockMetrics.ReferenceStageHeight * scale,
+            BleedColumnWidth = Math.Max(30 * scale, (stageWidth - 12 * scale) / Math.Max(1, _games.Count)),
+            FloatingCornerRadius = _dockCornerRadius
         };
         metrics.Validate();
         _metrics = metrics;

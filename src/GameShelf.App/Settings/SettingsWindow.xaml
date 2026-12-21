@@ -149,10 +149,16 @@
             <TextBlock Text="Dock width"/>
             <DockPanel LastChildFill="True">
               <Button x:Name="ResetDockWidthSlider" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=DockWidthSlider}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Reset Dock width"/>
-              <Slider x:Name="DockWidthSlider" Minimum="320" Maximum="7680" TickFrequency="1" IsSnapToTickEnabled="True" Value="1040"
+              <Slider x:Name="DockWidthSlider" Minimum="25" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True" Value="100"
                     AutomationProperties.Name="Dock width" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
             </DockPanel>
-            <TextBlock Text="{Binding ElementName=DockWidthSlider, Path=Value, StringFormat={}{0:0} DIP}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Text="{Binding ElementName=DockWidthSlider, Path=Value, StringFormat={}{0:0}%}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Text="Floating corner radius"/>
+            <DockPanel LastChildFill="True">
+              <Button Content="Reset" DockPanel.Dock="Right" Tag="{Binding ElementName=DockCornerRadiusSlider}" Click="ResetSlider_Click" Margin="8,0,0,0" AutomationProperties.Name="Reset floating corner radius"/>
+              <Slider x:Name="DockCornerRadiusSlider" Minimum="0" Maximum="60" Value="20" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="Dock_ValueChanged" AutomationProperties.Name="Floating corner radius" Margin="0,8,0,4"/>
+            </DockPanel>
+            <TextBlock Text="{Binding ElementName=DockCornerRadiusSlider, Path=Value, StringFormat={}{0:0} DIP}" HorizontalAlignment="Right"/>
             <TextBlock Text="Dock height"/>
             <DockPanel LastChildFill="True">
               <Button x:Name="ResetDockHeightSlider" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=DockHeightSlider}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Reset Dock height"/>
@@ -160,7 +166,7 @@
                     AutomationProperties.Name="Dock height" ValueChanged="Dock_ValueChanged" Margin="0,8,0,4"/>
             </DockPanel>
             <TextBlock Text="{Binding ElementName=DockHeightSlider, Path=Value, StringFormat={}{0:0} DIP}" HorizontalAlignment="Right" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-            <TextBlock Text="Height scales the Dock and its icons together. Width is limited to the display work area; overflowing games scroll horizontally. Height includes space for hover and animations." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,4,0,8"/>
+            <TextBlock Text="Height scales the Dock and its icons together. Width is a percentage of the display work area. Liquid Bleed fills the width; Circles keep their spacing. Very large libraries scroll. Height includes space for hover and animations." TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,4,0,8"/>
             <TextBlock Text="Horizontal position (left to right)" Margin="0,12,0,0"/>
             <DockPanel LastChildFill="True">
               <Button x:Name="ResetDockHorizontalPositionSlider" DockPanel.Dock="Right" Content="Reset" Tag="{Binding ElementName=DockHorizontalPositionSlider}" Click="ResetSlider_Click" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Reset dock horizontal position to default" AutomationProperties.Name="Reset dock horizontal position"/>

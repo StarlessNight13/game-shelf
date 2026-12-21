@@ -91,6 +91,8 @@ public sealed record UserSettings
     public double BubbleVerticalPosition { get; init; } = 0;
     /// <summary>Legacy size retained for loading older settings; no longer exposed in Settings.</summary>
     public double DockIconSize { get; init; } = DefaultDockIconSize;
+    public double DockWidthPercent { get; init; } = 100;
+    public double DockCornerRadius { get; init; } = 20;
     private double? _dockHeight;
     private double? _dockWidth;
     /// <summary>Dock motion envelope height in DIPs; icons scale proportionally.</summary>
@@ -161,6 +163,8 @@ public sealed record UserSettings
             || !double.IsFinite(BubbleHorizontalPosition) || BubbleHorizontalPosition is < 0 or > 1
             || !double.IsFinite(BubbleVerticalPosition) || BubbleVerticalPosition is < 0 or > 1
             || !double.IsFinite(DockIconSize) || DockIconSize is < MinimumDockIconSize or > MaximumDockIconSize
+            || !double.IsFinite(DockWidthPercent) || DockWidthPercent is < 25 or > 100
+            || !double.IsFinite(DockCornerRadius) || DockCornerRadius is < 0 or > 60
             || !double.IsFinite(DockWidth) || DockWidth is < MinimumDockWidth or > MaximumDockWidth
             || !double.IsFinite(DockHeight) || DockHeight is < MinimumDockHeight or > MaximumDockHeight
             || !double.IsFinite(DockHorizontalPosition) || DockHorizontalPosition is < 0 or > 1

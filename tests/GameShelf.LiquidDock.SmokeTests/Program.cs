@@ -8,6 +8,31 @@ var metrics = LiquidDockMetrics.Default;
 Require(metrics.IconSize == 40 && metrics.StageWidth == 1040 && metrics.StageHeight == 280
     && Near(metrics.Scale, 1) && Near(metrics.CenterX, 520),
     "Liquid Dock defaults must use the 1040x280 reference stage at a 40 DIP icon.");
+// Responsive covers consume a fixed viewport budget while hover redistributes it.
+var responsive = metrics with { StageWidth = 1600, BleedColumnWidth = 100, FloatingCornerRadius = 20 };
+foreach (var edge in new[] { 0.0, 1.0 })
+{
+    var idle = LiquidDockLayout.ComputeAccordion(16, -1, 1, edge, responsive);
+    foreach (var focus in new[] { 0, 7, 15 })
+    {
+        var hovered = LiquidDockLayout.ComputeAccordion(16, focus, 1, edge, responsive);
+        Require(Near(hovered.Slots.Sum(slot => slot.Width), idle.Slots.Sum(slot => slot.Width)),
+            "Hover must redistribute the existing width without pushing the row out of view.");
+        Require(hovered.Slots[focus].Width > idle.Slots[focus].Width * 2
+            && hovered.Slots[focus < 8 ? 15 : 0].Width < idle.Slots[0].Width,
+            "The hovered cover must grow while the opposite side shrinks, including end covers.");
+    }
+    var circles = LiquidDockLayout.ComputeAccordion(16, -1, 0, edge, responsive);
+    var referenceCircles = LiquidDockLayout.ComputeAccordion(16, -1, 0, edge, metrics);
+    Require(Near(circles.Slots[0].Width, referenceCircles.Slots[0].Width),
+        "Screen-relative Bleed sizing must preserve Circle spacing.");
+}
+var clickableEdge = LiquidDockGeometry.BuildShape(responsive, 1, 1, 800, new LiquidDockWaveField(1));
+Require(clickableEdge.TopPoints.All(point => point.Y <= responsive.StageHeight - 50),
+    "Edge-connected cover ends must retain useful clickable height.");
+Throws<ArgumentOutOfRangeException>(() => (responsive with { FloatingCornerRadius = double.NaN }).Validate(),
+    "Non-finite floating corner radius must be rejected.");
+
 var scaledMetrics = LiquidDockMetrics.ForIconSize(60);
 Require(Near(scaledMetrics.Scale, 1.5) && Near(scaledMetrics.StageWidth, 1560) && Near(scaledMetrics.StageHeight, 420),
     "ForIconSize must scale the reference stage uniformly with the icon size.");

@@ -578,14 +578,14 @@ internal static class DockChecks
             && reference.LiquidMetrics.IconSize == 40,
             "The default 1040/40 Dock reference stage must remain exact.");
         reference.AvailableWidth = 1600;
-        Require(reference.LiquidMetrics.StageWidth == 1040 && reference.LiquidMetrics.Scale == 1.0,
-            "A wider display must preserve the configured Dock width.");
+        Require(reference.LiquidMetrics.StageWidth == 1600 && reference.LiquidMetrics.Scale == 1.0,
+            "At 100 percent the Dock must track the display width.");
         reference.DockHeight = 224;
         Require(reference.LiquidMetrics.Scale == 0.8
-            && reference.LiquidMetrics.StageWidth == 1040
+            && reference.LiquidMetrics.StageWidth == 1600
             && reference.LiquidMetrics.StageHeight == 224,
             "Changing height must scale icons without changing the viewport width.");
-        reference.DockWidth = 1664;
+        reference.DockWidthPercent = 100;
         reference.AvailableWidth = 1664;
         reference.DockHeight = 448;
         Require(reference.LiquidMetrics.Scale == 1.6
@@ -752,11 +752,11 @@ internal static class DockChecks
 
     private static void CheckLiquidViewportRegressions()
     {
-        var sized = new DockView { AvailableWidth = 1920, DockWidth = 1600, DockHeight = 350 };
-        Require(sized.LiquidMetrics.StageWidth == 1600 && sized.LiquidMetrics.StageHeight == 350
+        var sized = new DockView { AvailableWidth = 1920, DockWidthPercent = 75, DockHeight = 350 };
+        Require(sized.LiquidMetrics.StageWidth == 1440 && sized.LiquidMetrics.StageHeight == 350
             && sized.LiquidMetrics.IconSize == 50, "Dock height must scale icons while width sets the viewport.");
-        sized.DockWidth = 1800;
-        Require(sized.LiquidMetrics.StageWidth == 1800 && sized.LiquidMetrics.IconSize == 50,
+        sized.DockWidthPercent = 100;
+        Require(sized.LiquidMetrics.StageWidth == 1920 && sized.LiquidMetrics.IconSize == 50,
             "Widening the Dock must show more space without resizing icons.");
         sized.AvailableWidth = 800;
         Require(sized.LiquidMetrics.StageWidth == 800 && sized.LiquidMetrics.IconSize == 50,

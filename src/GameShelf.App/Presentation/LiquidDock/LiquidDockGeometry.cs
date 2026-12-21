@@ -30,6 +30,10 @@ public sealed record LiquidDockMetrics
     public double StageWidth { get; init; } = ReferenceStageWidth;
     public double StageHeight { get; init; } = ReferenceStageHeight;
 
+    public double BleedColumnWidth { get; init; }
+    public double FloatingCornerRadius { get; init; } = 37;
+    public bool ResponsiveBleed => BleedColumnWidth > 0;
+
     public double Scale => IconSize / ReferenceIconSize;
     public double CenterX => StageWidth * 0.5;
 
@@ -51,6 +55,9 @@ public sealed record LiquidDockMetrics
 
     public void Validate()
     {
+        if (!double.IsFinite(BleedColumnWidth) || BleedColumnWidth < 0
+            || !double.IsFinite(FloatingCornerRadius) || FloatingCornerRadius < 0)
+            throw new ArgumentOutOfRangeException(nameof(BleedColumnWidth));
         if (!double.IsFinite(IconSize) || IconSize <= 0)
             throw new ArgumentOutOfRangeException(nameof(IconSize), IconSize, "Liquid Dock icon size must be finite and positive.");
         if (!double.IsFinite(StageWidth) || StageWidth <= 0)
@@ -213,7 +220,7 @@ public static class LiquidDockGeometry
     {
         metrics.Validate();
         var mode = LiquidDockPhysics.Clamp01(double.IsFinite(modeT) ? modeT : 0);
-        return LiquidDockPhysics.Lerp(PeakCircles, PeakBleed, mode) * metrics.Scale;
+        return LiquidDockPhysics.Lerp(PeakCircles, metrics.ResponsiveBleed ? 65 : PeakBleed, mode) * metrics.Scale;
     }
 
     public static double Sigma(double modeT, LiquidDockMetrics metrics)
@@ -240,10 +247,10 @@ public static class LiquidDockGeometry
     public static double FloatingHalfWidth(double contentHalfWidth, double modeT, LiquidDockMetrics metrics) =>
         contentHalfWidth + FloatingPadding(modeT, metrics);
 
-    public static double DropHalfWidth(double contentHalfWidth, LiquidDockMetrics metrics)
+    public static double DropHalfWidth(double contentHalfWidth, LiquidDockMetrics metrics, double modeT = 0)
     {
         metrics.Validate();
-        return contentHalfWidth + EdgeFlank * metrics.Scale;
+        return contentHalfWidth + EdgeFlank * metrics.Scale * (metrics.ResponsiveBleed ? 1 - LiquidDockPhysics.Clamp01(modeT) : 1);
     }
 
     public static double ActiveHalfWidth(double contentHalfWidth, double modeT, double edgeT, LiquidDockMetrics metrics)
@@ -252,7 +259,7 @@ public static class LiquidDockGeometry
         var mode = LiquidDockPhysics.Clamp01(double.IsFinite(modeT) ? modeT : 0);
         var edge = LiquidDockPhysics.Clamp01(double.IsFinite(edgeT) ? edgeT : 0);
         var floating = FloatingHalfWidth(contentHalfWidth, mode, metrics);
-        var drop = DropHalfWidth(contentHalfWidth, metrics);
+        var drop = contentHalfWidth + EdgeFlank * metrics.Scale * (metrics.ResponsiveBleed ? 1 - mode : 1);
         return LiquidDockPhysics.Lerp(floating, drop, edge);
     }
 
@@ -283,7 +290,7 @@ public static class LiquidDockGeometry
         var floatingHeight = FloatingDockHeight * scale;
         var clearance = FloatingClearance * scale;
         var floatHalf = contentHalfWidth + LiquidDockPhysics.Lerp(FloatingPaddingCircles, FloatingPaddingBleed, mode) * scale;
-        var dropHalf = contentHalfWidth + EdgeFlank * scale;
+        var dropHalf = contentHalfWidth + EdgeFlank * scale * (metrics.ResponsiveBleed ? 1 - mode : 1);
         var activeHalf = LiquidDockPhysics.Lerp(floatHalf, dropHalf, edge);
         var bottomY = stageHeight - clearance * (1 - edge);
         var floatingBottomY = stageHeight - clearance;
@@ -298,8 +305,8 @@ public static class LiquidDockGeometry
         var rightWave = Math.Max(-4 * scale, wave.GetHeight(wave.NodeCount - 1));
         var leftY = floatingTopY - leftWave;
         var rightY = floatingTopY - rightWave;
-        var leftRadius = (floatingBottomY - leftY) * 0.5;
-        var rightRadius = (floatingBottomY - rightY) * 0.5;
+        var leftRadius = Math.Min(metrics.FloatingCornerRadius * scale, (floatingBottomY - leftY) * 0.5);
+        var rightRadius = Math.Min(metrics.FloatingCornerRadius * scale, (floatingBottomY - rightY) * 0.5);
 
         var topPoints = new LiquidDockPoint[TopPointCount];
         for (var i = 0; i < TopPointCount; i++)
@@ -325,7 +332,8 @@ public static class LiquidDockGeometry
             }
 
             var edgeX = center + TopEdgeU[i] * dropHalf;
-            var baseHeight = hEdge * TopDropletProfile[i];
+            var profile = metrics.ResponsiveBleed ? mode * 0.75 + (1 - mode * 0.75) * TopDropletProfile[i] : TopDropletProfile[i];
+            var baseHeight = hEdge * profile;
             var edgeY = stageHeight - Math.Max(0, baseHeight + wave.GetHeight(i) * TopPinFactor[i]);
 
             topPoints[i] = new LiquidDockPoint(
@@ -342,12 +350,12 @@ public static class LiquidDockGeometry
             if (t < BottomCapFraction)
             {
                 floatingX = rightFloat - rightRadius + BottomCapCos[i] * rightRadius;
-                floatingY = rightY + rightRadius - BottomCapSin[i] * rightRadius;
+                floatingY = floatingBottomY - rightRadius - BottomCapSin[i] * rightRadius;
             }
             else if (t > 1 - BottomCapFraction)
             {
                 floatingX = leftFloat + leftRadius + BottomCapCos[i] * leftRadius;
-                floatingY = leftY + leftRadius - BottomCapSin[i] * leftRadius;
+                floatingY = floatingBottomY - leftRadius - BottomCapSin[i] * leftRadius;
             }
             else
             {

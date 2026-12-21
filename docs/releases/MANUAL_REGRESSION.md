@@ -873,3 +873,14 @@ Validation: XAML XML parsing, updater/installer capability and restart-flag cons
 - [ ] Windows restore/Release build; Updates smoke suite and Settings `--background`; compile/package integrity checks using owned artifacts in a disposable account.
 - [ ] Authorized Windows update from a standard per-user install: no wizard/progress, exact install location, one app restart, version updated, settings/artwork/startup/shortcuts preserved, no PC reboot; ordinary manual Setup launch choices unchanged.
 - [ ] Authorized failure/cancellation checks: busy save, unsaved preview rollback, corrupted/replaced stage, unsupported old package, locked files/install failure logs and manual recovery; install failure must not imply successful update. No interactive or clean-machine acceptance claimed.
+
+
+## Screen-relative Dock and responsive Liquid Bleed (2026-12-21)
+
+Implemented: 25–100% work-area width, default 100%, replacing absolute width; height remains independent. Liquid Bleed distributes width across covers, with a scaled 30-DIP minimum for large-library scrolling. Hover preserves the row width while expanding the primary cover and shrinking distant covers, including first/last items; stronger Bleed wave and raised edge-connected end profile improve available click area. Circles retain ordinary spacing. Floating radius slider/reset (0–60 DIP, default 20, scaled and capped at half visible height) updates the actual contour. Saved percentage/radius flow through Preview/Save/Cancel and live appearance application. Legacy absolute width remains stored but is superseded; Shelf is unchanged.
+
+Validation: XAML XML parsing, control/type-reference inspection, changed documentation links and `git diff --check` passed on Linux. Updated Core persistence/range, Settings draft and App sizing contracts; added pure Liquid Dock regressions for conserved hover width, growing primary/shrinking opposite covers, unchanged Circle spacing and raised end profile. Windows/.NET SDK unavailable: restore/Release build and Core, Liquid Dock, Settings background/App Dock background suites not run. Hosting background not run (Windows/secondary display unavailable). No desktop interaction or new screenshots performed; user image is problem evidence only.
+
+- [ ] Windows restore/Release build; Core and Liquid Dock smoke suites, Settings `--background`, App `--background --dock-only`.
+- [ ] Authorized before/after actual Windows screenshots: screen-relative sizing, Bleed fill, Circle spacing, radius endpoints, both anchors, first/middle/last hover, few/many games, animation clearance and no crop at 100%/mixed DPI.
+- [ ] Authorized pointer/keyboard, native host hit regions, menus and launch feedback; hover stability during compression, scrolling boundaries, Preview/Save/Cancel/reset/restart and monitor/work-area changes. Hosting background only with a verified secondary display.

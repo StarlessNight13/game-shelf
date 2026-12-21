@@ -80,16 +80,19 @@ try
     var settingsPath = Path.Combine(settingsRoot, "settings.json");
     var store = new JsonSettingsStore(settingsPath);
     await store.LoadAsync();
-    var sized = new UserSettings { DockWidth = 1800, DockHeight = 350 };
+    var sized = new UserSettings { DockWidth = 1800, DockHeight = 350, DockWidthPercent = 80, DockCornerRadius = 16 };
     await store.SaveAsync(sized);
     var sizedReloaded = (await store.LoadAsync()).Settings;
-    Require(sizedReloaded.DockWidth == 1800 && sizedReloaded.DockHeight == 350,
+    Require(sizedReloaded.DockWidth == 1800 && sizedReloaded.DockHeight == 350
+        && sizedReloaded.DockWidthPercent == 80 && sizedReloaded.DockCornerRadius == 16,
         "Dock dimensions must survive storage independently of legacy icon size.");
     Require(new UserSettings { DockIconSize = 48 }.DockHeight == 336
         && new UserSettings { DockIconSize = 48 }.DockWidth == 1248,
         "Missing dimensions must inherit the old proportional Dock size.");
     foreach (var invalidSize in new[]
     {
+        sized with { DockWidthPercent = double.NaN }, sized with { DockWidthPercent = 101 },
+        sized with { DockCornerRadius = -1 }, sized with { DockCornerRadius = 61 },
         sized with { DockWidth = double.NaN }, sized with { DockWidth = 0 },
         sized with { DockWidth = 7681 }, sized with { DockHeight = double.PositiveInfinity },
         sized with { DockHeight = 223 }, sized with { DockHeight = 449 }
