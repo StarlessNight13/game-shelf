@@ -94,7 +94,11 @@ internal sealed class DockDesktopContentView : IDesktopContentView, IDockVisibil
         }
     }
 
-    public bool IsVisibilityFullyHidden => _view.IsVisibilityFullyHidden;
+    /// <summary>
+    /// A live Settings preview passes through hidden frames before bringing the Dock back. That is not a
+    /// host hide: hiding the window here would leave nothing to show it again when the preview ends.
+    /// </summary>
+    public bool IsVisibilityFullyHidden => _view.IsVisibilityFullyHidden && !_view.IsAnimationPreviewPlaying;
 
     public event EventHandler? VisibilityStateChanged;
 

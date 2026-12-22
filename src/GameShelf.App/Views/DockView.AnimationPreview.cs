@@ -12,6 +12,9 @@ public sealed partial class DockView
     private (DockLaunchAnimationSpec Launch, DockVisibilityAnimationSpec Visibility, DockIdleAnimationKind Idle)? _settingsDraftBaseline;
     private Action? _activePlaybackCleanup;
 
+    /// <summary>True while a Settings preview is playing; it always ends with the Dock visible.</summary>
+    internal bool IsAnimationPreviewPlaying => _activePlaybackCleanup is not null;
+
     /// <summary>
     /// Raised when <see cref="IdleAnimation"/> may have changed, so the desktop host can start or stop
     /// watching for the Dock being hidden. Applying live settings ends in CommitAnimationPreviewBaseline.

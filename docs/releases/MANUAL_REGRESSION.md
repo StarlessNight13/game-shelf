@@ -1260,3 +1260,11 @@ Startup timing (library loading only, not window or rendering; five fresh proces
 - [ ] Cold-boot startup.
 - [ ] Full-app CPU, GPU and memory.
 - [ ] Popup closing with a deferred update.
+
+## Dock vanishing after an animation preview (2026-12-22)
+
+A Settings animation preview passes through a fully hidden frame. The desktop host treated that as a real hide and hid the Dock window, which stayed hidden until the 75-second recovery watchdog fell back to the preview window. The Dock now keeps its window shown while a preview plays. Real hides, such as fullscreen, are unchanged.
+
+Release build and `GameShelf.App.SmokeTests --background` passed. The new preview check fails without the fix. Hosting checks were not run because a secondary display was not confirmed.
+
+- [ ] On the Explorer desktop, change the Appearance and Disappearance animations several times, including during playback. The Dock returns each time and accepts clicks.

@@ -5,6 +5,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Threading;
+using GameShelf.App.Hosting;
 using GameShelf.App.Presentation;
 using GameShelf.App.Presentation.DockVisibilityAnimations;
 using GameShelf.App.Presentation.LaunchAnimations;
@@ -83,6 +84,7 @@ internal static class DockVisibilityAnimationChecks
         CheckSoftwareRenderingFallback();
         CheckDockMaterialPreservation();
         CheckDockLifecycleCleanup();
+        CheckPreviewNeverReportsHidden();
         Console.WriteLine("PASS: Dock visibility-animation catalog, both layouts/material layers, endpoints, deterministic reversal/continuity, rapid reversals, live settings/reduced motion, input gate, narrow Liquid tray and cleanup contracts (detached).");
     }
 
@@ -1336,6 +1338,66 @@ internal static class DockVisibilityAnimationChecks
                 catch { /* Preserve the original failure. */ }
             }
             DockAuroraScene.LiquidMorphCapabilityOverrideForTesting = previousOverride;
+        }
+    }
+
+    // ---- Live Settings previews must never look like a host hide. ----
+
+    private static void CheckPreviewNeverReportsHidden()
+    {
+        // A window source without WS_VISIBLE makes the view IsVisible without showing anything.
+        using var source = new HwndSource(new HwndSourceParameters("Game Shelf preview check", 640, 300) { WindowStyle = 0 });
+        var dock = new DockView { AvailableWidth = 640, IsHitTestVisible = false };
+        source.RootVisual = dock;
+        using var adapter = new DockDesktopContentView(dock);
+        dock.ApplyLaunchReducedMotion(false);
+        dock.SetGames(Games);
+        Layout(dock);
+        try
+        {
+            var draft = new UserSettings
+            {
+                DockAppearanceAnimation = DockVisibilityAnimationKind.Glide,
+                DockDisappearanceAnimation = DockVisibilityAnimationKind.Glide,
+                DockRespectReducedMotion = false
+            };
+            var rendererHid = false;
+            var hostToldHidden = false;
+            adapter.VisibilityStateChanged += (_, _) =>
+            {
+                rendererHid |= dock.IsVisibilityFullyHidden;
+                hostToldHidden |= adapter.IsVisibilityFullyHidden;
+            };
+
+            dock.PreviewAnimation(draft, DockVisibilityDirection.Appear);
+            Require(rendererHid && dock.IsAnimationPreviewPlaying && dock.IsVisibilityAnimating,
+                "Appearance preview must play from the hidden frame.");
+            dock.VisibilityController.AdvanceForTesting(TimeSpan.FromSeconds(30));
+            Require(!hostToldHidden && !dock.IsAnimationPreviewPlaying && adapter.IsVisibilityInputReady,
+                "Appearance preview must finish visible without a host hide.");
+
+            rendererHid = false;
+            dock.PreviewAnimation(draft, DockVisibilityDirection.Disappear);
+            dock.VisibilityController.AdvanceForTesting(TimeSpan.FromSeconds(30));
+            Require(rendererHid && dock.IsVisibilityFullyHidden && dock.IsAnimationPreviewPlaying
+                    && !hostToldHidden && !adapter.IsVisibilityFullyHidden,
+                "The hidden hold of a disappearance preview must not make the host hide its window.");
+
+            // Choosing another animation during the hold plays it at once and ends visible.
+            dock.PreviewAnimation(draft, DockVisibilityDirection.Appear);
+            Require(dock.VisibilityAnimationState == DockVisibilityAnimationState.AnimatingAppear,
+                "A new appearance preview must start during the hidden hold.");
+            dock.VisibilityController.AdvanceForTesting(TimeSpan.FromSeconds(30));
+            Require(!hostToldHidden && adapter.IsVisibilityInputReady, "Replaced preview must finish visible.");
+
+            dock.ForceHideDockImmediate();
+            Require(adapter.IsVisibilityFullyHidden, "A real hide must still reach the host.");
+            dock.CompleteVisibilityToVisible();
+        }
+        finally
+        {
+            dock.CancelAnimationPreview();
+            source.RootVisual = null;
         }
     }
 
