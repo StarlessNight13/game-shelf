@@ -3,19 +3,76 @@ using GameShelf.Core.Catalog;
 
 namespace GameShelf.App.Artwork;
 
-/// <summary>Dispatcher-owned changed-ID batching. No timer or retained bitmap history.</summary>
-internal sealed class ArtworkRefreshController(
-    Func<string, CancellationToken, Task<CachedGameArtwork>> loadArtwork,
-    Action<IReadOnlyDictionary<string, CachedGameArtwork>> applyArtwork) : IDisposable
+/// <summary>Dispatcher-owned changed-ID batching. No retained bitmap history; the only timer delays shrinking.</summary>
+internal sealed class ArtworkRefreshController : IDisposable
 {
+    private readonly Func<string, ArtworkDecodeTarget, CancellationToken, Task<CachedGameArtwork>> _loadArtwork;
+    private readonly Action<IReadOnlyDictionary<string, CachedGameArtwork>> _applyArtwork;
+    private readonly TimeSpan _shrinkDelay;
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
+    private readonly Dictionary<string, ArtworkDecodeTarget> _loadedFor = new(StringComparer.Ordinal);
+    private ArtworkDecodeTarget _target, _requested; // Loads use _target; _requested waits out a shrink.
+    private DispatcherTimer? _shrink;
     private readonly Dictionary<string, CachedGameArtwork> _artwork = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _versions = new(StringComparer.Ordinal);
     private readonly HashSet<string> _pending = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _reading = new(StringComparer.Ordinal); // The batch in flight.
     private CancellationTokenSource? _load;
     private Task? _pump;
     private long _generation;
     private bool _disposed, _suspended;
+
+    /// <summary>Always loads full size; <see cref="SetDecodeTarget"/> needs <see cref="Sized"/>.</summary>
+    internal ArtworkRefreshController(Func<string, CancellationToken, Task<CachedGameArtwork>> loadArtwork,
+        Action<IReadOnlyDictionary<string, CachedGameArtwork>> applyArtwork)
+        : this((id, _, token) => loadArtwork(id, token), applyArtwork, TimeSpan.Zero) { }
+
+    private ArtworkRefreshController(Func<string, ArtworkDecodeTarget, CancellationToken, Task<CachedGameArtwork>> loadArtwork,
+        Action<IReadOnlyDictionary<string, CachedGameArtwork>> applyArtwork, TimeSpan shrinkDelay)
+        => (_loadArtwork, _applyArtwork, _shrinkDelay) = (loadArtwork, applyArtwork, shrinkDelay);
+
+    /// <summary>A controller that decodes to the current target.</summary>
+    internal static ArtworkRefreshController Sized(
+        Func<string, ArtworkDecodeTarget, CancellationToken, Task<CachedGameArtwork>> loadArtwork,
+        Action<IReadOnlyDictionary<string, CachedGameArtwork>> applyArtwork, TimeSpan? shrinkDelay = null)
+        => new(loadArtwork, applyArtwork, shrinkDelay ?? TimeSpan.FromSeconds(1.5));
+
+    internal ArtworkDecodeTarget DecodeTarget => _requested;
+
+    /// <summary>
+    /// Sets the decode size. Growth reloads at once; a pure shrink waits until the value has settled, so
+    /// dragging a slider back and forth does not reload. Published images stay until replaced.
+    /// </summary>
+    internal void SetDecodeTarget(ArtworkDecodeTarget target)
+    {
+        _dispatcher.VerifyAccess();
+        if (_disposed || target == _requested) return;
+        _requested = target;
+        _shrink?.Stop();
+        if (target == _target) return;
+        // A shrink waits for a load in flight too, instead of restarting it.
+        if ((_artwork.Count == 0 && _load is null) || target.Exceeds(_target)) { ApplyDecodeTarget(); return; }
+        if (_shrink is null)
+        {
+            _shrink = new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = _shrinkDelay };
+            _shrink.Tick += (_, _) => ApplyDecodeTarget();
+        }
+        _shrink.Start();
+    }
+
+    private void ApplyDecodeTarget()
+    {
+        _shrink?.Stop();
+        if (_disposed) return;
+        _target = _requested;
+        foreach (var (id, artwork) in _artwork)
+            if (NeedsResize(id, artwork)) _pending.Add(id);
+        _load?.Cancel(); // The batch in flight is reading the old size; the pump queues it again.
+        Start();
+    }
+
+    private bool NeedsResize(string id, CachedGameArtwork artwork)
+        => (artwork.Cover is not null || artwork.Spine is not null) && _loadedFor.GetValueOrDefault(id) != _target;
 
     internal IReadOnlyDictionary<string, CachedGameArtwork> Artwork => _artwork;
     internal Task WhenIdle => _pump ?? Task.CompletedTask;
@@ -24,24 +81,29 @@ internal sealed class ArtworkRefreshController(
     {
         _dispatcher.VerifyAccess();
         if (_disposed) return;
-        ++_generation;
-        _load?.Cancel();
+        var present = games.Select(game => game.Id).ToHashSet(StringComparer.Ordinal);
+        // Only additions: the batch being read is still wanted, so let it finish.
+        var keepLoad = !reloadExisting && _load is not null && _versions.Keys.All(present.Contains);
+        if (!keepLoad)
+        {
+            ++_generation;
+            _load?.Cancel();
+        }
         var previouslyPending = reloadExisting || _pending.Count == 0
             ? null
             : new HashSet<string>(_pending, StringComparer.Ordinal);
         _pending.Clear();
-        var present = new HashSet<string>(StringComparer.Ordinal);
         foreach (var game in games)
         {
-            if (!present.Add(game.Id)) continue;
+            if (keepLoad && _reading.Contains(game.Id) && previouslyPending?.Contains(game.Id) != true) continue;
             if (!_versions.ContainsKey(game.Id)) _versions[game.Id] = 0;
             else if (reloadExisting) _versions[game.Id] = 0;
             if (reloadExisting || previouslyPending?.Contains(game.Id) == true
-                || !_artwork.TryGetValue(game.Id, out var existing) || existing.HasError)
+                || !_artwork.TryGetValue(game.Id, out var existing) || existing.HasError || NeedsResize(game.Id, existing))
                 _pending.Add(game.Id);
         }
         foreach (var id in _versions.Keys.Where(id => !present.Contains(id)).ToArray()) _versions.Remove(id);
-        foreach (var id in _artwork.Keys.Where(id => !present.Contains(id)).ToArray()) _artwork.Remove(id);
+        foreach (var id in _artwork.Keys.Where(id => !present.Contains(id)).ToArray()) { _artwork.Remove(id); _loadedFor.Remove(id); }
         Start();
     }
 
@@ -76,8 +138,10 @@ internal sealed class ArtworkRefreshController(
         while (!_disposed && !_suspended && _pending.Count > 0)
         {
             var generation = _generation;
+            var target = _target;
             var batch = _pending.Take(16).Select(id => (Id: id, Version: _versions[id])).ToArray();
             foreach (var item in batch) _pending.Remove(item.Id);
+            _reading.UnionWith(batch.Select(item => item.Id));
             using var load = new CancellationTokenSource();
             _load = load;
             try
@@ -86,7 +150,7 @@ internal sealed class ArtworkRefreshController(
                 if (batch.Length == 1)
                 {
                     var item = batch[0];
-                    var artwork = await loadArtwork(item.Id, load.Token);
+                    var artwork = await _loadArtwork(item.Id, target, load.Token);
                     load.Token.ThrowIfCancellationRequested();
                     if (_versions.GetValueOrDefault(item.Id, -1) == item.Version) changes[item.Id] = artwork;
                 }
@@ -97,7 +161,7 @@ internal sealed class ArtworkRefreshController(
                     {
                         load.Token.ThrowIfCancellationRequested();
                         if (_disposed || generation != _generation) break;
-                        inFlight.Add(LoadItemAsync(item, loadArtwork(item.Id, load.Token)));
+                        inFlight.Add(LoadItemAsync(item, _loadArtwork(item.Id, target, load.Token)));
                         if (inFlight.Count == 4)
                         {
                             var done = await Task.WhenAny(inFlight);
@@ -122,8 +186,8 @@ internal sealed class ArtworkRefreshController(
                 if (_disposed || generation != _generation) continue;
                 foreach (var item in batch)
                     if (_versions.GetValueOrDefault(item.Id, -1) != item.Version) changes.Remove(item.Id);
-                foreach (var (id, artwork) in changes) _artwork[id] = artwork;
-                if (changes.Count > 0) applyArtwork(changes);
+                foreach (var (id, artwork) in changes) { _artwork[id] = artwork; _loadedFor[id] = target; }
+                if (changes.Count > 0) _applyArtwork(changes);
             }
             catch (OperationCanceledException) when (load.IsCancellationRequested)
             {
@@ -132,7 +196,11 @@ internal sealed class ArtworkRefreshController(
                 if (!_disposed && generation == _generation)
                     foreach (var item in batch) _pending.Add(item.Id);
             }
-            finally { if (ReferenceEquals(_load, load)) _load = null; }
+            finally
+            {
+                if (ReferenceEquals(_load, load)) _load = null;
+                _reading.Clear();
+            }
             await Dispatcher.Yield(DispatcherPriority.Background);
         }
     }
@@ -149,6 +217,7 @@ internal sealed class ArtworkRefreshController(
         _disposed = true;
         ++_generation;
         _load?.Cancel();
-        _pending.Clear(); _versions.Clear(); _artwork.Clear();
+        _shrink?.Stop();
+        _pending.Clear(); _versions.Clear(); _artwork.Clear(); _loadedFor.Clear();
     }
 }

@@ -13,6 +13,10 @@ public sealed class WindowsDesktopHost : IDesktopHost
 {
     private enum HostLayout { Shelf, Dock }
 
+    /// <summary>A monitor and its effective DPI: everything an attached surface's placement is built from.</summary>
+    internal readonly record struct MonitorState(DesktopMonitor Monitor, double? Scale);
+    internal enum SettingChangeAction { None, RefreshIcons, Rebuild }
+
     private readonly Func<IDesktopContentView> _createContent;
     private readonly HostLayout _layout;
     private readonly Func<ExplorerDesktopSurface?> _findSurface;
@@ -26,9 +30,11 @@ public sealed class WindowsDesktopHost : IDesktopHost
     private nint _eventHookLocation;
     private DesktopShelfWindow? _desktop;
     private FullscreenActivityMonitor? _activity;
+    private readonly SessionDisplayState? _presence;
     private ExplorerDesktopSurface? _surface;
     private string? _monitorDevice;
     private string? _preferredMonitorDevice;
+    private MonitorState[]? _builtTopology;
     private int _generation;
     private int _childGeneration;
     private double _lastDpiScale = 1.0;
@@ -69,6 +75,11 @@ public sealed class WindowsDesktopHost : IDesktopHost
             PositionX = -32000, PositionY = -32000
         });
         _notifications.AddHook(NotificationMessage);
+        if (layout == HostLayout.Dock)
+        {
+            _presence = new();
+            _presence.Register(_notifications.Handle);
+        }
         _shellEvent = OnShellEvent;
         _refresh = new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = TimeSpan.FromMilliseconds(300) };
         _refresh.Tick += RefreshDesktop;
@@ -82,6 +93,8 @@ public sealed class WindowsDesktopHost : IDesktopHost
     public IReadOnlyList<DesktopMonitor> Monitors { get; private set; }
     public event EventHandler? StateChanged;
     internal nint NotificationHandle => _notifications.Handle;
+    /// <summary>Test seam: lets owned fixtures count as other applications' windows.</summary>
+    internal uint? ActivityIgnoredProcess { get; set; }
     public double HorizontalPosition { get; set; } = 0.5;
     public double BottomOffset { get; set; } = 12;
     public double DockHorizontalPosition { get; set; } = 0.5;
@@ -115,6 +128,8 @@ public sealed class WindowsDesktopHost : IDesktopHost
     private async Task AttachAsync(int generation)
     {
         Monitors = DesktopNative.GetMonitors();
+        // Recorded before the first await, so a change during attachment still differs from it.
+        _builtTopology = ReadTopology(Monitors);
         var monitor = Monitors.FirstOrDefault(m => m.DeviceName == _preferredMonitorDevice)
             ?? Monitors.FirstOrDefault(m => m.IsPrimary) ?? Monitors.FirstOrDefault();
         if (monitor is null) throw new InvalidOperationException("No usable monitor was found.");
@@ -180,10 +195,13 @@ public sealed class WindowsDesktopHost : IDesktopHost
                     catch (Exception error) when (error is Win32Exception or InvalidOperationException) { }
                 };
                 dockView.PreferredSizeChanged += _preferredSizeChanged;
+                // The adapter drops its subscribers when the child is released.
+                ((DockDesktopContentView)child.HostedContent).IdleAnimationChanged += (_, _) => ApplyIdleMotion();
             }
 
             HookShell(surface.ProcessId);
-            _activity = new(monitor, ActivityChanged);
+            _activity = new(monitor, ActivityChanged, ActivityIgnoredProcess);
+            _activity.OcclusionChanged = ApplyIdleMotion;
             if (!IsSuspended)
             {
                 // Dock: place the hidden initial frame before the first visible frame; Shelf: no-op.
@@ -218,6 +236,16 @@ public sealed class WindowsDesktopHost : IDesktopHost
         _positioning = true;
         try { PositionCore(child, surface, monitor); }
         finally { _positioning = false; }
+        if (ReferenceEquals(child, _desktop)) ApplyIdleMotion(); // The dock rectangle may have changed.
+    }
+
+    // Stops only the Dock's idle motion while it cannot be seen; it stays shown and interactive.
+    private void ApplyIdleMotion()
+    {
+        if (_disposed || _desktop is not { HostedContent: DockDesktopContentView dock } child) return;
+        Rect? target = dock.HasIdleAnimation && DesktopNative.GetWindowRect(child.Handle, out var bounds) ? bounds.ToRect() : null;
+        _activity?.TrackOcclusion(target, target is null ? 0 : _surface?.Root ?? 0);
+        dock.SetIdleMotionPaused(_activity?.IsOccluded == true || _presence?.IsUnseen == true);
     }
 
     private void PositionCore(DesktopShelfWindow child, ExplorerDesktopSurface surface, DesktopMonitor monitor)
@@ -322,11 +350,43 @@ public sealed class WindowsDesktopHost : IDesktopHost
 
     private nint NotificationMessage(nint window, int message, nint wParam, nint lParam, ref bool handled)
     {
-        if (message is 0x007E or 0x001A or 0x0218) _activity?.CheckNow();
+        // 0x8013 is the display-state registration below, which says nothing about windows.
+        if (message is 0x007E or 0x001A || message == 0x0218 && wParam != 0x8013) _activity?.CheckNow();
+        if (_presence?.Process(message, wParam, lParam) == true) ApplyIdleMotion();
         if (_taskbarCreated != 0 && message == _taskbarCreated) ScheduleRefresh("Explorer restarted", true);
-        if (message is 0x007E or 0x001A) ScheduleRefresh("Display or work area changed", true);
+        if (message == 0x007E) ScheduleRefresh("Display or work area changed", true);
+        if (message == 0x001A) SettingChanged(wParam.ToInt64());
         if (message == 0x0218 && wParam.ToInt64() is 7 or 18) ScheduleRefresh("Windows resumed", true);
         return 0;
+    }
+
+    // WM_SETTINGCHANGE is mostly unrelated to hosting (environment, policy, locale, theme);
+    // the views observe theme, contrast and motion preferences themselves.
+    private void SettingChanged(long parameter)
+    {
+        if (_disposed) return;
+        if (!_requestedDesktop)
+        {
+            ScheduleRefresh("Display or work area changed", true); // Preview only re-reads Monitors.
+            return;
+        }
+        var surfaceLost = _desktop is { } child && (_surface is not { IsAlive: true } || !DesktopNative.IsWindow(child.Handle));
+        var action = ClassifySettingChange(_builtTopology, ReadTopology(DesktopNative.GetMonitors()), surfaceLost, parameter);
+        if (action == SettingChangeAction.Rebuild) ScheduleRefresh("Display or work area changed", true);
+        else if (action == SettingChangeAction.RefreshIcons) ScheduleRefresh("Desktop icon settings changed", false);
+    }
+
+    private static MonitorState[] ReadTopology(IReadOnlyList<DesktopMonitor> monitors) =>
+        monitors.Select(m => new MonitorState(m, DesktopNative.GetDpiScaleForPhysicalRect(m.Bounds))).ToArray();
+
+    internal static SettingChangeAction ClassifySettingChange(IReadOnlyList<MonitorState>? built,
+        IReadOnlyList<MonitorState> current, bool surfaceLost, long parameter)
+    {
+        if (surfaceLost || built is null || !built.SequenceEqual(current)) return SettingChangeAction.Rebuild;
+        // SPI actions that can move desktop icons (or re-parent the icon view) without moving a monitor:
+        // wallpaper, icon spacing/font/metrics/images, non-client metrics and work area.
+        return parameter is 0x0014 or 0x000D or 0x0018 or 0x0022 or 0x002A or 0x002E or 0x002F or 0x0058
+            ? SettingChangeAction.RefreshIcons : SettingChangeAction.None;
     }
 
     private bool _manualPause;
@@ -414,8 +474,16 @@ public sealed class WindowsDesktopHost : IDesktopHost
             _rebuild = false;
             if (!rebuild && _surface is { } surface && _desktop is { } child)
             {
-                var icons = await ReadIconsAsync(surface);
-                if (IsCurrent(generation) && ReferenceEquals(_desktop, child)) child.SetIconBounds(icons);
+                try
+                {
+                    var icons = await ReadIconsAsync(surface);
+                    if (IsCurrent(generation) && ReferenceEquals(_desktop, child)) child.SetIconBounds(icons);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    // Explorer can be briefly unreadable while applying a change; the rebuild path retries.
+                    if (IsCurrent(generation) && ReferenceEquals(_desktop, child)) _rebuild = true;
+                }
                 return;
             }
             ReleaseDesktop();
@@ -540,6 +608,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
         _refresh.Stop();
         _refresh.Tick -= RefreshDesktop;
         ReleaseDesktop();
+        _presence?.Dispose();
         _notifications.RemoveHook(NotificationMessage);
         _notifications.Dispose();
     }

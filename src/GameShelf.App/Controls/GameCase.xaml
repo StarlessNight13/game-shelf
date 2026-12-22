@@ -1,16 +1,8 @@
-<Button x:Class="GameShelf.App.Controls.GameCase"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:controls="clr-namespace:GameShelf.App.Controls"
-        Cursor="Hand" Padding="0" BorderThickness="0"
-        VerticalAlignment="Bottom" Background="Transparent"
-        FocusVisualStyle="{x:Null}"
-        Style="{x:Null}"
-        AutomationProperties.Name="{Binding Title}"
-        AutomationProperties.AutomationId="{Binding Game.Id}"
-        AutomationProperties.HelpText="{Binding InvocationHelp}">
-  <Button.Template>
-    <ControlTemplate TargetType="Button">
+<!-- GameCase's template, parsed once and shared by every case; GameCase.xaml.cs sets the control's own properties. -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:controls="clr-namespace:GameShelf.App.Controls">
+    <ControlTemplate x:Key="GameCaseTemplate" TargetType="Button">
       <Grid>
         <Border x:Name="ShadowBacking" Background="#17191D" CornerRadius="2"
                 IsHitTestVisible="False" Effect="{x:Static controls:GameCase.SharedDropShadow}"/>
@@ -39,7 +31,7 @@
             </Grid>
             <Grid x:Name="SpineFace" Width="48" HorizontalAlignment="Center">
               <Border Background="{Binding Tint}"/>
-              <Image Source="{Binding Spine}" Stretch="{Binding SpineStretch}"/>
+              <Border x:Name="SpineArtwork" Background="{Binding SpineBrush}"/>
               <Border Background="#BD101216">
                 <Border.Style>
                   <Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed"/>
@@ -114,5 +106,4 @@
         </Trigger>
       </ControlTemplate.Triggers>
     </ControlTemplate>
-  </Button.Template>
-</Button>
+</ResourceDictionary>

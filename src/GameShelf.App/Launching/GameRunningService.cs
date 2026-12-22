@@ -18,6 +18,14 @@ internal readonly record struct RunningProcessSnapshot(
 internal interface IRunningProcessProbe
 {
     IReadOnlyList<RunningProcessSnapshot> Capture();
+
+    /// <summary>
+    /// Capture that may omit facts for untracked processes. Every live PID is still listed.
+    /// Start time and window are required for owned PIDs and matching paths; a null matcher
+    /// means no path identity is tracked.
+    /// </summary>
+    IReadOnlyList<RunningProcessSnapshot> Capture(IReadOnlySet<int> ownedProcessIds, Func<string, bool>? isTrackedPath)
+        => Capture();
 }
 
 internal interface IRunningWindowActivator
@@ -51,6 +59,10 @@ internal sealed class GameRunningService : IDisposable
     private readonly IRunningWindowActivator _activator;
     private readonly Dispatcher? _dispatcher;
     private readonly TimeSpan _interval;
+    private readonly TimeSpan _idleInterval;
+    private readonly TimeProvider _time;
+    private static readonly TimeSpan LaunchWindow = TimeSpan.FromSeconds(60);
+    private long? _lastLaunch;
     private readonly object _gate = new();
     private readonly Dictionary<string, TrackedGame> _games = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<OwnedObservation>> _owned = new(StringComparer.Ordinal);
@@ -68,12 +80,16 @@ internal sealed class GameRunningService : IDisposable
         IRunningProcessProbe probe,
         IRunningWindowActivator activator,
         Dispatcher? dispatcher = null,
-        TimeSpan? interval = null)
+        TimeSpan? interval = null,
+        TimeProvider? time = null)
     {
         _probe = probe ?? throw new ArgumentNullException(nameof(probe));
         _activator = activator ?? throw new ArgumentNullException(nameof(activator));
         _dispatcher = dispatcher;
         _interval = interval is { } value && value > TimeSpan.Zero ? value : TimeSpan.FromSeconds(2);
+        var idle = TimeSpan.FromSeconds(6);
+        _idleInterval = idle > _interval ? idle : _interval;
+        _time = time ?? TimeProvider.System;
     }
 
     public event EventHandler? RunningChanged;
@@ -96,6 +112,16 @@ internal sealed class GameRunningService : IDisposable
         get { lock (_gate) return _inFlight; }
     }
 
+    /// <summary>Fast while running or shortly after a launch; slower while only waiting.</summary>
+    internal TimeSpan PollingInterval
+    {
+        get { lock (_gate) return PollingIntervalLocked(); }
+    }
+
+    private TimeSpan PollingIntervalLocked() =>
+        _running.Count > 0 || (_lastLaunch is long launch && _time.GetElapsedTime(launch) < LaunchWindow)
+            ? _interval : _idleInterval;
+
     private bool HasTrackableTargetsLocked() =>
         _hasExactExecutableGame || _owned.Count > 0 || _observedExactPaths.Count > 0;
 
@@ -114,6 +140,7 @@ internal sealed class GameRunningService : IDisposable
     private void ApplyTimerState(bool shouldRun)
     {
         bool active;
+        TimeSpan interval;
         lock (_gate)
         {
             if (_disposed)
@@ -122,10 +149,13 @@ internal sealed class GameRunningService : IDisposable
                 return;
             }
             active = shouldRun && _active && (HasTrackableTargetsLocked() || _running.Count > 0);
+            interval = PollingIntervalLocked();
         }
         if (active)
         {
             _timer ??= CreateTimer();
+            // Assigning restarts the countdown, so only assign real changes.
+            if (_timer.Interval != interval) _timer.Interval = interval;
             if (!_timer.IsEnabled) _timer.Start();
         }
         else
@@ -171,10 +201,7 @@ internal sealed class GameRunningService : IDisposable
 
     private DispatcherTimer CreateTimer()
     {
-        var timer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher!)
-        {
-            Interval = _interval
-        };
+        var timer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher!);
         timer.Tick += (_, _) => _ = RefreshAsync();
         return timer;
     }
@@ -223,40 +250,43 @@ internal sealed class GameRunningService : IDisposable
     /// <summary>Records dispatch-time evidence. Does not publish running until a probe confirms it.</summary>
     public void ObserveLaunch(GameEntry game, LaunchProcessEvidence? evidence)
     {
-        if (evidence is null || game.IsDemo || game.Id.StartsWith("demo-", StringComparison.Ordinal)) return;
+        if (game.IsDemo || game.Id.StartsWith("demo-", StringComparison.Ordinal)) return;
         var shouldStartTimer = false;
         lock (_gate)
         {
             if (_disposed || !_games.TryGetValue(game.Id, out var track)) return;
-            _generation++;
-            var added = false;
-            var evidencePath = NormalizePath(evidence.ExecutablePath);
-            var pathIndependentlyMatches = evidencePath is not null
-                && track.ExactExecutablePath is not null
-                && string.Equals(evidencePath, track.ExactExecutablePath, StringComparison.OrdinalIgnoreCase);
-            if (evidencePath is not null && (evidence.IsValidatedExecutableIdentity || pathIndependentlyMatches))
+            _lastLaunch = _time.GetTimestamp();
+            shouldStartTimer = _active;
+            if (evidence is not null)
             {
-                if (!_observedExactPaths.TryGetValue(game.Id, out var paths))
+                // Invalidates any snapshot captured before this launch, so it cannot prune new evidence.
+                _generation++;
+                var evidencePath = NormalizePath(evidence.ExecutablePath);
+                var pathIndependentlyMatches = evidencePath is not null
+                    && track.ExactExecutablePath is not null
+                    && string.Equals(evidencePath, track.ExactExecutablePath, StringComparison.OrdinalIgnoreCase);
+                if (evidencePath is not null && (evidence.IsValidatedExecutableIdentity || pathIndependentlyMatches))
                 {
-                    paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    _observedExactPaths[game.Id] = paths;
+                    if (!_observedExactPaths.TryGetValue(game.Id, out var paths))
+                    {
+                        paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        _observedExactPaths[game.Id] = paths;
+                    }
+                    paths.Add(evidencePath);
                 }
-                if (paths.Add(evidencePath)) added = true;
+                if (evidence.ProcessId > 0 && evidence.StartTimeUtcTicks is long start && start > 0)
+                {
+                    if (!_owned.TryGetValue(game.Id, out var list))
+                    {
+                        list = [];
+                        _owned[game.Id] = list;
+                    }
+                    if (!list.Any(item => item.ProcessId == evidence.ProcessId && item.StartTimeUtcTicks == start))
+                    {
+                        list.Add(new OwnedObservation(evidence.ProcessId, start));
+                    }
+                }
             }
-            if (evidence.ProcessId > 0 && evidence.StartTimeUtcTicks is long start && start > 0)
-            {
-                if (!_owned.TryGetValue(game.Id, out var list))
-                {
-                    list = [];
-                    _owned[game.Id] = list;
-                }
-                if (!list.Any(item => item.ProcessId == evidence.ProcessId && item.StartTimeUtcTicks == start))
-                {
-                    list.Add(new OwnedObservation(evidence.ProcessId, start));
-                    added = true;
-                }
-            }
-            shouldStartTimer = added && _active;
         }
         if (shouldStartTimer) EnsureTimerState(true);
     }
@@ -274,9 +304,16 @@ internal sealed class GameRunningService : IDisposable
             if (!HasTrackableTargetsLocked() && _running.Count == 0) return Task.CompletedTask;
             if (_inFlight is { IsCompleted: false } running) return running;
             var generation = _generation;
+            var ownedIds = _owned.Values.SelectMany(list => list).Select(item => item.ProcessId).ToHashSet();
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var game in _games.Values)
+                if (game.ExactExecutablePath is { } exact) paths.Add(exact);
+            foreach (var observed in _observedExactPaths.Values) paths.UnionWith(observed);
+            Func<string, bool>? isTrackedPath = paths.Count == 0
+                ? null : path => NormalizePath(path) is { } normalized && paths.Contains(normalized);
             var probeTask = Task.Run<IReadOnlyList<RunningProcessSnapshot>?>(() =>
             {
-                try { return _probe.Capture(); }
+                try { return _probe.Capture(ownedIds, isTrackedPath); }
                 catch { return null; }
             });
             var task = PublishAfterProbeAsync(probeTask, generation);
@@ -291,7 +328,8 @@ internal sealed class GameRunningService : IDisposable
     {
         var snapshots = await probeTask.ConfigureAwait(false) ?? [];
         var changed = MatchAndUpdateLocked(generation, snapshots, out var stopTimer);
-        if (stopTimer) EnsureTimerState(false);
+        // Also applies the fast/idle interval that follows from this result.
+        EnsureTimerState(!stopTimer);
         if (!changed) return;
         if (_dispatcher is not null)
         {
@@ -361,9 +399,11 @@ internal sealed class GameRunningService : IDisposable
                 matchedPids.Clear();
                 if (_owned.TryGetValue(id, out var owned))
                 {
+                    // Drop exited (absent from a successful snapshot) and reused PIDs.
                     owned.RemoveAll(observation =>
                         byPid.TryGetValue(observation.ProcessId, out var snapshot)
-                        && snapshot.StartTimeUtcTicks is long actual && actual != observation.StartTimeUtcTicks);
+                            ? snapshot.StartTimeUtcTicks is long actual && actual != observation.StartTimeUtcTicks
+                            : byPid.Count > 0);
                     if (owned.Count == 0)
                     {
                         _owned.Remove(id);
@@ -511,11 +551,52 @@ internal sealed class WindowsRunningProcessProbe : IRunningProcessProbe
 
     private uint[] _pidBuffer = new uint[1024];
 
-    public IReadOnlyList<RunningProcessSnapshot> Capture()
+    public IReadOnlyList<RunningProcessSnapshot> Capture() =>
+        Capture(new HashSet<int>(), static _ => true);
+
+    public IReadOnlyList<RunningProcessSnapshot> Capture(IReadOnlySet<int> ownedProcessIds, Func<string, bool>? isTrackedPath)
     {
         var pids = EnumerateProcessIds(out var count);
         var result = new List<RunningProcessSnapshot>(count);
         if (count == 0) return result;
+
+        var tracked = new List<int>();
+        Span<char> pathBuffer = stackalloc char[1024];
+        for (var i = 0; i < count; i++)
+        {
+            var pid = pids[i];
+            if (pid == 0) continue;
+            var id = unchecked((int)pid);
+            if (id <= 0) continue;
+            string? path = null;
+            long? start = null;
+            var owned = ownedProcessIds.Contains(id);
+            var candidate = owned;
+            var handle = owned || isTrackedPath is not null
+                ? OpenProcess(ProcessQueryLimitedInformation, false, pid) : 0;
+            if (handle != 0)
+            {
+                try
+                {
+                    var length = (uint)pathBuffer.Length;
+                    if (isTrackedPath is not null
+                        && QueryFullProcessImageNameW(handle, 0, ref MemoryMarshal.GetReference(pathBuffer), ref length) && length > 0)
+                    {
+                        path = new string(pathBuffer[..(int)length]);
+                        candidate |= isTrackedPath(path);
+                    }
+                    if (candidate && GetProcessTimes(handle, out var creation, out _, out _, out _) && creation > 0)
+                    {
+                        try { start = DateTime.FromFileTimeUtc(creation).Ticks; }
+                        catch (ArgumentOutOfRangeException) { }
+                    }
+                }
+                finally { CloseHandle(handle); }
+            }
+            if (candidate) tracked.Add(result.Count);
+            result.Add(new RunningProcessSnapshot(id, path, 0, start));
+        }
+        if (tracked.Count == 0) return result;
 
         var mainWindows = new Dictionary<int, nint>();
         DesktopNative.EnumWindows((hwnd, _) =>
@@ -527,35 +608,9 @@ internal sealed class WindowsRunningProcessProbe : IRunningProcessProbe
             }
             return true;
         }, 0);
-
-        Span<char> pathBuffer = stackalloc char[1024];
-        for (var i = 0; i < count; i++)
-        {
-            var pid = pids[i];
-            if (pid == 0) continue;
-            var id = unchecked((int)pid);
-            if (id <= 0) continue;
-            string? path = null;
-            long? start = null;
-            var handle = OpenProcess(ProcessQueryLimitedInformation, false, pid);
-            if (handle != 0)
-            {
-                try
-                {
-                    var length = (uint)pathBuffer.Length;
-                    if (QueryFullProcessImageNameW(handle, 0, ref MemoryMarshal.GetReference(pathBuffer), ref length) && length > 0)
-                        path = new string(pathBuffer[..(int)length]);
-                    if (GetProcessTimes(handle, out var creation, out _, out _, out _) && creation > 0)
-                    {
-                        try { start = DateTime.FromFileTimeUtc(creation).Ticks; }
-                        catch (ArgumentOutOfRangeException) { }
-                    }
-                }
-                finally { CloseHandle(handle); }
-            }
-            mainWindows.TryGetValue(id, out var window);
-            result.Add(new RunningProcessSnapshot(id, path, window, start));
-        }
+        foreach (var index in tracked)
+            if (mainWindows.TryGetValue(result[index].ProcessId, out var window))
+                result[index] = result[index] with { MainWindowHandle = window };
         return result;
     }
 

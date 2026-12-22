@@ -58,6 +58,18 @@ public sealed class DockLaunchAnimationHost
     public bool ReducedMotion => _reducedMotion;
     public bool IsAnyActive => _active.Count > 0;
     public int ActiveCount => _active.Count;
+    /// <summary>True when no session needs per-frame Dock work: all are Aurora and past ignition.</summary>
+    internal bool HasOnlyHoldingAuroraSessions
+    {
+        get
+        {
+            foreach (var active in _active.Values)
+                if (active.Session.IsPhysicsDriven
+                    || !DockLaunchAnimationCatalog.Get(active.Spec.Kind).SupportsAuroraLighting)
+                    return false;
+            return true;
+        }
+    }
     public IReadOnlyCollection<string> ActiveKeys => _active.Keys.ToArray();
     public bool IsActive(string key) => _active.ContainsKey(key);
     public DockLaunchAnimationKind? ActiveKind(string key) =>
@@ -144,6 +156,27 @@ public sealed class DockLaunchAnimationHost
     {
         if (!_active.TryGetValue(key, out var active)) return false;
         return active.Session.BeginCompletion();
+    }
+
+    /// <summary>Refreshes adaptive overlay geometry for all active launch-animation sessions.</summary>
+    public void RefreshVisualMetrics()
+    {
+        if (_active.Count == 0) return;
+        foreach (var active in _active.Values)
+            active.Session.RefreshVisualMetrics();
+    }
+
+    /// <summary>Copies active Liquid Bleed crest displacements into a reusable buffer.</summary>
+    public void CopyActiveCrestSurges(List<(string Key, double LiftDip)> destination)
+    {
+        destination.Clear();
+        if (_active.Count == 0) return;
+        foreach (var (key, active) in _active)
+        {
+            var lift = active.Session.CrestLiftDip;
+            if (double.IsFinite(lift) && Math.Abs(lift) > 0.01)
+                destination.Add((key, lift));
+        }
     }
 
     public void Cancel(string key)
@@ -259,6 +292,8 @@ public sealed class DockLaunchAnimationHost
     private void OnRendering(object? sender, EventArgs args)
     {
         var now = args is RenderingEventArgs rendering ? rendering.RenderingTime : TimeSpan.Zero;
+        // A repeated RenderingTime is the same composed frame; do not step physics twice.
+        if (args is RenderingEventArgs && now == _lastRenderTime) return;
         var elapsed = now - _lastRenderTime;
         _lastRenderTime = now;
         if (elapsed <= TimeSpan.Zero || elapsed > TimeSpan.FromMilliseconds(100))

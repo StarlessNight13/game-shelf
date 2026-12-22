@@ -2,9 +2,11 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using System.IO;
 using GameShelf.App.Presentation;
 using GameShelf.App.Presentation.LiquidDock;
@@ -316,18 +318,19 @@ internal static class DockChecks
 
         // Liquid Dock live surface: renderer-backed snapshot, reference modes, bounded
         // simulation window, stable hit targets, running tracking, ripple and scroll.
+        LayoutDock(dock);
         var renderer = dock.FindName("LiquidRenderer") as GameShelf.App.Presentation.LiquidDock.LiquidDockRenderer
             ?? throw new InvalidOperationException("The production Dock must host a LiquidDockRenderer.");
         Require(ReferenceEquals(renderer.Parent, dock.FindName("TrayVisibilityHost"))
                 && renderer.IsHitTestVisible == false,
             "The Liquid Dock renderer must sit in the tray visibility layer as a non-hit-test visual.");
-        Require(dock.AnchorMode == DockAnchorMode.EdgeConnected && dock.CoverMode == DockCoverMode.LiquidBleed,
-            "The live Dock must default to Edge-Connected Liquid Bleed reference modes.");
+        Require(dock.AnchorMode == DockAnchorMode.EdgeConnected,
+            "The live Dock must default to Edge-Connected anchor mode.");
         var liquid = dock.CurrentNumericSnapshot
             ?? throw new InvalidOperationException("The live Dock must publish a numeric snapshot.");
         Require(dock.CurrentRenderSnapshot is { Items.Count: > 0 } render
                 && ReferenceEquals(renderer.Snapshot, render)
-                && render.BleedMix > 0.99 && render.EdgeMix > 0.99
+                && render.EdgeMix > 0.99
                 && Math.Abs(render.Contour.BottomY - render.Contour.StageHeight) < 0.01
                 && liquid.Count == dock.LiquidWindowCount && dock.LiquidWindowCount < games.Length
                 && dock.LiquidWindowCount <= 40 && dock.LiquidSimulation.Count == dock.LiquidWindowCount
@@ -335,12 +338,15 @@ internal static class DockChecks
             "A large Dock library must bound the numeric simulation to a finite viewport window.");
         var firstItem = dock.CurrentRenderSnapshot!.Items[0];
         var hitX = firstItem.CenterX;
-        var hitY = dock.PreferredWindowSize.Height - 10;
-        var liquidHit = (int?)typeof(DockView)
-            .GetMethod("LiquidHitTest", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(dock, [new Point(hitX, hitY)]);
+        var hitPoint = new Point(hitX, dock.ActualHeight - 10);
+        Require(firstItem.Id == games[0].Id
+            && renderer.GetSilhouette(dock.CurrentRenderSnapshot.Contour)?.FillContains(hitPoint) == true,
+            "The first-item hit-test point must be on the rendered cover within the arranged Dock.");
+        var liquidHit = (int)InvokeDock(dock, "LiquidHitTest", hitPoint)!;
         Require(liquidHit == 0,
             $"Stable Liquid Dock hit testing must map the first visible rendered item back to its global index, got {liquidHit}.");
+        Require((int)InvokeDock(dock, "LiquidHitTest", new Point(hitX, dock.ActualHeight + 10))! == -1,
+            "The same X coordinate below the arranged Dock must miss the first item.");
         var beforeScroll = dock.ScrollOffset;
         ((Button)dock.FindName("NextButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Require(dock.ScrollOffset > beforeScroll && dock.RealizedGameCount < 100
@@ -381,25 +387,22 @@ internal static class DockChecks
         Require(!dock.LiquidSimulation.IsSettled, "Ripple injection must wake the numeric Liquid Dock simulation.");
         dock.SetRunningGames([]);
 
-        dock.CoverMode = DockCoverMode.Circles;
         dock.AnchorMode = DockAnchorMode.Floating;
         dock.SettleLiquidForTesting();
-        var circlesFloat = dock.CurrentRenderSnapshot!;
-        Require(circlesFloat.BleedMix < 0.01 && circlesFloat.EdgeMix < 0.01
-                && circlesFloat.Contour.BottomY < circlesFloat.Contour.StageHeight - 1
-                && circlesFloat.Items.All(item => Math.Abs(item.CircleRadius - 25) > 0.01),
-            "Circles + Floating must drive the reference crossfade and scaled 26-DIP clearance.");
-        dock.CoverMode = DockCoverMode.LiquidBleed;
+        var floatingBleed = dock.CurrentRenderSnapshot!;
+        Require(floatingBleed.EdgeMix < 0.01
+                && floatingBleed.Contour.BottomY < floatingBleed.Contour.StageHeight - 1,
+            "Floating anchor must morph off the bottom edge with clearance.");
         dock.AnchorMode = DockAnchorMode.EdgeConnected;
         dock.SettleLiquidForTesting();
         var bleedEdge = dock.CurrentRenderSnapshot!;
-        Require(bleedEdge.BleedMix > 0.99 && bleedEdge.EdgeMix > 0.99
+        Require(bleedEdge.EdgeMix > 0.99
                 && Math.Abs(bleedEdge.Contour.BottomY - bleedEdge.Contour.StageHeight) < 0.01,
-            "Liquid Bleed + Edge-Connected must return flush to the work-area stage bottom.");
+            "Edge-Connected must return flush to the work-area stage bottom.");
 
         dock.SetLiquidReducedMotionForTesting(true);
         var reducedBefore = dock.LiquidSimulation.IsSettled && dock.LiquidSimulation.IsSuspended;
-        Require(reducedBefore && dock.CurrentRenderSnapshot!.ReducedMotion && !dock.IsFrameSubscribed
+        Require(reducedBefore && dock.CurrentRenderSnapshot!.ReducedMotion && !dock.IsFrameLoopActive
                 && renderer.ReducedMotionOverride == true,
             "Reduced motion must snapshot a settled, suspended, frame-free endpoint.");
         dock.SetLiquidReducedMotionForTesting(false);
@@ -418,7 +421,7 @@ internal static class DockChecks
         Directory.Delete(artworkDirectory, recursive: true);
 
         dock.SetSuspended(true);
-        Require(dock.IsSuspended && dock.GetInteractiveBounds().Count == 0 && !dock.IsFrameSubscribed,
+        Require(dock.IsSuspended && dock.GetInteractiveBounds().Count == 0 && !dock.IsFrameLoopActive,
             "Suspension must clear interactive bounds and animation callbacks.");
         dock.SetSuspended(false);
         dock.SetGames([]);
@@ -566,6 +569,51 @@ internal static class DockChecks
 
         CheckLiquidViewportRegressions();
         CheckResponsiveLiquidMetrics();
+        CheckFloatingBleedBidirectionalBulge();
+    }
+
+    private static void CheckFloatingBleedBidirectionalBulge()
+    {
+        var games = Enumerable.Range(0, 8)
+            .Select(i => new GameEntry($"fb-{i}", $"Floating {i}", "Fixture", "#384F63"))
+            .ToArray();
+        var dock = new DockView
+        {
+            AvailableWidth = 1040,
+            AnchorMode = DockAnchorMode.Floating,
+            IsHitTestVisible = false
+        };
+        dock.SetGames(games);
+        LayoutDock(dock);
+        dock.SettleLiquidForTesting();
+
+        var restSnap = dock.CurrentRenderSnapshot
+            ?? throw new InvalidOperationException("Missing rest render snapshot for Floating Liquid Bleed check.");
+        var restMinTop = restSnap.Contour.TopContour.Min(p => p.Y);
+        var restMaxBottom = restSnap.Contour.BottomContour.Max(p => p.Y);
+        var restBounds = (Rect?)InvokeDock(dock, "GetLiquidDockBounds")
+            ?? throw new InvalidOperationException("Missing rest interactive bounds for Floating Liquid Bleed check.");
+
+        InvokeDock(dock, "FocusIndex", 4);
+        InvokeDock(dock, "ApplyLiquidSnapshot");
+        dock.SettleLiquidForTesting();
+        LayoutDock(dock);
+
+        var hoverSnap = dock.CurrentRenderSnapshot
+            ?? throw new InvalidOperationException("Missing hover render snapshot for Floating Liquid Bleed check.");
+        var hoverMinTop = hoverSnap.Contour.TopContour.Min(p => p.Y);
+        var hoverMaxBottom = hoverSnap.Contour.BottomContour.Max(p => p.Y);
+        var hoverBounds = (Rect?)InvokeDock(dock, "GetLiquidDockBounds")
+            ?? throw new InvalidOperationException("Missing hover interactive bounds for Floating Liquid Bleed check.");
+
+        Require(hoverMinTop < restMinTop - 5.0
+            && hoverMaxBottom > restMaxBottom + 5.0
+            && hoverMaxBottom < hoverSnap.Contour.StageHeight - 1.0,
+            $"Floating Liquid Bleed hover must bulge both up and down inside the stage (top {restMinTop:F1}->{hoverMinTop:F1}, bottom {restMaxBottom:F1}->{hoverMaxBottom:F1}, stage {hoverSnap.Contour.StageHeight:F1}).");
+        Require(hoverBounds.Bottom > restBounds.Bottom + 5.0
+            && hoverBounds.Bottom >= hoverMaxBottom - 0.01
+            && hoverBounds.Top <= hoverMinTop + 0.01,
+            $"Floating Liquid Bleed interactive bounds ({hoverBounds}) must expand around both the upper ({hoverMinTop:F1}) and lower ({hoverMaxBottom:F1}) wave bulges.");
     }
 
     private static void CheckResponsiveLiquidMetrics()
@@ -604,28 +652,21 @@ internal static class DockChecks
         var largeLibrary = Enumerable.Range(0, 1050)
             .Select(i => new GameEntry($"resp-large-{i:0000}", $"Large {i}", "Fixture", "#5A3A2A"))
             .ToArray();
-        var modes = new[]
-        {
-            (DockAnchorMode.EdgeConnected, DockCoverMode.LiquidBleed),
-            (DockAnchorMode.EdgeConnected, DockCoverMode.Circles),
-            (DockAnchorMode.Floating, DockCoverMode.LiquidBleed),
-            (DockAnchorMode.Floating, DockCoverMode.Circles)
-        };
+        var anchors = new[] { DockAnchorMode.EdgeConnected, DockAnchorMode.Floating };
         foreach (var width in new[] { 400.0, 480.0, 640.0 })
         foreach (var library in new[] { smallLibrary, largeLibrary })
         {
             var dock = new DockView { AvailableWidth = width, IsHitTestVisible = false };
             dock.SetGames(library);
             LayoutDock(dock);
-            foreach (var (anchor, cover) in modes)
+            foreach (var anchor in anchors)
             {
                 dock.AnchorMode = anchor;
-                dock.CoverMode = cover;
                 InvokeDock(dock, "ApplyLiquidSnapshot");
                 dock.SettleLiquidForTesting();
                 LayoutDock(dock);
                 var metrics = dock.LiquidMetrics;
-                var context = $"{width}x{library.Length} {anchor}/{cover}";
+                var context = $"{width}x{library.Length} {anchor}";
                 Require(metrics.Scale >= minimumScale - 1e-6
                     && metrics.IconSize >= LiquidDockMetrics.ReferenceIconSize * minimumScale - 0.01,
                     $"{context}: responsive scale must not fall below the readable floor (scale {metrics.Scale:F3}, icon {metrics.IconSize:F2}).");
@@ -674,10 +715,7 @@ internal static class DockChecks
                 Require(dock.LiquidWindowStart + dock.LiquidSimulation.PrimaryIndex == centerIndex
                     && checkedFocus.CenterX >= -0.5 && checkedFocus.CenterX <= metrics.StageWidth + 0.5,
                     $"{context}: central keyboard focus must remain visible and mapped.");
-                if (cover == DockCoverMode.Circles)
-                    CheckCircleTitleClearance(checkedSnapshot, checkedFocus, metrics, context);
-                else
-                    CheckBleedTitleZone(checkedSnapshot, metrics, context);
+                CheckBleedTitleZone(checkedSnapshot, metrics, context);
 
                 foreach (var target in new[] { 0, library.Length - 1 })
                 {
@@ -695,7 +733,7 @@ internal static class DockChecks
                         $"{context}: FocusIndex({target}) must keep its target onscreen with clamped scroll.");
                 }
 
-                if (library.Length == largeLibrary.Length && anchor == DockAnchorMode.EdgeConnected && cover == DockCoverMode.LiquidBleed)
+                if (library.Length == largeLibrary.Length && anchor == DockAnchorMode.EdgeConnected)
                 {
                     InvokeDock(dock, "LiquidScrollBy", -dock.ScrollOffset);
                     InvokeDock(dock, "ApplyLiquidSnapshot");
@@ -714,27 +752,6 @@ internal static class DockChecks
                 }
             }
         }
-    }
-
-    private static void CheckCircleTitleClearance(LiquidDockRenderSnapshot snapshot, LiquidDockItemRenderState focus,
-        LiquidDockMetrics metrics, string context)
-    {
-        var scale = metrics.Scale;
-        var circleBottom = focus.CircleCenterY + focus.CircleRadius * Math.Max(1.0, focus.CircleScale);
-        var rawFont = LiquidDockRenderMetrics.TitleFontSize * scale;
-        var fontSize = Math.Max(LiquidDockRenderMetrics.MinimumReadableTitleFontSize, rawFont);
-        var fontLayoutScale = fontSize / LiquidDockRenderMetrics.TitleFontSize;
-        var isClamped = fontSize > rawFont + 1e-6;
-        var minPillGap = isClamped ? 1.5 : 0.75 * scale;
-        var padY = 1.0 * fontLayoutScale;
-        var requiredBaseline = snapshot.RunningPillTopOffset + fontSize * 0.30 + padY + minPillGap;
-        var baseline = Math.Max(snapshot.TitleBaselineOffset, requiredBaseline);
-        var bottomY = snapshot.Contour.BottomY;
-        var maxBaseline = Math.Max(0, bottomY - fontSize * 0.8 - padY);
-        baseline = Math.Min(baseline, maxBaseline);
-        var titleTop = bottomY - baseline - fontSize * 0.8;
-        Require(titleTop >= circleBottom,
-            $"{context}: circles title must sit under the cover medallion without overlapping (title top {titleTop:F1}, medallion bottom {circleBottom:F1}).");
     }
 
     private static void CheckBleedTitleZone(LiquidDockRenderSnapshot snapshot, LiquidDockMetrics metrics, string context)
@@ -795,54 +812,46 @@ internal static class DockChecks
         var referenceFocusX = referenceFocus.CenterX;
         var referenceFocusGlobal = _GameIndexes(dock)[focusId];
 
-        var modes = new[]
-        {
-            (DockAnchorMode.EdgeConnected, DockCoverMode.LiquidBleed),
-            (DockAnchorMode.EdgeConnected, DockCoverMode.Circles),
-            (DockAnchorMode.Floating, DockCoverMode.LiquidBleed),
-            (DockAnchorMode.Floating, DockCoverMode.Circles)
-        };
-        foreach (var (anchor, cover) in modes)
+        var anchors = new[] { DockAnchorMode.EdgeConnected, DockAnchorMode.Floating };
+        foreach (var anchor in anchors)
         {
             dock.AnchorMode = anchor;
-            dock.CoverMode = cover;
             InvokeDock(dock, "ApplyLiquidSnapshot");
             dock.SettleLiquidForTesting();
             LayoutDock(dock);
             var snapshot = dock.CurrentRenderSnapshot
-                ?? throw new InvalidOperationException($"No render snapshot for {anchor}/{cover}.");
+                ?? throw new InvalidOperationException($"No render snapshot for {anchor}.");
             var focus = snapshot.Items.FirstOrDefault(item => item.Id == focusId)
-                ?? throw new InvalidOperationException($"Focused game disappeared after switching to {anchor}/{cover}.");
+                ?? throw new InvalidOperationException($"Focused game disappeared after switching to {anchor}.");
             var stageWidth = snapshot.Contour.StageWidth;
             var stageHeight = snapshot.Contour.StageHeight;
             Require(double.IsFinite(focus.CenterX) && focus.CenterX >= -0.5 && focus.CenterX <= stageWidth + 0.5
                 && focus.SlotLeft < stageWidth && focus.SlotRight > 0,
-                $"{anchor}/{cover}: focused target must remain inside the viewport, got center {focus.CenterX:F1}, slot {focus.SlotLeft:F1}..{focus.SlotRight:F1}.");
+                $"{anchor}: focused target must remain inside the viewport, got center {focus.CenterX:F1}, slot {focus.SlotLeft:F1}..{focus.SlotRight:F1}.");
             Require(Math.Abs(focus.CenterX - referenceFocusX) < 2.0,
-                $"{anchor}/{cover}: mode switch must preserve the focused viewport anchor ({referenceFocusX:F1} -> {focus.CenterX:F1}).");
+                $"{anchor}: anchor switch must preserve the focused viewport anchor ({referenceFocusX:F1} -> {focus.CenterX:F1}).");
             Require(!snapshot.ExtendOuterCoversToStageEdges,
-                $"{anchor}/{cover}: an interior middle slice must not extend cover clips to the stage edges.");
+                $"{anchor}: an interior middle slice must not extend cover clips to the stage edges.");
             Require(snapshot.Contour.TopContour.Count > 0
                 && snapshot.Contour.TopContour.Min(point => point.X) < stageWidth
                 && snapshot.Contour.TopContour.Max(point => point.X) > 0
                 && snapshot.Contour.BottomContour.Count > 0,
-                $"{anchor}/{cover}: scrolled contour must overlap the viewport instead of sitting offscreen.");
+                $"{anchor}: scrolled contour must overlap the viewport instead of sitting offscreen.");
             Require(dock.ScrollOffset >= -0.01 && dock.ScrollOffset <= dock.MaximumScroll + 0.01,
-                $"{anchor}/{cover}: scroll offset {dock.ScrollOffset:F1} must stay clamped to 0..{dock.MaximumScroll:F1}.");
-            RequireNavClear(dock, $"{anchor}/{cover}");
+                $"{anchor}: scroll offset {dock.ScrollOffset:F1} must stay clamped to 0..{dock.MaximumScroll:F1}.");
+            RequireNavClear(dock, $"{anchor}");
             var pixels = CaptureDockPixels(dock);
             var pixelWidth = Math.Max(1, (int)Math.Ceiling(dock.PreferredWindowSize.Width));
             var pixelHeight = Math.Max(1, (int)Math.Ceiling(dock.PreferredWindowSize.Height));
             Require(CountOpaquePixelsNearColumn(pixels, pixelWidth, pixelHeight,
                     (int)Math.Round(focus.CenterX), Math.Max(8, (int)Math.Round(12 * dock.LiquidMetrics.Scale))) > 20,
-                $"{anchor}/{cover}: focused target region must render nonblank pixels.");
+                $"{anchor}: focused target region must render nonblank pixels.");
             Require(dock.LiquidWindowStart + dock.LiquidSimulation.PrimaryIndex == referenceFocusGlobal,
-                $"{anchor}/{cover}: focused global id must map back to index {referenceFocusGlobal}, got {dock.LiquidWindowStart + dock.LiquidSimulation.PrimaryIndex}.");
+                $"{anchor}: focused global id must map back to index {referenceFocusGlobal}, got {dock.LiquidWindowStart + dock.LiquidSimulation.PrimaryIndex}.");
         }
 
         // Size changes preserve the focused viewport anchor when possible and keep focus reachable when clamped.
         dock.AnchorMode = DockAnchorMode.EdgeConnected;
-        dock.CoverMode = DockCoverMode.LiquidBleed;
         InvokeDock(dock, "ApplyLiquidSnapshot");
         dock.SettleLiquidForTesting();
         var focusBeforeSize = FindRenderItem(dock, focusId)?.CenterX
@@ -895,20 +904,18 @@ internal static class DockChecks
             return (dock.ScrollOffset + dock.LiquidMetrics.StageWidth * 0.5 - flank) / column;
         }
         var anchorIndex = AnchorIndex();
-        foreach (var (anchor, cover) in modes)
+        foreach (var anchor in anchors)
         {
             dock.AnchorMode = anchor;
-            dock.CoverMode = cover;
             InvokeDock(dock, "ApplyLiquidSnapshot");
             dock.SettleLiquidForTesting();
             var nextAnchor = AnchorIndex();
             Require(Math.Abs(nextAnchor - anchorIndex) < 0.08,
-                $"{anchor}/{cover}: global viewport centre anchor drifted from {anchorIndex:F3} to {nextAnchor:F3}.");
+                $"{anchor}: global viewport centre anchor drifted from {anchorIndex:F3} to {nextAnchor:F3}.");
             Require(dock.ScrollOffset >= -0.01 && dock.ScrollOffset <= dock.MaximumScroll + 0.01,
-                $"{anchor}/{cover}: global anchor scroll must remain clamped.");
+                $"{anchor}: global anchor scroll must remain clamped.");
         }
         dock.AnchorMode = DockAnchorMode.EdgeConnected;
-        dock.CoverMode = DockCoverMode.LiquidBleed;
         InvokeDock(dock, "ApplyLiquidSnapshot");
         dock.SettleLiquidForTesting();
         LayoutDock(dock);
@@ -1043,6 +1050,225 @@ internal static class DockChecks
         }
         Require(firstButton is not null && !string.IsNullOrWhiteSpace(firstAutomationName),
             "Narrow stage regression must inspect the first accessible icon host.");
+    }
+
+    internal static void CheckIdleAnimationContracts()
+    {
+        var games = Enumerable.Range(0, 6)
+            .Select(i => new GameEntry($"idle-{i}", $"Idle {i}", "Fixture", "#384F63"))
+            .ToArray();
+        var dock = new DockView { AvailableWidth = 640, IsHitTestVisible = false };
+        // An unattached visual is never IsVisible. The source stays hidden and never activates.
+        using var source = new HwndSource(new HwndSourceParameters("Game Shelf smoke idle animation")
+        {
+            WindowStyle = unchecked((int)0x80000000), // WS_POPUP without WS_VISIBLE.
+            ExtendedWindowStyle = 0x08000000, // WS_EX_NOACTIVATE.
+            Width = 0, Height = 0, PositionX = -32000, PositionY = -32000
+        });
+        source.RootVisual = dock;
+        SetDockField(dock, "_loaded", true);
+        dock.ApplyLaunchReducedMotion(false);
+        dock.SetGames(games);
+        LayoutDock(dock);
+        dock.SettleLiquidForTesting();
+
+        // None keeps the frame loop idle at rest.
+        dock.IdleAnimation = DockIdleAnimationKind.None;
+        Require(!dock.IsFrameLoopActive, "IdleAnimation.None at rest must not subscribe frames or run a timer.");
+
+        var restSnap = dock.CurrentRenderSnapshot
+            ?? throw new InvalidOperationException("Missing rest render snapshot for idle check.");
+        var restNumeric = dock.CurrentNumericSnapshot;
+        var restTop = restSnap.Contour.TopContour.ToArray();
+        var restSlots = restSnap.Items.Select(item => (item.Id, item.SlotLeft, item.SlotRight, item.CenterX)).ToArray();
+
+        // Liquid subscribes frames, subtly deforms the contour, and leaves item geometry stable.
+        dock.IdleAnimation = DockIdleAnimationKind.Liquid;
+        Require(dock.IsIdleFrameTimerRunning && !dock.IsFrameSubscribed,
+            "Pure IdleAnimation.Liquid must tick from the timer without holding the Rendering subscription.");
+        InvokeDock(dock, "AdvanceIdleState", 0.9);
+        InvokeDock(dock, "ApplyLiquidAnimationFrame");
+        var movedSnap = dock.CurrentRenderSnapshot
+            ?? throw new InvalidOperationException("Missing active idle render snapshot.");
+        var maxDelta = movedSnap.Contour.TopContour
+            .Zip(restTop, (a, b) => Math.Abs(a.Y - b.Y) + Math.Abs(a.X - b.X))
+            .Max();
+        Require(maxDelta > 0.05, $"IdleAnimation.Liquid must subtly deform the outer contour (maxDelta={maxDelta:F4}).");
+        var movedSlots = movedSnap.Items.Select(item => (item.Id, item.SlotLeft, item.SlotRight, item.CenterX)).ToArray();
+        Require(movedSlots.SequenceEqual(restSlots),
+            "IdleAnimation.Liquid must leave item slots and centers untouched.");
+
+        Require(ReferenceEquals(restNumeric, dock.CurrentNumericSnapshot) && ReferenceEquals(restSnap.Items, movedSnap.Items),
+            "Idle frames must reuse the settled simulation snapshot and render items.");
+
+        var renderer = (LiquidDockRenderer)dock.FindName("LiquidRenderer")!;
+        CaptureDockPixels(dock); // Populate retained drawings before exercising a second idle frame.
+        InvokeDock(dock, "AdvanceIdleState", 0.1);
+        InvokeDock(dock, "ApplyLiquidAnimationFrame");
+        var retainedPixels = CaptureDockPixels(dock);
+        Require(retainedPixels.Any(value => value != 0), "The idle rendering fixture must draw visible pixels.");
+        renderer.Update(dock.CurrentRenderSnapshot);
+        renderer.InvalidateVisual();
+        Require(retainedPixels.SequenceEqual(CaptureDockPixels(dock)),
+            "A retained idle frame must render the same pixels as direct drawing of the same snapshot.");
+
+        // Turning off resets deformation back to rest.
+        dock.IdleAnimation = DockIdleAnimationKind.None;
+        InvokeDock(dock, "AdvanceIdleState", 0.1);
+        InvokeDock(dock, "AdvanceIdleState", 0.1);
+        InvokeDock(dock, "ApplyLiquidAnimationFrame");
+        var resetSnap = dock.CurrentRenderSnapshot!;
+        var resetDelta = resetSnap.Contour.TopContour
+            .Zip(restTop, (a, b) => Math.Abs(a.Y - b.Y) + Math.Abs(a.X - b.X))
+            .Max();
+        Require(resetDelta < 1e-6, "Switching IdleAnimation to None must restore the rest contour.");
+
+        dock.IdleAnimation = DockIdleAnimationKind.SurfaceSheen;
+        CaptureDockPixels(dock);
+        Require(renderer.IsIdleSheenAnimating && !dock.IsFrameLoopActive
+            && ReferenceEquals(resetSnap, dock.CurrentRenderSnapshot),
+            "Surface Sheen must animate independently of the Dock frame loop and contour.");
+        renderer.HighContrastOverride = true;
+        CaptureDockPixels(dock);
+        Require(!renderer.IsIdleSheenAnimating, "High contrast must stop the sheen clock.");
+        renderer.HighContrastOverride = false;
+        CaptureDockPixels(dock);
+        Require(renderer.IsIdleSheenAnimating, "Sheen must resume after high contrast clears.");
+
+        dock.IdleAnimation = DockIdleAnimationKind.BreathingTide;
+        for (var i = 0; i < 50; i++) InvokeDock(dock, "AdvanceIdleState", 0.1);
+        InvokeDock(dock, "ApplyLiquidAnimationFrame");
+        Require(!renderer.IsIdleSheenAnimating && dock.IsIdleFrameTimerRunning && !dock.IsFrameSubscribed
+            && !dock.CurrentRenderSnapshot!.Contour.TopContour.SequenceEqual(restTop)
+            && ReferenceEquals(resetSnap.Items, dock.CurrentRenderSnapshot.Items),
+            "Breathing Tide must replace sheen with top contour motion and leave item geometry stable.");
+
+        dock.IdleAnimation = DockIdleAnimationKind.Ripples;
+        for (var i = 0; i < 6; i++) InvokeDock(dock, "AdvanceIdleState", 0.1);
+        InvokeDock(dock, "ApplyLiquidAnimationFrame");
+        Require(!dock.CurrentRenderSnapshot!.Contour.TopContour.SequenceEqual(restTop),
+            "Selecting Ripples must start a visible burst.");
+        for (var i = 0; i < 22; i++) InvokeDock(dock, "AdvanceIdleState", 0.1);
+        InvokeDock(dock, "CompositionTarget_Rendering", dock, EventArgs.Empty);
+        var rippleTimer = GetDockField<DispatcherTimer>(dock, "_idleRippleTimer");
+        Require(rippleTimer.IsEnabled && !dock.IsFrameLoopActive
+            && dock.CurrentRenderSnapshot!.Contour.TopContour.SequenceEqual(restTop),
+            "Ripples must restore the contour and unsubscribe during their timer-only rest.");
+        dock.IdleAnimation = DockIdleAnimationKind.None;
+        Require(!rippleTimer.IsEnabled, "Switching idle modes must cancel a pending ripple.");
+
+        // Suspension, ForceHideDockImmediate, reduced motion and unload pause idle frames cleanly.
+        dock.IdleAnimation = DockIdleAnimationKind.Liquid;
+        Require(dock.IsIdleFrameTimerRunning, "IdleAnimation.Liquid must restart before suspension check.");
+        dock.SetSuspended(true);
+        Require(!dock.IsFrameLoopActive, "SetSuspended(true) must pause idle frames.");
+        dock.SetSuspended(false);
+        LayoutDock(dock);
+        Require(dock.IsFrameLoopActive, "Resuming a visible dock with Liquid idle must restart frames.");
+
+        dock.SettleLiquidForTesting();
+        dock.ForceHideDockImmediate();
+        Require(!dock.IsFrameLoopActive, "ForceHideDockImmediate must pause idle frames.");
+
+        dock.ApplyLaunchReducedMotion(true);
+        dock.SetVisibilityReducedMotion(true);
+        dock.CompleteVisibilityToVisible();
+        Require(!dock.IsFrameLoopActive, "Reduced motion must pause idle frames.");
+
+        dock.ApplyLaunchReducedMotion(false);
+        dock.SetVisibilityReducedMotion(false);
+        CheckIdleDriverAndPauseContracts(dock, renderer, restTop);
+        typeof(DockView).GetMethod("DockView_Unloaded", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(dock, [dock, new RoutedEventArgs()]);
+        Require(!dock.IsFrameLoopActive, "Unloading DockView must stop idle frames.");
+    }
+
+    private static void CheckIdleDriverAndPauseContracts(DockView dock, LiquidDockRenderer renderer, Point[] restTop)
+    {
+        void Frame() => InvokeDock(dock, "CompositionTarget_Rendering", dock, EventArgs.Empty);
+        Point[] Top() => dock.CurrentRenderSnapshot!.Contour.TopContour.ToArray();
+
+        dock.IdleAnimation = DockIdleAnimationKind.None;
+        dock.IdleAnimation = DockIdleAnimationKind.Liquid;
+        dock.SettleLiquidForTesting();
+        Require(dock.IsIdleFrameTimerRunning && !dock.IsFrameSubscribed, "Settled Liquid idle must be timer-driven.");
+
+        // Interaction hands over to Rendering, and settling hands back.
+        dock.LiquidSimulation.InjectLaunchRipple(0);
+        InvokeDock(dock, "IdleFrameTimer_Tick", dock, EventArgs.Empty);
+        Require(dock.IsFrameSubscribed && !dock.IsIdleFrameTimerRunning,
+            "Motion during idle must move the frame loop to Rendering.");
+        // Settle the simulation alone so the Rendering handler itself has to hand back.
+        for (var i = 0; i < 600 && !dock.LiquidSimulation.IsSettled; i++)
+            dock.LiquidSimulation.Step(TimeSpan.FromMilliseconds(32));
+        Require(dock.LiquidSimulation.IsSettled && dock.IsFrameSubscribed, "The handback fixture must still be on Rendering.");
+        Thread.Sleep(2);
+        Frame();
+        Require(dock.IsIdleFrameTimerRunning && !dock.IsFrameSubscribed,
+            "Settling must move the frame loop back to the idle timer.");
+        dock.SettleLiquidForTesting();
+
+        // Pause freezes the phase without a jump, idempotently; resume continues from it.
+        InvokeDock(dock, "AdvanceIdleState", 0.1);
+        for (var i = 0; i < 4; i++) InvokeDock(dock, "AdvanceIdleState", 0.1);
+        InvokeDock(dock, "ApplyLiquidAnimationFrame");
+        var frozen = Top();
+        var time = GetDockField<double>(dock, "_idleTimeSeconds");
+        Require(!frozen.SequenceEqual(restTop), "The pause fixture must start from a deformed contour.");
+        dock.SetIdleMotionPaused(true);
+        dock.SetIdleMotionPaused(true);
+        InvokeDock(dock, "AdvanceIdleState", 0.1);
+        InvokeDock(dock, "ApplyLiquidAnimationFrame");
+        Require(!dock.IsFrameLoopActive && Top().SequenceEqual(frozen)
+            && GetDockField<double>(dock, "_idleTimeSeconds") == time,
+            "Paused idle motion must stop both frame drivers and hold the contour.");
+
+        // The paused Dock stays interactive and returns to a frame-free rest.
+        dock.LiquidSimulation.InjectLaunchRipple(0);
+        InvokeDock(dock, "StartLiquidFrames");
+        Require(dock.IsFrameSubscribed, "A paused Dock must still animate interaction.");
+        dock.SettleLiquidForTesting();
+        Thread.Sleep(2);
+        Frame();
+        Require(!dock.IsFrameLoopActive, "A paused, settled Dock must release the frame loop again.");
+
+        dock.SetIdleMotionPaused(false);
+        dock.SetIdleMotionPaused(false);
+        Require(dock.IsIdleFrameTimerRunning && !dock.IsFrameSubscribed
+            && GetDockField<double>(dock, "_idleTimeSeconds") == time && Top().SequenceEqual(frozen),
+            "Resuming must restart the idle timer from the held phase.");
+
+        dock.SetIdleMotionPaused(true);
+        dock.IdleAnimation = DockIdleAnimationKind.SurfaceSheen;
+        CaptureDockPixels(dock);
+        Require(!renderer.IsIdleSheenAnimating && !dock.IsFrameLoopActive, "A paused Dock must not start the sheen clock.");
+        dock.SetIdleMotionPaused(false);
+        CaptureDockPixels(dock);
+        Require(renderer.IsIdleSheenAnimating, "Resuming must restart the sheen.");
+        dock.SetIdleMotionPaused(true);
+        CaptureDockPixels(dock);
+        Require(!renderer.IsIdleSheenAnimating, "Pausing must stop the sheen clock.");
+        dock.SetIdleMotionPaused(false);
+
+        dock.IdleAnimation = DockIdleAnimationKind.Ripples;
+        for (var i = 0; i < 28; i++) InvokeDock(dock, "AdvanceIdleState", 0.1);
+        Frame();
+        var rippleTimer = GetDockField<DispatcherTimer>(dock, "_idleRippleTimer");
+        Require(rippleTimer.IsEnabled, "The Ripples pause fixture must reach its timer rest.");
+        dock.SetIdleMotionPaused(true);
+        Require(!rippleTimer.IsEnabled && !dock.IsFrameLoopActive, "Pausing must cancel the pending ripple.");
+        dock.SetIdleMotionPaused(false);
+        Require(rippleTimer.IsEnabled && !dock.IsFrameLoopActive, "Resuming during a ripple rest must re-arm it.");
+
+        // Cleanup paths stop a running idle timer immediately.
+        dock.IdleAnimation = DockIdleAnimationKind.BreathingTide;
+        Require(dock.IsIdleFrameTimerRunning, "Breathing Tide must be timer-driven.");
+        dock.ApplyLaunchReducedMotion(true);
+        Require(!dock.IsFrameLoopActive, "Reduced motion must stop a running idle timer.");
+        dock.ApplyLaunchReducedMotion(false);
+        dock.IdleAnimation = DockIdleAnimationKind.Liquid;
+        dock.SettleLiquidForTesting();
+        Require(dock.IsIdleFrameTimerRunning, "The unload fixture must have a running idle timer.");
     }
 
     private static void LayoutDock(DockView dock)

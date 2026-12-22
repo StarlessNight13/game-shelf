@@ -11,6 +11,16 @@ public static class ArtworkImage
 
     /// <summary>Validates and decodes a static PNG/JPEG, downscaling to fit the given pixel box.</summary>
     public static BitmapSource Decode(byte[] bytes, int maximumWidth, int maximumHeight)
+        => Decode(bytes, maximumWidth, maximumHeight, maximumWidth, maximumHeight);
+
+    /// <summary>
+    /// Like <see cref="Decode(byte[])"/>, but downscales further while the image still fills the given box.
+    /// Aspect is preserved and nothing is upscaled.
+    /// </summary>
+    internal static BitmapSource DecodeToFill(byte[] bytes, int fillWidth, int fillHeight)
+        => Decode(bytes, ArtworkDecodeTarget.MaximumWidth, ArtworkDecodeTarget.MaximumHeight, fillWidth, fillHeight);
+
+    private static BitmapSource Decode(byte[] bytes, int maximumWidth, int maximumHeight, int fillWidth, int fillHeight)
     {
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
         Interlocked.Increment(ref ArtworkRefreshDiagnostics.Decodes);
@@ -33,7 +43,15 @@ public static class ArtworkImage
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            if (frame.PixelWidth > maximumWidth || frame.PixelHeight > maximumHeight)
+            var widthScale = fillWidth / (double)frame.PixelWidth;
+            var heightScale = fillHeight / (double)frame.PixelHeight;
+            var fitScale = Math.Min(1, Math.Min(maximumWidth / (double)frame.PixelWidth, maximumHeight / (double)frame.PixelHeight));
+            if (Math.Max(widthScale, heightScale) < fitScale)
+            {
+                if (widthScale >= heightScale) bitmap.DecodePixelWidth = fillWidth;
+                else bitmap.DecodePixelHeight = fillHeight;
+            }
+            else if (frame.PixelWidth > maximumWidth || frame.PixelHeight > maximumHeight)
             {
                 if (frame.PixelWidth / (double)maximumWidth >= frame.PixelHeight / (double)maximumHeight) bitmap.DecodePixelWidth = maximumWidth;
                 else bitmap.DecodePixelHeight = maximumHeight;

@@ -3,11 +3,20 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:GameShelf.App.Controls"
              xmlns:presentation="clr-namespace:GameShelf.App.Presentation"
+             xmlns:ambient="clr-namespace:GameShelf.App.Presentation.AmbientLighting"
              Height="{x:Static presentation:ShelfMetrics.ViewHeight}"
              PreviewMouseMove="Shelf_PreviewMouseMove" MouseLeave="Shelf_MouseLeave"
              PreviewMouseDown="Shelf_PreviewMouseDown" PreviewKeyDown="Shelf_PreviewKeyDown"
              GotKeyboardFocus="Shelf_GotKeyboardFocus" LostKeyboardFocus="Shelf_LostKeyboardFocus">
   <Grid Background="Transparent">
+    <!-- Opt-in Dynamic Ambient Lighting (default off): a non-hit-testable, non-focusable glow
+         canvas behind the Shelf content. DesiredSize stays 0x0 and the host clips to the Shelf
+         bounds, so layout, hit geometry and the disabled state are unchanged; the Explorer host's
+         native window region still crops painting to the Shelf's interactive bounds (no separate
+         HWND, region or input change). -->
+    <Grid x:Name="AmbientLightingHost" IsHitTestVisible="False" Focusable="False" ClipToBounds="True">
+      <ambient:AmbientLightLayer x:Name="AmbientLightLayer" IsHitTestVisible="False"/>
+    </Grid>
     <ScrollViewer x:Name="Viewport" HorizontalScrollBarVisibility="Auto"
                   VerticalScrollBarVisibility="Disabled" CanContentScroll="False"
                   Focusable="False" Padding="8,8,8,0">

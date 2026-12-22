@@ -1,12 +1,5 @@
 namespace GameShelf.App.Presentation.LiquidDock;
 
-/// <summary>Reference cover presentation: round medallion circles or full-width liquid bleed.</summary>
-public enum LiquidDockCoverStyle
-{
-    Circles = 0,
-    LiquidBleed = 1
-}
-
 /// <summary>Reference anchor: floating rounded dock or bottom-attached droplet.</summary>
 public enum LiquidDockAnchor
 {
@@ -33,9 +26,9 @@ public sealed record LiquidDockAccordionLayout(
 
 /// <summary>
 /// Current per-item numeric presentation. <see cref="Bounds"/> and <see cref="ClipBounds"/>
-/// follow the animated row/bleed clip; <see cref="ImageBounds"/>, medallion and label fields
-/// mirror the reference renderer math; <see cref="TargetBounds"/> is the stable accordion target
-/// for the current primary index.
+/// follow the animated row/bleed clip; <see cref="ImageBounds"/> and label fields mirror the
+/// reference renderer math; <see cref="TargetBounds"/> is the stable accordion target for the
+/// current primary index.
 /// </summary>
 public sealed record LiquidDockItemSnapshot(
     int Index,
@@ -54,9 +47,6 @@ public sealed record LiquidDockItemSnapshot(
     double TitleX,
     double TitleY,
     double TitleOpacity,
-    double MedallionX,
-    double MedallionY,
-    double MedallionScale,
     double LocalWaveHeight,
     double WaveRatio);
 
@@ -77,26 +67,20 @@ public sealed record LiquidDockSnapshot(
     IReadOnlyList<LiquidDockItemSnapshot> Items);
 
 /// <summary>
-/// Pure accordion and hit-testing math plus the stateful Liquid Dock simulation. Circles select
-/// from the stable, non-hover layout. Liquid Bleed selects from the settled expanded layout so the
-/// open cover owns its full width. Neither uses animated positions, so targets cannot oscillate
-/// with spring motion.
+/// Pure Liquid Bleed accordion and hit-testing math plus the stateful Liquid Dock simulation.
+/// Selection uses the settled expanded layout so the open cover owns its full width without
+/// oscillating with spring motion.
 /// </summary>
 public static class LiquidDockLayout
 {
-    public const double PointerReachMinimum = 44;
-    public const double PointerReachFraction = 0.65;
-    public const double ClickReachMinimum = 36;
-    public const double ClickReachFraction = 0.56;
     public const double PointerRegionHeadroom = 34;
     public const double PointerRegionBottomSlop = 14;
     public const double PointerRegionSideSlop = 20;
 
-    /// <summary>Reference accordion width for one index at the given animated style blends.</summary>
+    /// <summary>Liquid Bleed accordion width for one index at the given animated anchor blend.</summary>
     public static double ColumnWidth(
         int index,
         int primaryIndex,
-        double modeT,
         double edgeT,
         LiquidDockMetrics metrics)
     {
@@ -106,19 +90,16 @@ public static class LiquidDockLayout
             throw new ArgumentOutOfRangeException(nameof(index), index, "Liquid Dock item index must be non-negative.");
         if (primaryIndex < -1)
             throw new ArgumentOutOfRangeException(nameof(primaryIndex), primaryIndex, "Primary index must be -1 or non-negative.");
-        if (!double.IsFinite(modeT) || !double.IsFinite(edgeT))
-            throw new ArgumentOutOfRangeException(nameof(modeT), "Liquid Dock mode blends must be finite.");
+        if (!double.IsFinite(edgeT))
+            throw new ArgumentOutOfRangeException(nameof(edgeT), "Liquid Dock anchor blend must be finite.");
 
-        var mode = LiquidDockPhysics.Clamp01(modeT);
-        var edge = LiquidDockPhysics.Clamp01(edgeT);
-        return ColumnWidthUnchecked(index, primaryIndex, mode, edge, metrics);
+        return ColumnWidthUnchecked(index, primaryIndex, LiquidDockPhysics.Clamp01(edgeT), metrics);
     }
 
-    internal static double ColumnWidthUnchecked(int index, int primaryIndex, double mode, double edge, LiquidDockMetrics metrics, int count = 0)
+    internal static double ColumnWidthUnchecked(int index, int primaryIndex, double edge, LiquidDockMetrics metrics, int count = 0)
     {
         var scale = metrics.Scale;
         var bleedWidth = LiquidDockPhysics.Lerp(80, 74, edge);
-        var circleWidth = LiquidDockPhysics.Lerp(70, 68, edge);
         if (primaryIndex >= 0)
         {
             var distance = Math.Abs(index - primaryIndex);
@@ -127,11 +108,6 @@ public static class LiquidDockLayout
                 : distance == 1
                     ? LiquidDockPhysics.Lerp(81, 75, edge)
                     : LiquidDockPhysics.Lerp(77, 71.5, edge);
-            circleWidth = distance == 0
-                ? LiquidDockPhysics.Lerp(78, 76, edge)
-                : distance == 1
-                    ? LiquidDockPhysics.Lerp(71, 69, edge)
-                    : LiquidDockPhysics.Lerp(68.5, 66.5, edge);
         }
 
         if (metrics.ResponsiveBleed)
@@ -148,7 +124,7 @@ public static class LiquidDockLayout
             bleedWidth = metrics.BleedColumnWidth / scale * weight * (count > 0 ? count / weightSum : 1);
         }
 
-        var width = (circleWidth * (1 - mode) + bleedWidth * mode) * scale;
+        var width = bleedWidth * scale;
         if (!double.IsFinite(width))
             throw new ArgumentOutOfRangeException(nameof(scale), "Liquid Dock column width overflowed.");
         return Math.Max(0, width);
@@ -158,7 +134,6 @@ public static class LiquidDockLayout
     public static LiquidDockAccordionLayout ComputeAccordion(
         int count,
         int primaryIndex,
-        double modeT,
         double edgeT,
         LiquidDockMetrics metrics)
     {
@@ -168,16 +143,15 @@ public static class LiquidDockLayout
             throw new ArgumentOutOfRangeException(nameof(count), count, "Liquid Dock item count must be non-negative.");
         if (primaryIndex < -1 || (count == 0 ? primaryIndex >= 0 : primaryIndex >= count))
             throw new ArgumentOutOfRangeException(nameof(primaryIndex), primaryIndex, "Primary index is outside the Liquid Dock item count.");
-        if (!double.IsFinite(modeT) || !double.IsFinite(edgeT))
-            throw new ArgumentOutOfRangeException(nameof(modeT), "Liquid Dock mode blends must be finite.");
+        if (!double.IsFinite(edgeT))
+            throw new ArgumentOutOfRangeException(nameof(edgeT), "Liquid Dock anchor blend must be finite.");
 
-        var mode = LiquidDockPhysics.Clamp01(modeT);
         var edge = LiquidDockPhysics.Clamp01(edgeT);
         var widths = new double[count];
         var total = 0.0;
         for (var i = 0; i < count; i++)
         {
-            widths[i] = ColumnWidthUnchecked(i, primaryIndex, mode, edge, metrics, count);
+            widths[i] = ColumnWidthUnchecked(i, primaryIndex, edge, metrics, count);
             total += widths[i];
         }
         if (!double.IsFinite(total))
@@ -201,49 +175,18 @@ public static class LiquidDockLayout
         return new LiquidDockAccordionLayout(slots, left, cursor);
     }
 
-    /// <summary>Non-hover accordion layout for the logical style/anchor; also the stable hit-test space.</summary>
+    /// <summary>Non-hover accordion layout for the logical anchor; also the stable hit-test space.</summary>
     public static LiquidDockAccordionLayout ComputeStable(
         int count,
-        LiquidDockCoverStyle coverStyle,
         LiquidDockAnchor anchor,
         LiquidDockMetrics metrics)
     {
-        ValidateStyle(coverStyle);
         ValidateAnchor(anchor);
         return ComputeAccordion(
             count,
             -1,
-            coverStyle == LiquidDockCoverStyle.LiquidBleed ? 1 : 0,
             anchor == LiquidDockAnchor.EdgeConnected ? 1 : 0,
             metrics);
-    }
-
-    /// <summary>Nearest stable column for pointer movement using the reference proximity threshold.</summary>
-    public static int SelectPointerTarget(
-        double stageX,
-        LiquidDockAccordionLayout stableLayout,
-        LiquidDockMetrics metrics)
-    {
-        ArgumentNullException.ThrowIfNull(stableLayout);
-        ArgumentNullException.ThrowIfNull(metrics);
-        metrics.Validate();
-        if (!double.IsFinite(stageX))
-            throw new ArgumentOutOfRangeException(nameof(stageX), stageX, "Pointer stage X must be finite.");
-
-        var best = -1;
-        var bestDistance = double.PositiveInfinity;
-        var scale = metrics.Scale;
-        foreach (var slot in stableLayout.Slots)
-        {
-            var distance = Math.Abs(stageX - slot.CenterX);
-            var reach = Math.Max(PointerReachMinimum * scale, slot.Width * PointerReachFraction);
-            if (distance < bestDistance && distance < reach)
-            {
-                bestDistance = distance;
-                best = slot.Index;
-            }
-        }
-        return best;
     }
 
     /// <summary>
@@ -267,7 +210,7 @@ public static class LiquidDockLayout
 
         var count = stableLayout.Count;
         var edge = anchor == LiquidDockAnchor.EdgeConnected ? 1.0 : 0.0;
-        var activeHalf = LiquidDockGeometry.ActiveHalfWidth(stableLayout.TotalWidth * 0.5, 1, edge, metrics);
+        var activeHalf = LiquidDockGeometry.ActiveHalfWidth(stableLayout.TotalWidth * 0.5, edge, metrics);
         if (count == 0 || Math.Abs(stageX - metrics.CenterX) > activeHalf) return -1;
 
         var index = currentPrimary;
@@ -297,7 +240,7 @@ public static class LiquidDockLayout
         for (var i = 0; i < count; i++)
         {
             if (i == primary) left = total;
-            total += ColumnWidthUnchecked(i, primary, 1, edge, metrics, count);
+            total += ColumnWidthUnchecked(i, primary, edge, metrics, count);
             if (i == primary) right = total;
         }
         var origin = metrics.CenterX - total * 0.5;
@@ -305,14 +248,13 @@ public static class LiquidDockLayout
     }
 
     /// <summary>
-    /// Vertical pointer-entry test using the stable target style/anchor and rest width.
+    /// Vertical pointer-entry test using the stable target anchor and rest width.
     /// <paramref name="headroom"/> (reference DIPs) overrides the default reach above the resting dock.
     /// </summary>
     public static bool IsPointerInDock(
         double stageX,
         double stageY,
         LiquidDockAccordionLayout stableLayout,
-        LiquidDockCoverStyle coverStyle,
         LiquidDockAnchor anchor,
         LiquidDockMetrics metrics,
         double headroom = PointerRegionHeadroom)
@@ -320,20 +262,18 @@ public static class LiquidDockLayout
         ArgumentNullException.ThrowIfNull(stableLayout);
         ArgumentNullException.ThrowIfNull(metrics);
         metrics.Validate();
-        ValidateStyle(coverStyle);
         ValidateAnchor(anchor);
         if (!double.IsFinite(stageX) || !double.IsFinite(stageY))
             throw new ArgumentOutOfRangeException(nameof(stageX), "Pointer coordinates must be finite.");
 
         var scale = metrics.Scale;
-        var mode = coverStyle == LiquidDockCoverStyle.LiquidBleed ? 1.0 : 0.0;
         var edge = anchor == LiquidDockAnchor.EdgeConnected ? 1.0 : 0.0;
         var contentHalf = stableLayout.TotalWidth * 0.5;
-        var activeHalf = LiquidDockGeometry.ActiveHalfWidth(contentHalf, mode, edge, metrics);
-        var bottomY = metrics.StageHeight - LiquidDockGeometry.FloatingClearance * scale * (1 - edge);
+        var activeHalf = LiquidDockGeometry.ActiveHalfWidth(contentHalf, edge, metrics);
+        var bottomY = metrics.StageHeight - LiquidDockGeometry.FloatingClearanceFor(metrics) * (1 - edge);
         var topY = bottomY - LiquidDockPhysics.Lerp(
             LiquidDockGeometry.FloatingDockHeight * scale,
-            LiquidDockGeometry.EdgeHeightCircles * scale,
+            LiquidDockGeometry.EdgeHeightBleed * scale,
             edge);
         return stageY >= topY - headroom * scale
             && stageY <= metrics.StageHeight + PointerRegionBottomSlop * scale
@@ -341,58 +281,17 @@ public static class LiquidDockLayout
             && stageX <= metrics.CenterX + activeHalf + PointerRegionSideSlop * scale;
     }
 
-    /// <summary>Click/direct activation hit test using stable columns and reference click reach.</summary>
-    public static int HitTest(
-        double stageX,
-        double stageY,
-        LiquidDockAccordionLayout stableLayout,
-        LiquidDockCoverStyle coverStyle,
-        LiquidDockAnchor anchor,
-        LiquidDockMetrics metrics)
-    {
-        ArgumentNullException.ThrowIfNull(stableLayout);
-        ArgumentNullException.ThrowIfNull(metrics);
-        metrics.Validate();
-        ValidateStyle(coverStyle);
-        ValidateAnchor(anchor);
-        if (!double.IsFinite(stageX) || !double.IsFinite(stageY))
-            throw new ArgumentOutOfRangeException(nameof(stageX), "Hit-test coordinates must be finite.");
-
-        var scale = metrics.Scale;
-        if (!IsInClickRows(stageY, anchor, metrics)) return -1;
-
-        var best = -1;
-        var bestDistance = double.PositiveInfinity;
-        foreach (var slot in stableLayout.Slots)
-        {
-            var distance = Math.Abs(stageX - slot.CenterX);
-            var reach = Math.Max(ClickReachMinimum * scale, slot.Width * ClickReachFraction);
-            if (distance < bestDistance && distance < reach)
-            {
-                bestDistance = distance;
-                best = slot.Index;
-            }
-        }
-        return best;
-    }
-
     internal static bool IsInClickRows(double stageY, LiquidDockAnchor anchor, LiquidDockMetrics metrics,
         double headroom = PointerRegionHeadroom)
     {
         var scale = metrics.Scale;
         var edge = anchor == LiquidDockAnchor.EdgeConnected ? 1.0 : 0.0;
-        var bottomY = metrics.StageHeight - LiquidDockGeometry.FloatingClearance * scale * (1 - edge);
+        var bottomY = metrics.StageHeight - LiquidDockGeometry.FloatingClearanceFor(metrics) * (1 - edge);
         var topY = bottomY - LiquidDockPhysics.Lerp(
             LiquidDockGeometry.FloatingDockHeight * scale,
-            LiquidDockGeometry.EdgeHeightCircles * scale,
+            LiquidDockGeometry.EdgeHeightBleed * scale,
             edge);
         return stageY >= topY - headroom * scale && stageY <= metrics.StageHeight;
-    }
-
-    internal static void ValidateStyle(LiquidDockCoverStyle coverStyle)
-    {
-        if (coverStyle is not (LiquidDockCoverStyle.Circles or LiquidDockCoverStyle.LiquidBleed))
-            throw new ArgumentOutOfRangeException(nameof(coverStyle), coverStyle, "Unknown Liquid Dock cover style.");
     }
 
     internal static void ValidateAnchor(LiquidDockAnchor anchor)
@@ -484,7 +383,6 @@ public sealed class LiquidDockSimulation
     private readonly LiquidDockMetrics _metrics;
     private readonly LiquidDockWaveField _wave;
 
-    private Spring _mode;
     private Spring _edge;
     private Spring _contentHalf;
     private Spring _focus;
@@ -498,7 +396,6 @@ public sealed class LiquidDockSimulation
     private double[] _rowRights = [];
 
     private int _count;
-    private LiquidDockCoverStyle _coverStyle;
     private LiquidDockAnchor _anchor;
     private LiquidDockAccordionLayout _stableLayout = null!;
     private int _primaryIndex = -1;
@@ -512,14 +409,11 @@ public sealed class LiquidDockSimulation
     public LiquidDockSimulation(
         int count,
         LiquidDockMetrics? metrics = null,
-        LiquidDockCoverStyle coverStyle = LiquidDockCoverStyle.LiquidBleed,
         LiquidDockAnchor anchor = LiquidDockAnchor.EdgeConnected)
     {
         _metrics = metrics ?? LiquidDockMetrics.Default;
         _metrics.Validate();
-        LiquidDockLayout.ValidateStyle(coverStyle);
         LiquidDockLayout.ValidateAnchor(anchor);
-        _coverStyle = coverStyle;
         _anchor = anchor;
         _wave = new LiquidDockWaveField(_metrics.Scale);
         Reset(count);
@@ -535,20 +429,6 @@ public sealed class LiquidDockSimulation
     public double PointerY => _pointerY;
     public bool IsSuspended => _suspended;
     public bool IsSettled => _suspended || (!_needsStep && AllSpringsSettled());
-
-    public LiquidDockCoverStyle CoverStyle
-    {
-        get => _coverStyle;
-        set
-        {
-            LiquidDockLayout.ValidateStyle(value);
-            if (_coverStyle == value) return;
-            _coverStyle = value;
-            RebuildStableLayout();
-            ResolvePrimaryFromInput();
-            _needsStep = true;
-        }
-    }
 
     public LiquidDockAnchor Anchor
     {
@@ -572,9 +452,7 @@ public sealed class LiquidDockSimulation
         if (count < 0)
             throw new ArgumentOutOfRangeException(nameof(count), count, "Liquid Dock item count must be non-negative.");
         _count = count;
-        var modeTarget = _coverStyle == LiquidDockCoverStyle.LiquidBleed ? 1.0 : 0.0;
         var edgeTarget = _anchor == LiquidDockAnchor.EdgeConnected ? 1.0 : 0.0;
-        _mode.Snap(modeTarget);
         _edge.Snap(edgeTarget);
         _focus.Snap(_metrics.CenterX);
         _wave.Reset();
@@ -588,7 +466,7 @@ public sealed class LiquidDockSimulation
         _rowLefts = new double[count];
         _rowRights = new double[count];
 
-        var rest = LiquidDockLayout.ComputeAccordion(count, -1, modeTarget, edgeTarget, _metrics);
+        var rest = LiquidDockLayout.ComputeAccordion(count, -1, edgeTarget, _metrics);
         _stableLayout = rest;
         _contentHalf.Snap(rest.TotalWidth * 0.5);
         for (var i = 0; i < count; i++)
@@ -616,7 +494,6 @@ public sealed class LiquidDockSimulation
         _suspended = true;
         var scale = _metrics.Scale;
         var positionTolerance = LiquidDockPhysics.ScaledPositionTolerance * scale;
-        _mode.StopPreservingValue(LiquidDockPhysics.DimensionlessPositionTolerance);
         _edge.StopPreservingValue(LiquidDockPhysics.DimensionlessPositionTolerance);
         _contentHalf.StopPreservingValue(positionTolerance);
         _focus.StopPreservingValue(positionTolerance);
@@ -648,7 +525,6 @@ public sealed class LiquidDockSimulation
             stageX,
             stageY,
             _stableLayout,
-            _coverStyle,
             _anchor,
             _metrics,
             PointerHeadroom);
@@ -737,8 +613,6 @@ public sealed class LiquidDockSimulation
     /// <summary>Click hit test matching the hover target, returning an item index or -1.</summary>
     public int HitTest(double stageX, double stageY)
     {
-        if (_coverStyle != LiquidDockCoverStyle.LiquidBleed)
-            return LiquidDockLayout.HitTest(stageX, stageY, _stableLayout, _coverStyle, _anchor, _metrics);
         if (!double.IsFinite(stageY))
             throw new ArgumentOutOfRangeException(nameof(stageY), stageY, "Hit-test coordinates must be finite.");
         var index = SelectPointerTarget(stageX);
@@ -748,27 +622,25 @@ public sealed class LiquidDockSimulation
     /// <summary>Non-mutating pointer target at the supplied coordinates, or -1 outside the dock.</summary>
     public int PointerTargetAt(double stageX, double stageY)
     {
-        if (!LiquidDockLayout.IsPointerInDock(stageX, stageY, _stableLayout, _coverStyle, _anchor, _metrics, PointerHeadroom))
+        if (!LiquidDockLayout.IsPointerInDock(stageX, stageY, _stableLayout, _anchor, _metrics, PointerHeadroom))
             return -1;
         return SelectPointerTarget(stageX);
     }
 
     // An open Bleed cover rises above the resting dock and keeps the pointer up to its raised top.
-    private double PointerHeadroom => _coverStyle == LiquidDockCoverStyle.LiquidBleed && _primaryIndex >= 0
-        ? Math.Max(LiquidDockLayout.PointerRegionHeadroom, LiquidDockGeometry.PeakHeight(1, _metrics) / _metrics.Scale)
+    private double PointerHeadroom => _primaryIndex >= 0
+        ? Math.Max(LiquidDockLayout.PointerRegionHeadroom, LiquidDockGeometry.PeakHeight(_metrics) / _metrics.Scale)
         : LiquidDockLayout.PointerRegionHeadroom;
 
-    private int SelectPointerTarget(double stageX) => _coverStyle == LiquidDockCoverStyle.LiquidBleed
-        ? LiquidDockLayout.SelectBleedCover(stageX, _primaryIndex, _stableLayout, _anchor, _metrics)
-        : LiquidDockLayout.SelectPointerTarget(stageX, _stableLayout, _metrics);
+    private int SelectPointerTarget(double stageX) =>
+        LiquidDockLayout.SelectBleedCover(stageX, _primaryIndex, _stableLayout, _anchor, _metrics);
 
     public void InjectLaunchRipple(int index)
     {
         if (index < 0 || index >= _count)
             throw new ArgumentOutOfRangeException(nameof(index), index, "Launch ripple index is outside the Liquid Dock item count.");
-        var mode = LiquidDockPhysics.Clamp01(_mode.Value);
         var edge = LiquidDockPhysics.Clamp01(_edge.Value);
-        var activeHalf = LiquidDockGeometry.ActiveHalfWidth(_contentHalf.Value, mode, edge, _metrics);
+        var activeHalf = LiquidDockGeometry.ActiveHalfWidth(_contentHalf.Value, edge, _metrics);
         _wave.InjectRipple(
             _itemX[index].Value,
             _metrics.CenterX - activeHalf,
@@ -776,13 +648,28 @@ public sealed class LiquidDockSimulation
         _needsStep = true;
     }
 
+    public void InjectLaunchImpulse(int index, double strength, double upwardBias = 1.0, double widthScale = 1.0)
+    {
+        if (index < 0 || index >= _count)
+            throw new ArgumentOutOfRangeException(nameof(index), index, "Launch impulse index is outside the Liquid Dock item count.");
+        var edge = LiquidDockPhysics.Clamp01(_edge.Value);
+        var activeHalf = LiquidDockGeometry.ActiveHalfWidth(_contentHalf.Value, edge, _metrics);
+        _wave.InjectLaunchImpulse(
+            _itemX[index].Value,
+            _metrics.CenterX - activeHalf,
+            _metrics.CenterX + activeHalf,
+            strength,
+            upwardBias,
+            widthScale);
+        _needsStep = true;
+    }
+
     public void InjectRippleAt(double centerX)
     {
         if (!double.IsFinite(centerX))
             throw new ArgumentOutOfRangeException(nameof(centerX), centerX, "Ripple center must be finite.");
-        var mode = LiquidDockPhysics.Clamp01(_mode.Value);
         var edge = LiquidDockPhysics.Clamp01(_edge.Value);
-        var activeHalf = LiquidDockGeometry.ActiveHalfWidth(_contentHalf.Value, mode, edge, _metrics);
+        var activeHalf = LiquidDockGeometry.ActiveHalfWidth(_contentHalf.Value, edge, _metrics);
         _wave.InjectRipple(centerX, _metrics.CenterX - activeHalf, _metrics.CenterX + activeHalf);
         _needsStep = true;
     }
@@ -805,17 +692,14 @@ public sealed class LiquidDockSimulation
         var parameterPositionTolerance = LiquidDockPhysics.DimensionlessPositionTolerance;
         var parameterVelocityTolerance = LiquidDockPhysics.DimensionlessVelocityTolerance;
 
-        var modeTarget = _coverStyle == LiquidDockCoverStyle.LiquidBleed ? 1.0 : 0.0;
         var edgeTarget = _anchor == LiquidDockAnchor.EdgeConnected ? 1.0 : 0.0;
-        _mode.Step(modeTarget, 170 * 0.9, 21 * 1.05, deltaSeconds, parameterPositionTolerance, parameterVelocityTolerance);
         _edge.Step(edgeTarget, 170 * 0.85, 21 * 1.02, deltaSeconds, parameterPositionTolerance, parameterVelocityTolerance);
-        var modeT = LiquidDockPhysics.Clamp01(_mode.Value);
         var edgeT = LiquidDockPhysics.Clamp01(_edge.Value);
 
         var totalTargetWidth = 0.0;
         for (var i = 0; i < _count; i++)
         {
-            var width = LiquidDockLayout.ColumnWidthUnchecked(i, _primaryIndex, modeT, edgeT, _metrics, _count);
+            var width = LiquidDockLayout.ColumnWidthUnchecked(i, _primaryIndex, edgeT, _metrics, _count);
             _targetWidths[i] = width;
             totalTargetWidth += width;
         }
@@ -827,7 +711,7 @@ public sealed class LiquidDockSimulation
         }
 
         _contentHalf.Step(totalTargetWidth * 0.5, 170, 21, deltaSeconds, positionTolerance, velocityTolerance);
-        var activeHalf = LiquidDockGeometry.ActiveHalfWidth(_contentHalf.Value, modeT, edgeT, _metrics);
+        var activeHalf = LiquidDockGeometry.ActiveHalfWidth(_contentHalf.Value, edgeT, _metrics);
         var activeLeft = _metrics.CenterX - activeHalf;
         var activeRight = _metrics.CenterX + activeHalf;
 
@@ -845,8 +729,8 @@ public sealed class LiquidDockSimulation
             _focus.Step(clampedFocus, 210, 24, deltaSeconds, positionTolerance, velocityTolerance);
         }
 
-        var peakHeight = LiquidDockGeometry.PeakHeight(modeT, _metrics);
-        var sigma = LiquidDockGeometry.Sigma(modeT, _metrics);
+        var peakHeight = LiquidDockGeometry.PeakHeight(_metrics);
+        var sigma = LiquidDockGeometry.Sigma(_metrics);
         _wave.Step(deltaSeconds, activeLeft, activeRight, waveActive, _focus.Value, peakHeight, sigma);
 
         for (var i = 0; i < _count; i++)
@@ -867,19 +751,18 @@ public sealed class LiquidDockSimulation
     /// <summary>Builds a complete renderer-facing numeric snapshot without allocating motion state.</summary>
     public LiquidDockSnapshot Snapshot()
     {
-        var modeT = LiquidDockPhysics.Clamp01(_mode.Value);
         var edgeT = LiquidDockPhysics.Clamp01(_edge.Value);
         var contentHalf = _contentHalf.Value;
-        var shape = LiquidDockGeometry.BuildShape(_metrics, modeT, edgeT, contentHalf, _wave);
-        var targetLayout = LiquidDockLayout.ComputeAccordion(_count, _primaryIndex, modeT, edgeT, _metrics);
+        var shape = LiquidDockGeometry.BuildShape(_metrics, edgeT, contentHalf, _wave);
+        var targetLayout = LiquidDockLayout.ComputeAccordion(_count, _primaryIndex, edgeT, _metrics);
         var items = new LiquidDockItemSnapshot[_count];
         if (_count > 0)
         {
             var scale = _metrics.Scale;
             var center = _metrics.CenterX;
-            var hEdge = LiquidDockGeometry.EdgeHeight(modeT, _metrics);
-            var peakHeight = LiquidDockGeometry.PeakHeight(modeT, _metrics);
-            var dropHalf = LiquidDockGeometry.DropHalfWidth(contentHalf, _metrics, modeT);
+            var hEdge = LiquidDockGeometry.EdgeHeight(_metrics);
+            var peakHeight = LiquidDockGeometry.PeakHeight(_metrics);
+            var dropHalf = LiquidDockGeometry.DropHalfWidth(contentHalf, _metrics);
             var bottomY = shape.DockBottomY;
             var floatingTopY = shape.FloatingShapeTopY;
             var floatingHeight = shape.FloatingDockHeight;
@@ -911,7 +794,7 @@ public sealed class LiquidDockSimulation
                 var hover = LiquidDockPhysics.Clamp01(_itemHover[i].Value);
                 var uItem = LiquidDockPhysics.Clamp((x - center) / minimumDropSpan, -1, 1);
                 var profile = LiquidDockGeometry.DropletProfile(uItem);
-                if (_metrics.ResponsiveBleed) profile = modeT * 0.75 + (1 - modeT * 0.75) * profile;
+                if (_metrics.ResponsiveBleed) profile = 0.75 + 0.25 * profile;
                 var localDropHeight = hEdge * profile;
                 var pin = LiquidDockGeometry.PinFactor(uItem);
                 var rawWave = Math.Max(0, _wave.SampleAtX(x, activeLeft, activeRight));
@@ -934,24 +817,24 @@ public sealed class LiquidDockSimulation
                     : i == _count - 1
                         ? rowLeft + Math.Max(width * 0.5, 92 * scale)
                         : x;
+                var localBottomDrop = Math.Min(
+                    Math.Max(0, _metrics.StageHeight - bottomY),
+                    localWaveHeight * LiquidDockGeometry.FloatingBleedBottomWaveFraction * (1 - edgeT));
+                var itemBottomY = bottomY + localBottomDrop;
+                var imageLiftShift = localWaveHeight * 0.62 * edgeT;
                 var imageBounds = new LiquidDockRect(
                     imageCenterX - imageSpan * 0.5,
-                    restMidY - imageSpan * 0.5 - localWaveHeight * 0.62,
+                    restMidY - imageSpan * 0.5 - imageLiftShift,
                     imageCenterX + imageSpan * 0.5,
-                    restMidY + imageSpan * 0.5 - localWaveHeight * 0.62);
+                    restMidY + imageSpan * 0.5 - imageLiftShift);
                 var scrimBounds = new LiquidDockRect(
                     clipLeft,
-                    bottomY - 52 * scale,
+                    itemBottomY - 52 * scale,
                     clipRight,
-                    bottomY + 6 * scale);
-                var circleScale = 1 + waveRatio * 0.1;
-                var edgeCircleCenterY = _metrics.StageHeight - Math.Max(30 * scale, localDropHeight * 0.53);
-                var floatingCircleCenterY = floatingTopY + floatingHeight * 0.5;
-                var circleCenterY = LiquidDockPhysics.Lerp(floatingCircleCenterY, edgeCircleCenterY, edgeT)
-                    - localWaveHeight * 0.78;
+                    itemBottomY + 6 * scale);
                 var titleOpacity = LiquidDockPhysics.Clamp01(_itemTitle[i].Value);
                 var titleX = x;
-                var titleY = bottomY - 10 * scale + (1 - titleOpacity) * 4 * scale;
+                var titleY = itemBottomY - 10 * scale + (1 - titleOpacity) * 4 * scale;
 
                 var targetSlot = targetLayout.Slots[i];
                 items[i] = new LiquidDockItemSnapshot(
@@ -971,9 +854,6 @@ public sealed class LiquidDockSimulation
                     titleX,
                     titleY,
                     titleOpacity,
-                    x,
-                    circleCenterY,
-                    circleScale,
                     localWaveHeight,
                     waveRatio);
             }
@@ -997,7 +877,7 @@ public sealed class LiquidDockSimulation
 
     private void RebuildStableLayout()
     {
-        _stableLayout = LiquidDockLayout.ComputeStable(_count, _coverStyle, _anchor, _metrics);
+        _stableLayout = LiquidDockLayout.ComputeStable(_count, _anchor, _metrics);
     }
 
     private void ResolvePrimaryFromInput()
@@ -1014,7 +894,7 @@ public sealed class LiquidDockSimulation
 
     private bool AllSpringsSettled()
     {
-        if (!_mode.IsSettled || !_edge.IsSettled || !_contentHalf.IsSettled || !_wave.IsSettled)
+        if (!_edge.IsSettled || !_contentHalf.IsSettled || !_wave.IsSettled)
             return false;
         if (_primaryIndex >= 0 && _primaryIndex < _count && !_focus.IsSettled)
             return false;

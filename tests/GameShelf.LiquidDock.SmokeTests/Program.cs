@@ -1,4 +1,5 @@
 using GameShelf.App.Presentation.LiquidDock;
+using GameShelf.Core.Settings;
 
 // Pure numeric Liquid Dock checks. Source-linked into this net10.0 project so the coupled
 // wave field, geometry and stable layout/input targets run without WPF or a desktop session.
@@ -12,22 +13,18 @@ Require(metrics.IconSize == 40 && metrics.StageWidth == 1040 && metrics.StageHei
 var responsive = metrics with { StageWidth = 1600, BleedColumnWidth = 100, FloatingCornerRadius = 20 };
 foreach (var edge in new[] { 0.0, 1.0 })
 {
-    var idle = LiquidDockLayout.ComputeAccordion(16, -1, 1, edge, responsive);
+    var idle = LiquidDockLayout.ComputeAccordion(16, -1, edge, responsive);
     foreach (var focus in new[] { 0, 7, 15 })
     {
-        var accordionRow = LiquidDockLayout.ComputeAccordion(16, focus, 1, edge, responsive);
+        var accordionRow = LiquidDockLayout.ComputeAccordion(16, focus, edge, responsive);
         Require(Near(accordionRow.Slots.Sum(slot => slot.Width), idle.Slots.Sum(slot => slot.Width)),
             "Hover must redistribute the existing width without pushing the row out of view.");
         Require(accordionRow.Slots[focus].Width > idle.Slots[focus].Width * 2
             && accordionRow.Slots[focus < 8 ? 15 : 0].Width < idle.Slots[0].Width,
             "The hovered cover must grow while the opposite side shrinks, including end covers.");
     }
-    var circles = LiquidDockLayout.ComputeAccordion(16, -1, 0, edge, responsive);
-    var referenceCircles = LiquidDockLayout.ComputeAccordion(16, -1, 0, edge, metrics);
-    Require(Near(circles.Slots[0].Width, referenceCircles.Slots[0].Width),
-        "Screen-relative Bleed sizing must preserve Circle spacing.");
 }
-var clickableEdge = LiquidDockGeometry.BuildShape(responsive, 1, 1, 800, new LiquidDockWaveField(1));
+var clickableEdge = LiquidDockGeometry.BuildShape(responsive, 1, 800, new LiquidDockWaveField(1));
 Require(clickableEdge.TopPoints.All(point => point.Y <= responsive.StageHeight - 50),
     "Edge-connected cover ends must retain useful clickable height.");
 Throws<ArgumentOutOfRangeException>(() => (responsive with { FloatingCornerRadius = double.NaN }).Validate(),
@@ -47,32 +44,32 @@ Require(LiquidDockGeometry.DropletProfile(0) == 1
     && Near(LiquidDockGeometry.PinFactor(1), 0) && LiquidDockGeometry.PinFactor(0) == 1
     && LiquidDockGeometry.DropletProfile(double.NaN) == 0 && LiquidDockGeometry.PinFactor(double.NaN) == 0,
     "Droplet profile and edge pin masks must match the reference endpoints and handle non-finite inputs.");
-Require(Near(LiquidDockGeometry.PeakHeight(0, metrics), 19) && Near(LiquidDockGeometry.PeakHeight(1, metrics), 21)
-    && Near(LiquidDockGeometry.Sigma(0, metrics), 104) && Near(LiquidDockGeometry.Sigma(1, metrics), 108)
-    && Near(LiquidDockGeometry.EdgeHeight(0, metrics), 80) && Near(LiquidDockGeometry.EdgeHeight(1, metrics), 78),
-    "Reference peak, sigma and edge height must blend 19/21, 104/108 and 80/78 by cover mode.");
+Require(Near(LiquidDockGeometry.PeakHeight(metrics), 21)
+    && Near(LiquidDockGeometry.Sigma(metrics), 108)
+    && Near(LiquidDockGeometry.EdgeHeight(metrics), 78),
+    "Liquid Bleed peak, sigma and edge height must match 21, 108 and 78.");
 Require(LiquidDockPhysics.WaveNodeCount == 128 && LiquidDockPhysics.WaveSubsteps == 2
     && LiquidDockPhysics.AttractK == 148 && LiquidDockPhysics.TensionK == 520 && LiquidDockPhysics.DampingK == 18.5
     && LiquidDockGeometry.TopPointCount == 128 && LiquidDockGeometry.BottomPointCount == 40,
     "The numeric port must retain the 128-node, 2-substep, 148/520/18.5 constants and 128/40 morph sampling.");
 
 var restWave = new LiquidDockWaveField();
-var floatingShape = LiquidDockGeometry.BuildShape(metrics, 0, 0, 296, restWave);
+var floatingShape = LiquidDockGeometry.BuildShape(metrics, 0, 296, restWave);
 Require(floatingShape.TopPoints.Count == 128 && floatingShape.BottomPoints.Count == 40,
     "Shapes must expose matched 128 top and 40 bottom samples.");
-Require(Near(floatingShape.FloatingHalfWidth, 320) && Near(floatingShape.DropHalfWidth, 444)
-    && Near(floatingShape.ActiveHalfWidth, 320) && Near(floatingShape.DockBottomY, 254)
+Require(Near(floatingShape.FloatingHalfWidth, 302) && Near(floatingShape.DropHalfWidth, 444)
+    && Near(floatingShape.ActiveHalfWidth, 302) && Near(floatingShape.DockBottomY, 254)
     && Near(floatingShape.FloatingShapeTopY, 180) && Near(floatingShape.FloatingShapeBottomY, 254),
-    "Floating geometry must use 74 height, 26 clearance and the mode-dependent side padding.");
-Require(Near(floatingShape.TopPoints[0].X, 200) && Near(floatingShape.TopPoints[0].Y, 217)
-    && Near(floatingShape.TopPoints[64].Y, 180) && Near(floatingShape.TopPoints[127].X, 840)
-    && Near(floatingShape.BottomPoints[0].X, 840) && Near(floatingShape.BottomPoints[20].Y, 254)
-    && Near(floatingShape.BottomPoints[39].X, 200),
+    "Floating Liquid Bleed geometry must use 74 height, 26 clearance and 6-DIP side padding.");
+Require(Near(floatingShape.TopPoints[0].X, 218) && Near(floatingShape.TopPoints[0].Y, 217)
+    && Near(floatingShape.TopPoints[64].Y, 180) && Near(floatingShape.TopPoints[127].X, 822)
+    && Near(floatingShape.BottomPoints[0].X, 822) && Near(floatingShape.BottomPoints[20].Y, 254)
+    && Near(floatingShape.BottomPoints[39].X, 218),
     "Floating top/bottom samples must form the wave-adapted rounded-cap dock.");
 Require(floatingShape.TopPoints.All(IsFinitePoint) && floatingShape.BottomPoints.All(IsFinitePoint),
     "Floating shape points must be finite.");
 
-var edgeShape = LiquidDockGeometry.BuildShape(metrics, 1, 1, 296, restWave);
+var edgeShape = LiquidDockGeometry.BuildShape(metrics, 1, 296, restWave);
 Require(Near(edgeShape.FloatingHalfWidth, 302) && Near(edgeShape.ActiveHalfWidth, 444)
     && Near(edgeShape.DockBottomY, 280) && Near(edgeShape.EdgeHeight, 78),
     "Edge-connected geometry must add 148-DIP flanks and use 78 height for liquid bleed.");
@@ -85,35 +82,33 @@ Require(Near(edgeShape.TopPoints[0].X, 76) && Near(edgeShape.TopPoints[0].Y, 280
 Require(edgeShape.TopPoints.All(IsFinitePoint) && edgeShape.BottomPoints.All(IsFinitePoint),
     "Edge shape points must be finite.");
 
-var midShape = LiquidDockGeometry.BuildShape(metrics, 1, 0.5, 296, restWave);
+var midShape = LiquidDockGeometry.BuildShape(metrics, 0.5, 296, restWave);
 Require(Near(midShape.TopPoints[0].X, 147) && Near(midShape.TopPoints[0].Y, 248.5)
     && Near(midShape.TopPoints[127].X, 893) && Near(midShape.BottomPoints[0].X, 893),
     "Top and bottom morph samples must interpolate continuously between anchors.");
-Throws<ArgumentException>(() => LiquidDockGeometry.BuildShape(metrics, 1, 1, 296, new LiquidDockWaveField(2)),
+Throws<ArgumentException>(() => LiquidDockGeometry.BuildShape(metrics, 1, 296, new LiquidDockWaveField(2)),
     "Mismatched wave scale must be rejected by geometry.");
 
-var restLayout = LiquidDockLayout.ComputeStable(8, LiquidDockCoverStyle.LiquidBleed, LiquidDockAnchor.EdgeConnected, metrics);
+var restLayout = LiquidDockLayout.ComputeStable(8, LiquidDockAnchor.EdgeConnected, metrics);
 Require(restLayout.Slots.Count == 8 && Near(restLayout.TotalWidth, 592)
     && Near(restLayout.Left, 224) && Near(restLayout.Slots[0].CenterX, 261)
     && Near(restLayout.Slots[3].CenterX, 483),
     "Stable accordion layout must center eight 74-DIP bleed columns on the reference stage.");
-var accordion = LiquidDockLayout.ComputeAccordion(8, 3, 1, 1, metrics);
+var accordion = LiquidDockLayout.ComputeAccordion(8, 3, 1, metrics);
 Require(Near(accordion.TotalWidth, 595.5) && Near(accordion.Slots[3].Width, 88)
     && Near(accordion.Slots[2].Width, 75) && Near(accordion.Slots[0].Width, 71.5),
     "Accordion targets must match the reference 88/75/71.5 bleed widths.");
 for (var i = 1; i < accordion.Slots.Count; i++)
     Require(Near(accordion.Slots[i].Bounds.Left, accordion.Slots[i - 1].Bounds.Right),
         "Accordion target slots must stay contiguous without gaps or overlap.");
-Require(Near(LiquidDockLayout.ColumnWidth(0, -1, 1, 0, metrics), 80)
-    && Near(LiquidDockLayout.ColumnWidth(0, -1, 1, 1, metrics), 74)
-    && Near(LiquidDockLayout.ColumnWidth(0, -1, 0, 0, metrics), 70)
-    && Near(LiquidDockLayout.ColumnWidth(0, -1, 0, 1, metrics), 68),
-    "Rest column widths must follow the reference mode/anchor blends.");
-var wideRest = LiquidDockLayout.ComputeStable(8, LiquidDockCoverStyle.LiquidBleed, LiquidDockAnchor.EdgeConnected,
+Require(Near(LiquidDockLayout.ColumnWidth(0, -1, 0, metrics), 80)
+    && Near(LiquidDockLayout.ColumnWidth(0, -1, 1, metrics), 74),
+    "Rest column widths must follow the Liquid Bleed anchor blend.");
+var wideRest = LiquidDockLayout.ComputeStable(8, LiquidDockAnchor.EdgeConnected,
     LiquidDockMetrics.ForIconSize(80));
 Require(Near(wideRest.TotalWidth, 1184) && Near(wideRest.Slots[0].Width, 148),
     "Accordion widths must scale with the configured icon size.");
-Throws<ArgumentOutOfRangeException>(() => LiquidDockLayout.ComputeAccordion(3, 3, 1, 1, metrics),
+Throws<ArgumentOutOfRangeException>(() => LiquidDockLayout.ComputeAccordion(3, 3, 1, metrics),
     "Out-of-range primary index must be rejected.");
 
 var sim = new LiquidDockSimulation(8);
@@ -146,7 +141,6 @@ Require(hovered.Items[3].LocalWaveHeight > 1 && hovered.Items[3].WaveRatio > 0
     "Active hover must lift the wave locally and keep morph points finite.");
 Require(hovered.Items.All(item => IsFiniteRect(item.Bounds) && IsFiniteRect(item.ClipBounds)
     && IsFiniteRect(item.TargetBounds) && IsFiniteRect(item.ImageBounds) && IsFiniteRect(item.ScrimBounds)
-    && double.IsFinite(item.MedallionX) && double.IsFinite(item.MedallionY)
     && double.IsFinite(item.TitleX) && double.IsFinite(item.TitleY)),
     "Every item snapshot bound and visual scalar must be finite.");
 
@@ -185,11 +179,11 @@ foreach (var count in new[] { 1, 2, 3, 8, 16, 40 })
 {
     var coverMetrics = responsive with { BleedColumnWidth = 1588.0 / count };
     var edge = anchor == LiquidDockAnchor.EdgeConnected ? 1.0 : 0.0;
-    LiquidDockRect Cover(int index) => LiquidDockLayout.ComputeAccordion(count, index, 1, edge, coverMetrics).Slots[index].Bounds;
+    LiquidDockRect Cover(int index) => LiquidDockLayout.ComputeAccordion(count, index, edge, coverMetrics).Slots[index].Bounds;
     bool Covers(int index, double x) => index >= 0
         && (index == 0 || x >= Cover(index).Left - 1e-6) && (index == count - 1 || x <= Cover(index).Right + 1e-6);
 
-    var sweep = new LiquidDockSimulation(count, coverMetrics, LiquidDockCoverStyle.LiquidBleed, anchor);
+    var sweep = new LiquidDockSimulation(count, coverMetrics, anchor);
     foreach (var direction in new[] { 1, -1 })
     {
         var visited = new HashSet<int>();
@@ -208,7 +202,7 @@ foreach (var count in new[] { 1, 2, 3, 8, 16, 40 })
         }
         Require(visited.Count == count, "Sweeping the dock must reach every cover in both directions.");
     }
-    var raised = new LiquidDockSimulation(count, coverMetrics, LiquidDockCoverStyle.LiquidBleed, anchor);
+    var raised = new LiquidDockSimulation(count, coverMetrics, anchor);
     raised.SetFocus(count / 2);
     while (raised.Step(TimeSpan.FromMilliseconds(16))) { }
     var raisedCover = Cover(count / 2);
@@ -217,11 +211,19 @@ foreach (var count in new[] { 1, 2, 3, 8, 16, 40 })
     Require(raised.PointerTargetAt(raisedTop.X, raisedTop.Y + 1) == count / 2
         && raised.HitTest(raisedTop.X, raisedTop.Y + 1) == count / 2,
         "An open cover must keep hover and click up to its raised top.");
-    Require(new LiquidDockSimulation(count, coverMetrics, LiquidDockCoverStyle.LiquidBleed, anchor)
+    if (anchor == LiquidDockAnchor.Floating)
+    {
+        var raisedBottom = raised.Snapshot().Shape.BottomPoints
+            .Where(point => point.X >= raisedCover.Left && point.X <= raisedCover.Right).MaxBy(point => point.Y);
+        Require(raised.PointerTargetAt(raisedBottom.X, raisedBottom.Y - 1) == count / 2
+            && raised.HitTest(raisedBottom.X, raisedBottom.Y - 1) == count / 2,
+            "An open Floating Liquid Bleed cover must keep hover and click down to its lowered bottom.");
+    }
+    Require(new LiquidDockSimulation(count, coverMetrics, anchor)
         .PointerTargetAt(800, 125) == -1, "The raised reach must not open a resting dock from above.");
     for (var x = 10; x <= 1590; x += 7)
     {
-        var entry = new LiquidDockSimulation(count, coverMetrics, LiquidDockCoverStyle.LiquidBleed, anchor);
+        var entry = new LiquidDockSimulation(count, coverMetrics, anchor);
         entry.UpdatePointer(x, 250);
         var first = entry.PrimaryIndex;
         entry.UpdatePointer(x, 250);
@@ -250,13 +252,13 @@ Require(rippleSim.IsSettled && rippleSim.Wave.CopyHeights().All(height => height
 var rippleWave = new LiquidDockWaveField();
 rippleWave.InjectRipple(520, 76, 964);
 rippleWave.Step(0.016, 76, 964, false, 520, 21, 108);
-var wavedMorph = LiquidDockGeometry.BuildShape(metrics, 1, 0.5, 296, rippleWave);
-var stillMorph = LiquidDockGeometry.BuildShape(metrics, 1, 0.5, 296, new LiquidDockWaveField());
+var wavedMorph = LiquidDockGeometry.BuildShape(metrics, 0.5, 296, rippleWave);
+var stillMorph = LiquidDockGeometry.BuildShape(metrics, 0.5, 296, new LiquidDockWaveField());
 Require(wavedMorph.TopPoints.All(IsFinitePoint) && wavedMorph.BottomPoints.All(IsFinitePoint)
     && Math.Abs(wavedMorph.TopPoints[64].Y - stillMorph.TopPoints[64].Y) > 1e-6,
     "Wave motion must affect the morph top samples while staying finite.");
 
-var scaledEdge = LiquidDockGeometry.BuildShape(metrics, 1, 1, 296, new LiquidDockWaveField());
+var scaledEdge = LiquidDockGeometry.BuildShape(metrics, 1, 296, new LiquidDockWaveField());
 var bigMetrics = LiquidDockMetrics.ForIconSize(80);
 var bigShape = new LiquidDockSimulation(8, bigMetrics).Snapshot().Shape;
 Require(Near(bigShape.ActiveHalfWidth, scaledEdge.ActiveHalfWidth * 2)
@@ -281,8 +283,7 @@ Require(oneSim.FocusedIndex == 0 && oneSim.PrimaryIndex == 0 && oneSim.ActivateF
     "Single-item keyboard focus must remain usable.");
 
 var largeSim = new LiquidDockSimulation(100);
-var largeStable = LiquidDockLayout.ComputeStable(100, LiquidDockCoverStyle.LiquidBleed,
-    LiquidDockAnchor.EdgeConnected, metrics);
+var largeStable = LiquidDockLayout.ComputeStable(100, LiquidDockAnchor.EdgeConnected, metrics);
 var largeTargetX = largeStable.Slots[50].CenterX;
 Require(double.IsFinite(largeTargetX) && largeSim.HitTest(largeTargetX, 270) == 50,
     "A large library must hit-test its stable columns.");
@@ -293,7 +294,7 @@ for (var frame = 0; frame < 20; frame++) largeSim.Step(TimeSpan.FromMilliseconds
 var largeSnapshot = largeSim.Snapshot();
 Require(largeSnapshot.Items.Count == 100 && largeSnapshot.Items.All(item =>
         IsFiniteRect(item.Bounds) && IsFiniteRect(item.ImageBounds) && double.IsFinite(item.CenterX)
-        && double.IsFinite(item.MedallionY) && double.IsFinite(item.TitleY))
+        && double.IsFinite(item.TitleY))
     && largeSnapshot.Shape.TopPoints.All(IsFinitePoint) && largeSnapshot.Shape.BottomPoints.All(IsFinitePoint),
     "Large-library snapshots must stay finite for every item and shape point.");
 
@@ -327,7 +328,7 @@ for (var i = 0; i < 1000; i++) stress.Step(TimeSpan.FromMilliseconds(100));
 var stressSnapshot = stress.Snapshot();
 Require(stressSnapshot.Shape.TopPoints.All(IsFinitePoint) && stressSnapshot.Shape.BottomPoints.All(IsFinitePoint)
     && stressSnapshot.Items.All(item => IsFiniteRect(item.Bounds) && IsFiniteRect(item.ImageBounds)
-        && double.IsFinite(item.CenterX) && double.IsFinite(item.MedallionY))
+        && double.IsFinite(item.CenterX))
     && stress.Wave.CopyHeights().All(height => double.IsFinite(height) && Math.Abs(height) <= stress.Wave.MaximumHeight)
     && stress.Wave.CopyVelocities().All(velocity => double.IsFinite(velocity)
         && Math.Abs(velocity) <= stress.Wave.MaximumVelocity),
@@ -362,6 +363,268 @@ Require(suspendSim.Count == 3 && suspendSim.IsSettled && resetSnapshot.Items.Cou
     && resetSnapshot.PointerActive == false && resetSnapshot.Shape.TopPoints.All(IsFinitePoint),
     "Reset must restore a settled rest snapshot for the new count.");
 Throws<ArgumentOutOfRangeException>(() => suspendSim.Reset(-1), "Negative item count must be rejected.");
+
+// Idle wave deformation checks (subtle, finite, Edge-Connected pinned flanks/flush bottom,
+// Floating endcap attenuation/flank breathing/bottom wave, hover attenuation, blend=0 identity).
+var idleTop = new LiquidDockPoint[edgeShape.TopPoints.Count];
+var idleBottom = new LiquidDockPoint[edgeShape.BottomPoints.Count];
+LiquidDockIdleWave.ApplyToContours(edgeShape.TopPoints, edgeShape.BottomPoints, idleTop, idleBottom,
+    timeSeconds: 12.3, blend: 0, edgeMix: 1, scale: 1, stageHeight: metrics.StageHeight);
+Require(idleTop.SequenceEqual(edgeShape.TopPoints) && idleBottom.SequenceEqual(edgeShape.BottomPoints),
+    "Idle wave with blend=0 must be exact identity.");
+
+foreach (var time in new[] { 0.0, 0.5, 3.7, 42.1, 1000.0, 100000.0 })
+{
+    LiquidDockIdleWave.ApplyToContours(edgeShape.TopPoints, edgeShape.BottomPoints, idleTop, idleBottom,
+        time, blend: 1, edgeMix: 1, scale: 1, stageHeight: metrics.StageHeight);
+    Require(idleTop.All(IsFinitePoint) && idleBottom.All(IsFinitePoint),
+        $"Edge-Connected idle wave must remain finite at t={time}.");
+    Require(Near(idleTop[0].Y, edgeShape.TopPoints[0].Y) && Near(idleTop[^1].Y, edgeShape.TopPoints[^1].Y)
+        && idleBottom.All(point => Near(point.Y, metrics.StageHeight)),
+        $"Edge-Connected idle wave must pin flanks and keep bottom flush at t={time}.");
+    for (var i = 0; i < idleTop.Length; i++)
+        Require(Math.Abs(idleTop[i].Y - edgeShape.TopPoints[i].Y) <= LiquidDockIdleWave.TopAmplitudeDip + 1e-9
+            && idleTop[i].Y <= metrics.StageHeight + 1e-9,
+            $"Edge-Connected idle wave top amplitude must remain subtle at t={time}, i={i}.");
+
+    LiquidDockIdleWave.ApplyToContours(floatingShape.TopPoints, floatingShape.BottomPoints, idleTop, idleBottom,
+        time, blend: 1, edgeMix: 0, scale: 1, stageHeight: metrics.StageHeight);
+    Require(idleTop.All(IsFinitePoint) && idleBottom.All(IsFinitePoint),
+        $"Floating idle wave must remain finite at t={time}.");
+    Require(Near(idleTop[0].Y, floatingShape.TopPoints[0].Y, 1e-6)
+        && Near(idleTop[^1].Y, floatingShape.TopPoints[^1].Y, 1e-6),
+        $"Floating idle wave must attenuate vertical displacement at endcaps at t={time}.");
+    for (var i = 0; i < idleTop.Length; i++)
+        Require(Math.Abs(idleTop[i].Y - floatingShape.TopPoints[i].Y) <= LiquidDockIdleWave.TopAmplitudeDip + 1e-9
+            && Math.Abs(idleTop[i].X - floatingShape.TopPoints[i].X) <= LiquidDockIdleWave.FlankBreathingDip + 1e-9,
+            $"Floating idle wave top displacement must stay bounded at t={time}, i={i}.");
+    for (var i = 0; i < idleBottom.Length; i++)
+        Require(Math.Abs(idleBottom[i].Y - floatingShape.BottomPoints[i].Y) <= LiquidDockIdleWave.BottomAmplitudeDip + 1e-9
+            && idleBottom[i].Y <= metrics.StageHeight + 1e-9,
+            $"Floating idle wave bottom displacement must stay bounded at t={time}, i={i}.");
+}
+
+LiquidDockIdleWave.ApplyToContours(edgeShape.TopPoints, edgeShape.BottomPoints, idleTop, idleBottom,
+    timeSeconds: 2.1, blend: 1, edgeMix: 1, scale: 1, stageHeight: metrics.StageHeight);
+var sawEdgeMovement = idleTop.Zip(edgeShape.TopPoints, (a, b) => Math.Abs(a.Y - b.Y)).Max() > 0.1;
+Require(sawEdgeMovement, "Edge-Connected idle wave must produce visible subtle crest movement.");
+
+var firstCompactContour = new LiquidDockPoint[edgeShape.TopPoints.Count];
+LiquidDockIdleWave.ApplyToContours(edgeShape.TopPoints, edgeShape.BottomPoints, firstCompactContour, idleBottom,
+    timeSeconds: 0, blend: 1, edgeMix: 1, scale: 0.75, stageHeight: metrics.StageHeight);
+LiquidDockIdleWave.ApplyToContours(edgeShape.TopPoints, edgeShape.BottomPoints, idleTop, idleBottom,
+    timeSeconds: 2.1, blend: 1, edgeMix: 1, scale: 0.75, stageHeight: metrics.StageHeight);
+Require(idleTop.Zip(firstCompactContour, (a, b) => Math.Abs(a.Y - b.Y)).Max() >= 4
+    && idleBottom.All(point => Near(point.Y, metrics.StageHeight)),
+    "Even a compact Edge-Connected Dock must visibly change crest height over time while its base stays flush.");
+LiquidDockIdleWave.ApplyToContours(edgeShape.TopPoints, edgeShape.BottomPoints, idleTop, idleBottom,
+    timeSeconds: 2.1, blend: 1, edgeMix: 1, scale: 2, stageHeight: metrics.StageHeight);
+Require(idleTop.Zip(edgeShape.TopPoints, (a, b) => Math.Abs(a.Y - b.Y)).Max() < 8,
+    "Idle crest movement must fit the desktop host's region padding at large scales.");
+
+LiquidDockIdleWave.ApplyToContours(floatingShape.TopPoints, floatingShape.BottomPoints, idleTop, idleBottom,
+    timeSeconds: 2.1, blend: 1, edgeMix: 0, scale: 1, stageHeight: metrics.StageHeight);
+var sawFloatingBottom = idleBottom.Zip(floatingShape.BottomPoints, (a, b) => Math.Abs(a.Y - b.Y)).Max() > 0.05;
+var sawFloatingBreath = idleTop.Zip(floatingShape.TopPoints, (a, b) => Math.Abs(a.X - b.X)).Max() > 0.05;
+Require(sawFloatingBottom && sawFloatingBreath,
+    "Floating idle wave must gently animate bottom undulation and flank breathing.");
+
+var hoverTopUnattenuated = new LiquidDockPoint[edgeShape.TopPoints.Count];
+var hoverTopAttenuated = new LiquidDockPoint[edgeShape.TopPoints.Count];
+var dummyBottom = new LiquidDockPoint[edgeShape.BottomPoints.Count];
+LiquidDockIdleWave.ApplyToContours(edgeShape.TopPoints, edgeShape.BottomPoints, hoverTopUnattenuated, dummyBottom,
+    timeSeconds: 1.7, blend: 1, edgeMix: 1, scale: 1, stageHeight: metrics.StageHeight);
+LiquidDockIdleWave.ApplyToContours(edgeShape.TopPoints, edgeShape.BottomPoints, hoverTopAttenuated, dummyBottom,
+    timeSeconds: 1.7, blend: 1, edgeMix: 1, scale: 1, stageHeight: metrics.StageHeight,
+    hoverAttenuationCenterX: metrics.CenterX, hoverStrength: 1.0);
+var centerUnatten = Math.Abs(hoverTopUnattenuated[64].Y - edgeShape.TopPoints[64].Y);
+var centerAtten = Math.Abs(hoverTopAttenuated[64].Y - edgeShape.TopPoints[64].Y);
+Require(centerUnatten > 0.05 && Near(centerAtten / centerUnatten, LiquidDockIdleWave.HoverMinAttenuation, 0.05),
+    $"Hover attenuation must damp idle motion near the hovered item (got ratio {(centerUnatten > 0 ? centerAtten / centerUnatten : 0):F3}).");
+
+foreach (var (shape, edgeMix) in new[] { (edgeShape, 1.0), (floatingShape, 0.0) })
+{
+    foreach (var (kind, activeTime, restTime, amplitude) in new[]
+    {
+        (DockIdleAnimationKind.Ripples, 0.5, LiquidDockIdleRipple.BurstDurationSeconds, LiquidDockIdleWave.RippleAmplitudeDip),
+        (DockIdleAnimationKind.BreathingTide, LiquidDockIdleTide.PeriodSeconds / 2, LiquidDockIdleTide.PeriodSeconds, LiquidDockIdleWave.TideAmplitudeDip)
+    })
+    {
+        LiquidDockIdleWave.ApplyToContours(shape.TopPoints, shape.BottomPoints, idleTop, idleBottom,
+            activeTime, 1, edgeMix, 2, metrics.StageHeight, kind: kind);
+        var topDeltas = idleTop.Zip(shape.TopPoints, (moved, rest) => rest.Y - moved.Y).ToArray();
+        Require(topDeltas.Max(Math.Abs) is > 1 and < 8 && topDeltas.All(delta => Math.Abs(delta) <= amplitude + 1e-9)
+            && idleTop[0] == shape.TopPoints[0] && idleTop[^1] == shape.TopPoints[^1]
+            && idleTop.Zip(shape.TopPoints).All(pair => pair.First.X == pair.Second.X)
+            && idleBottom.SequenceEqual(shape.BottomPoints),
+            $"{kind} must move only the interior top edge, inside host padding.");
+        if (kind == DockIdleAnimationKind.BreathingTide)
+            Require(topDeltas.Zip(topDeltas.Reverse()).All(pair => pair.First >= 0 && Near(pair.First, pair.Second, 1e-8)),
+                "Breathing Tide must swell symmetrically.");
+
+        LiquidDockIdleWave.ApplyToContours(shape.TopPoints, shape.BottomPoints, idleTop, idleBottom,
+            restTime, 1, edgeMix, 2, metrics.StageHeight, kind: kind);
+        Require(idleTop.SequenceEqual(shape.TopPoints) && idleBottom.SequenceEqual(shape.BottomPoints),
+            $"{kind} must return exactly to rest.");
+    }
+}
+
+// Redesigned Liquid Formation morph checks (Appear + distinct intentional Disappear).
+var morphAppearTop = new LiquidDockPoint[edgeShape.TopPoints.Count];
+var morphAppearBottom = new LiquidDockPoint[edgeShape.BottomPoints.Count];
+var morphDisappearTop = new LiquidDockPoint[edgeShape.TopPoints.Count];
+var morphDisappearBottom = new LiquidDockPoint[edgeShape.BottomPoints.Count];
+foreach (var (shape, edgeMix, name) in new[] { (edgeShape, 1.0, "Edge-Connected"), (floatingShape, 0.0, "Floating") })
+{
+    LiquidDockFormationMorph.ApplyMorph(shape.TopPoints, shape.BottomPoints, morphAppearTop, morphAppearBottom,
+        shape.DockBottomY, metrics.StageHeight, edgeMix, 1, progress: 1, isDisappearing: false, intensity: 1);
+    Require(morphAppearTop.SequenceEqual(shape.TopPoints) && morphAppearBottom.SequenceEqual(shape.BottomPoints),
+        $"{name} Liquid Formation appear at p=1 must be exact rest identity.");
+    LiquidDockFormationMorph.ApplyMorph(shape.TopPoints, shape.BottomPoints, morphDisappearTop, morphDisappearBottom,
+        shape.DockBottomY, metrics.StageHeight, edgeMix, 1, progress: 1, isDisappearing: true, intensity: 1);
+    Require(morphDisappearTop.SequenceEqual(shape.TopPoints) && morphDisappearBottom.SequenceEqual(shape.BottomPoints),
+        $"{name} Liquid Formation disappear at p=1 must be exact rest identity.");
+
+    foreach (var p in new[] { 0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0 })
+    {
+        LiquidDockFormationMorph.ApplyMorph(shape.TopPoints, shape.BottomPoints, morphAppearTop, morphAppearBottom,
+            shape.DockBottomY, metrics.StageHeight, edgeMix, 1, p, isDisappearing: false, intensity: 1.2);
+        LiquidDockFormationMorph.ApplyMorph(shape.TopPoints, shape.BottomPoints, morphDisappearTop, morphDisappearBottom,
+            shape.DockBottomY, metrics.StageHeight, edgeMix, 1, p, isDisappearing: true, intensity: 1.2);
+        Require(morphAppearTop.All(IsFinitePoint) && morphAppearBottom.All(IsFinitePoint)
+            && morphDisappearTop.All(IsFinitePoint) && morphDisappearBottom.All(IsFinitePoint),
+            $"{name} Liquid Formation morph must remain finite at p={p}.");
+        var appearBottomMax = morphAppearBottom.Max(pt => pt.Y);
+        var disappearBottomMax = morphDisappearBottom.Max(pt => pt.Y);
+        Require(morphAppearTop.All(pt => pt.Y <= appearBottomMax + 1e-9)
+            && morphDisappearTop.All(pt => pt.Y <= disappearBottomMax + 1e-9),
+            $"{name} Liquid Formation top must stay above bottom baseline at p={p}.");
+        if (edgeMix >= 0.999)
+            Require(morphAppearBottom.All(pt => Near(pt.Y, metrics.StageHeight))
+                && morphDisappearBottom.All(pt => Near(pt.Y, metrics.StageHeight)),
+                $"Edge-Connected Liquid Formation bottom must stay flush at p={p}.");
+    }
+
+    LiquidDockFormationMorph.ApplyMorph(shape.TopPoints, shape.BottomPoints, morphAppearTop, morphAppearBottom,
+        shape.DockBottomY, metrics.StageHeight, edgeMix, 1, progress: 0.5, isDisappearing: false, intensity: 1);
+    LiquidDockFormationMorph.ApplyMorph(shape.TopPoints, shape.BottomPoints, morphDisappearTop, morphDisappearBottom,
+        shape.DockBottomY, metrics.StageHeight, edgeMix, 1, progress: 0.5, isDisappearing: true, intensity: 1);
+    var maxDiff = morphAppearTop.Zip(morphDisappearTop, (a, b) => Math.Abs(a.Y - b.Y) + Math.Abs(a.X - b.X)).Max();
+    Require(maxDiff > 1.0, $"{name} Liquid Formation disappear must be intentionally distinct from reversed appear (maxDiff={maxDiff:F2}).");
+}
+
+// Bidirectional bulge checks: Floating Liquid Bleed bulges symmetrically up and down;
+// off-center peaks stay aligned (not mirrored); Edge-Connected stays upward-only and flush.
+foreach (var (caseName, caseMetrics, itemCount) in new[]
+{
+    ("default", metrics, 8),
+    ("responsive", responsive with { StageWidth = 1040, BleedColumnWidth = 128.5, FloatingCornerRadius = 20 }, 8)
+})
+{
+    var fbSim = new LiquidDockSimulation(itemCount, caseMetrics, LiquidDockAnchor.Floating);
+    var fbRest = fbSim.Snapshot();
+    var centerItem = itemCount / 2;
+    fbSim.SetFocus(centerItem);
+    while (fbSim.Step(TimeSpan.FromMilliseconds(16))) { }
+    var fbHover = fbSim.Snapshot();
+    var upBulge = fbHover.Shape.FloatingShapeTopY - fbHover.Shape.TopPoints.Min(p => p.Y);
+    var downBulge = fbHover.Shape.BottomPoints.Max(p => p.Y) - fbHover.Shape.FloatingShapeBottomY;
+    var maxBottomY = fbHover.Shape.BottomPoints.Max(p => p.Y);
+    Require(upBulge > 5.0 && downBulge > 5.0 && Near(upBulge, downBulge, 0.5),
+        $"{caseName} Floating Liquid Bleed center hover must bulge symmetrically up and down (up={upBulge:F2}, down={downBulge:F2}).");
+    Require(maxBottomY < caseMetrics.StageHeight - 1.0,
+        $"{caseName} Floating Liquid Bleed downward bulge must stay above the stage bottom (maxBottomY={maxBottomY:F2}, stage={caseMetrics.StageHeight:F2}).");
+    var restMidY = (fbHover.Shape.FloatingShapeTopY + fbHover.Shape.FloatingShapeBottomY) * 0.5;
+    var hoverItem = fbHover.Items[centerItem];
+    var restItem = fbRest.Items[centerItem];
+    Require(Near((hoverItem.ImageBounds.Top + hoverItem.ImageBounds.Bottom) * 0.5, restMidY, 0.5),
+        $"{caseName} Floating Liquid Bleed artwork must stay vertically centered in the bidirectional bulge.");
+    Require(hoverItem.ScrimBounds.Top > restItem.ScrimBounds.Top + 4.0
+        && hoverItem.TitleY > restItem.TitleY + 4.0,
+        $"{caseName} Floating Liquid Bleed scrim and title must shift downward with the bottom bulge.");
+
+    foreach (var focusIndex in new[] { 0, 1, itemCount - 2, itemCount - 1 })
+    {
+        var offSim = new LiquidDockSimulation(itemCount, caseMetrics, LiquidDockAnchor.Floating);
+        offSim.SetFocus(focusIndex);
+        while (offSim.Step(TimeSpan.FromMilliseconds(16))) { }
+        var offShape = offSim.Snapshot().Shape;
+        var topPeak = offShape.TopPoints.MinBy(p => p.Y);
+        var bottomPeak = offShape.BottomPoints.MaxBy(p => p.Y);
+        Require(offShape.TopPoints.All(IsFinitePoint) && offShape.BottomPoints.All(IsFinitePoint),
+            $"{caseName} Floating Liquid Bleed off-center hover ({focusIndex}) must remain finite.");
+        Require(offShape.TopPoints[0].Y <= offShape.BottomPoints[^1].Y + 1e-9
+            && offShape.TopPoints[^1].Y <= offShape.BottomPoints[0].Y + 1e-9,
+            $"{caseName} Floating Liquid Bleed endcaps must not cross for item {focusIndex}.");
+        var expectLeft = focusIndex < itemCount / 2;
+        Require((expectLeft ? topPeak.X < caseMetrics.CenterX : topPeak.X > caseMetrics.CenterX)
+            && (expectLeft ? bottomPeak.X < caseMetrics.CenterX : bottomPeak.X > caseMetrics.CenterX),
+            $"{caseName} Floating Liquid Bleed bottom bulge peak ({bottomPeak.X:F1}) must align with top peak ({topPeak.X:F1}) for item {focusIndex}.");
+        var peakTolerance = Math.Max(40.0 * caseMetrics.Scale, offSim.Snapshot().Items[focusIndex].Width * 0.6);
+        Require(Math.Abs(bottomPeak.X - topPeak.X) <= peakTolerance,
+            $"{caseName} Floating Liquid Bleed bottom peak ({bottomPeak.X:F1}) must not mirror top peak ({topPeak.X:F1}) for item {focusIndex}.");
+    }
+
+    var fbRipple = new LiquidDockSimulation(itemCount, caseMetrics, LiquidDockAnchor.Floating);
+    var fbRippleRestTop = fbRipple.Snapshot().Shape.TopPoints.ToArray();
+    var fbRippleRestBottom = fbRipple.Snapshot().Shape.BottomPoints.ToArray();
+    fbRipple.InjectLaunchRipple(2);
+    for (var step = 0; step < 3; step++) fbRipple.Step(TimeSpan.FromMilliseconds(16));
+    var fbRippleShape = fbRipple.Snapshot().Shape;
+    var rippleTopDelta = fbRippleShape.TopPoints.Zip(fbRippleRestTop, (a, b) => Math.Abs(a.Y - b.Y)).Max();
+    var rippleBottomDelta = fbRippleShape.BottomPoints.Zip(fbRippleRestBottom, (a, b) => Math.Abs(a.Y - b.Y)).Max();
+    var fbRippleMidY = (fbRippleShape.FloatingShapeTopY + fbRippleShape.FloatingShapeBottomY) * 0.5;
+    Require(fbRippleShape.TopPoints.All(IsFinitePoint) && fbRippleShape.BottomPoints.All(IsFinitePoint)
+        && rippleTopDelta > 0.1 && rippleBottomDelta > 0.1
+        && fbRippleShape.TopPoints.All(p => p.Y <= fbRippleMidY + 1e-9)
+        && fbRippleShape.BottomPoints.All(p => p.Y >= fbRippleMidY - 1e-9),
+        $"{caseName} Floating Liquid Bleed ripple must deform both contours without crossing (top={rippleTopDelta:F2}, bottom={rippleBottomDelta:F2}).");
+}
+
+var edgeBleedSim = new LiquidDockSimulation(8, metrics, LiquidDockAnchor.EdgeConnected);
+edgeBleedSim.SetFocus(4);
+while (edgeBleedSim.Step(TimeSpan.FromMilliseconds(16))) { }
+var edgeBleedShape = edgeBleedSim.Snapshot().Shape;
+Require(edgeBleedShape.TopPoints.Min(p => p.Y) < metrics.StageHeight - LiquidDockGeometry.EdgeHeightBleed - 5.0
+    && edgeBleedShape.BottomPoints.All(p => Near(p.Y, metrics.StageHeight)),
+    "Edge-Connected + Liquid Bleed hover must bulge upward only with the bottom flush at StageHeight.");
+
+// Scaled launch wave impulses: strength scaling, upward vs splash-rebound sign, clamping and zero no-op.
+{
+    var zeroField = new LiquidDockWaveField(1.0);
+    zeroField.InjectLaunchImpulse(400, 0, 800, strength: 0.0, upwardBias: 1.0, widthScale: 1.0);
+    Require(zeroField.IsSettled && Enumerable.Range(0, zeroField.NodeCount).All(i => zeroField.GetVelocity(i) == 0),
+        "Zero-strength launch impulse must remain a no-op.");
+
+    var weakField = new LiquidDockWaveField(1.0);
+    var strongField = new LiquidDockWaveField(1.0);
+    var splashField = new LiquidDockWaveField(1.0);
+    weakField.InjectLaunchImpulse(400, 0, 800, strength: 0.5, upwardBias: 1.0, widthScale: 1.0);
+    strongField.InjectLaunchImpulse(400, 0, 800, strength: 1.5, upwardBias: 1.0, widthScale: 1.0);
+    splashField.InjectLaunchImpulse(400, 0, 800, strength: 1.2, upwardBias: -0.85, widthScale: 1.35);
+    var mid = weakField.NodeCount / 2;
+    Require(!weakField.IsSettled && !strongField.IsSettled && !splashField.IsSettled
+        && weakField.GetVelocity(mid) > 0
+        && strongField.GetVelocity(mid) > weakField.GetVelocity(mid) * 2.5
+        && splashField.GetVelocity(mid) < 0,
+        "Launch impulses must scale with strength and honor upward vs splash-rebound bias.");
+
+    var extremeField = new LiquidDockWaveField(1.0);
+    extremeField.InjectLaunchImpulse(400, 0, 800, strength: 100.0, upwardBias: 50.0, widthScale: 0.01);
+    Require(Enumerable.Range(0, extremeField.NodeCount)
+        .All(i => double.IsFinite(extremeField.GetVelocity(i)) && Math.Abs(extremeField.GetVelocity(i)) <= extremeField.MaximumVelocity),
+        "Extreme launch impulses must remain finite and clamped to MaximumVelocity.");
+    Throws<ArgumentOutOfRangeException>(() => extremeField.InjectLaunchImpulse(double.NaN, 0, 800, 1.0),
+        "Non-finite impulse center must throw ArgumentOutOfRangeException.");
+
+    var simImpulse = new LiquidDockSimulation(6, metrics, LiquidDockAnchor.EdgeConnected);
+    simImpulse.InjectLaunchImpulse(2, strength: 1.15, upwardBias: 1.0, widthScale: 1.05);
+    var simMoved = simImpulse.Step(TimeSpan.FromMilliseconds(16));
+    var simSnap = simImpulse.Snapshot();
+    Require(simMoved && simSnap.Shape.TopPoints.All(IsFinitePoint)
+        && simSnap.Shape.TopPoints.Min(p => p.Y) < metrics.StageHeight - LiquidDockGeometry.EdgeHeightBleed - 0.1,
+        "LiquidDockSimulation.InjectLaunchImpulse must drive a finite upward contour rise.");
+}
 
 Console.WriteLine($"Liquid Dock smoke checks passed: {checks} assertions.");
 

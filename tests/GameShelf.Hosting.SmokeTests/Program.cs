@@ -44,6 +44,8 @@ internal static partial class Program
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml") });
         CheckDockContentAdapter();
+        CheckHostingDecisions();
+        CheckIdleMotionDecisions();
         var controller = new Window { Title = "Game Shelf hosting checks", Width = 300, Height = 120,
             ShowActivated = !background, ShowInTaskbar = !background };
         controller.SourceInitialized += (_, _) => PlaceBackgroundWindow(controller, monitor);
@@ -56,6 +58,10 @@ internal static partial class Program
                     if (!args.Contains("--check-resident-resources", StringComparer.Ordinal))
                     {
                         await CheckBackgroundActivityAsync(monitor);
+                        await CheckBackgroundEventFilterAsync(monitor);
+                        await CheckBackgroundSettingChangesAsync(monitor);
+                        await CheckBackgroundOcclusionAsync(monitor);
+                        await CheckBackgroundIdleMotionHostAsync(monitor);
                         await CheckStaleRecoveryAsync(monitor.DeviceName);
                     }
                     var cyclesArgument = Array.IndexOf(args, "--resource-cycles");
@@ -124,17 +130,22 @@ internal static partial class Program
     private static void CheckDockContentAdapter()
     {
         var view = new DockView();
-        var adapter = new DockDesktopContentView(view);
+        view.SetGames([new GameEntry("host-fixture", "Host fixture", "DEMO", "#384F63", IsDemo: true)]);
+        using var adapter = new DockDesktopContentView(view);
         Require(adapter.UsesTransformMotion, "Dock transform motion was not exposed to the desktop host.");
-        var invalidations = 0;
-        adapter.InteractiveBoundsInvalidated += (_, _) => invalidations++;
+        var viewInvalidations = 0;
+        var forwardedInvalidations = 0;
+        view.InteractiveBoundsInvalidated += (_, _) => viewInvalidations++;
+        adapter.InteractiveBoundsInvalidated += (_, _) => forwardedInvalidations++;
         adapter.AvailableWidth = 520;
         Require(adapter.PreferredWindowSize.Width <= 520.01, "Dock did not reserve its layout within the host-published work-area width.");
-        Require(invalidations > 0, "Dock adapter did not forward interactive-bound invalidation.");
+        Require(viewInvalidations > 0 && forwardedInvalidations == viewInvalidations,
+            "Dock adapter did not forward interactive-bound invalidation.");
         adapter.Dispose();
-        var before = invalidations;
-        adapter.AvailableWidth = 640;
-        Require(invalidations == before, "Retired Dock adapter kept its view invalidation subscription.");
+        var before = viewInvalidations;
+        view.AvailableWidth = 640;
+        Require(viewInvalidations > before && forwardedInvalidations == before,
+            "Retired Dock adapter kept its view invalidation subscription.");
         Console.WriteLine("PASS: Dock host adapter width, motion and subscription lifecycle.");
     }
 

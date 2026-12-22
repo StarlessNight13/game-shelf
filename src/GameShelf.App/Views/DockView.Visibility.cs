@@ -13,7 +13,11 @@ public sealed partial class DockView
         static (left, right) => left.Index.CompareTo(right.Index);
 
     private readonly List<FrameworkElement> _visibilityItemHostsCache = [];
+    private readonly Dictionary<string, int> _visibilityItemIndexById = new(StringComparer.Ordinal);
     private readonly List<(int Index, FrameworkElement Host)> _visibilityItemHostOrderScratch = [];
+    private Geometry? _sheenSourceGeometry;
+    private Geometry? _positionedSheenGeometry;
+    private Matrix _sheenPlacement;
     private bool _visibilityItemHostsDirty = true;
     private bool _visibilityResetByUnload;
     private bool _launchDeferralPending;
@@ -322,6 +326,7 @@ public sealed partial class DockView
             return _visibilityItemHostsCache;
 
         _visibilityItemHostsCache.Clear();
+        _visibilityItemIndexById.Clear();
         _visibilityItemHostOrderScratch.Clear();
         if (_buttons.Count > 0)
         {
@@ -335,7 +340,11 @@ public sealed partial class DockView
             if (_visibilityItemHostOrderScratch.Count > 1)
                 _visibilityItemHostOrderScratch.Sort(VisibilityItemOrderComparison);
             for (var i = 0; i < _visibilityItemHostOrderScratch.Count; i++)
-                _visibilityItemHostsCache.Add(_visibilityItemHostOrderScratch[i].Host);
+            {
+                var (index, host) = _visibilityItemHostOrderScratch[i];
+                _visibilityItemHostsCache.Add(host);
+                _visibilityItemIndexById[_games[index].Id] = i;
+            }
             _visibilityItemHostOrderScratch.Clear();
         }
 
@@ -348,23 +357,25 @@ public sealed partial class DockView
         var snapshot = LiquidRenderer.Snapshot;
         if (snapshot?.Contour is not { } contour || LiquidRenderer.RenderSize.Width <= 0
             || LiquidRenderer.RenderSize.Height <= 0) return null;
-        var geometry = GameShelf.App.Presentation.LiquidDock.LiquidDockGeometryBuilder
-            .BuildClosedSilhouetteGeometry(contour);
+        var geometry = LiquidRenderer.GetSilhouette(contour);
         if (geometry is null || contour.StageWidth <= 0 || contour.StageHeight <= 0) return null;
-        // Match the renderer's stage-to-DIP mapping, then its placement inside the tray host.
+        // Match the stage mapping, then the renderer's placement inside the tray host.
         var placement = LiquidRenderer.TransformToAncestor(TrayVisibilityHost);
         var origin = placement.Transform(new Point(0, 0));
         var x = placement.Transform(new Point(1, 0));
         var y = placement.Transform(new Point(0, 1));
+        var matrix = new Matrix(LiquidRenderer.RenderSize.Width / contour.StageWidth, 0,
+            0, LiquidRenderer.RenderSize.Height / contour.StageHeight, 0, 0);
+        matrix.Append(new Matrix(x.X - origin.X, x.Y - origin.Y, y.X - origin.X, y.Y - origin.Y, origin.X, origin.Y));
+        if (ReferenceEquals(_sheenSourceGeometry, geometry) && _sheenPlacement == matrix)
+            return _positionedSheenGeometry;
+
         var result = geometry.Clone();
-        result.Transform = new TransformGroup { Children =
-        {
-            new ScaleTransform(LiquidRenderer.RenderSize.Width / contour.StageWidth,
-                LiquidRenderer.RenderSize.Height / contour.StageHeight),
-            new MatrixTransform(new Matrix(x.X - origin.X, x.Y - origin.Y,
-                y.X - origin.X, y.Y - origin.Y, origin.X, origin.Y))
-        }};
+        result.Transform = new MatrixTransform(matrix);
         result.Freeze();
+        _sheenSourceGeometry = geometry;
+        _sheenPlacement = matrix;
+        _positionedSheenGeometry = result;
         return result;
     }
 
@@ -378,11 +389,21 @@ public sealed partial class DockView
     /// </summary>
     internal bool IsLaunchPresentationActive => _auroraScene.IsInputBlocked || _launchAnimationHost.IsAnyActive;
 
-    private void OnVisibilityControllerCompleted(DockVisibilityDirection direction, DockVisibilityAnimationCompletion completion) =>
+    private void OnVisibilityControllerFrameApplied()
+    {
+        if (!IsVisibilityAnimating)
+        {
+            _sheenSourceGeometry = null;
+            _positionedSheenGeometry = null;
+            if (_visibilityController.State == DockVisibilityAnimationState.IdleHidden)
+            {
+                ResetIdleVisualState();
+                if (!NeedsFrameLoop) StopLiquidFrames();
+            }
+            ApplyLiquidAnimationFrame();
+        }
         NotifyVisibilityStateIfChanged();
-
-    private void OnVisibilityControllerFrameApplied() =>
-        NotifyVisibilityStateIfChanged();
+    }
 
     private void NotifyVisibilityStateIfChanged()
     {

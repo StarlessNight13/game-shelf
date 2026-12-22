@@ -3,7 +3,7 @@ namespace GameShelf.Core.Settings;
 public enum LayoutMode
 {
     Shelf = 0,
-    // Value 1 belonged to the removed Action Bubble mode; keep remaining values stable.
-    Dock = 2,
-    Carousel = 3
+    // Values 1 (removed Action Bubble mode) and 3 (never shipped Carousel mode) are retired.
+    // Saved settings holding them migrate to Shelf; do not reuse these values.
+    Dock = 2
 }

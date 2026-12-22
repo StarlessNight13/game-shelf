@@ -186,7 +186,6 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
     private readonly LiquidDockRenderer _liquidRenderer;
     private readonly LiquidDockSimulation _liquidSimulation;
     private bool _liquidPreviewEnabled;
-    private DockCoverMode _coverMode = DockCoverMode.LiquidBleed;
     private DockAnchorMode _anchorMode = DockAnchorMode.EdgeConnected;
     private bool _liquidHoverActive;
     private int _liquidHoverIndex = LiquidDefaultHoverIndex;
@@ -286,7 +285,6 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         _liquidSimulation = new LiquidDockSimulation(
             LiquidPreviewItemCount,
             LiquidDockMetrics.Default,
-            LiquidDockCoverStyle.LiquidBleed,
             LiquidDockAnchor.EdgeConnected);
         _liquidRenderer = new LiquidDockRenderer
         {
@@ -406,7 +404,6 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
         }
     }
 
-    public DockCoverMode CoverMode => _coverMode;
     public DockAnchorMode AnchorMode => _anchorMode;
     public bool IsLiquidHoverPreviewActive => _liquidHoverActive;
 
@@ -433,15 +430,13 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
     private bool EffectiveHighContrast => _highContrastOverride ?? SystemParameters.HighContrast;
 
     /// <summary>
-    /// Updates the Liquid Dock cover/anchor targets and animates smoothly via the single
+    /// Updates the Liquid Dock anchor target and animates smoothly via the single
     /// shared rendering loop (or snaps immediately when reduced motion is active).
     /// </summary>
-    public void SetLiquidModes(DockCoverMode coverMode, DockAnchorMode anchorMode, bool snap = false)
+    public void SetLiquidAnchor(DockAnchorMode anchorMode, bool snap = false)
     {
-        var nextStyle = ToLiquidCoverStyle(coverMode);
         var nextAnchor = ToLiquidAnchor(anchorMode);
-        var changed = _coverMode != coverMode || _anchorMode != anchorMode;
-        _coverMode = coverMode;
+        var changed = _anchorMode != anchorMode;
         _anchorMode = anchorMode;
 
         if (_liquidPreviewEnabled && changed)
@@ -450,7 +445,6 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
             CancelVisibilityAnimationPreview();
         }
 
-        _liquidSimulation.CoverStyle = nextStyle;
         _liquidSimulation.Anchor = nextAnchor;
 
         if (snap || EffectiveReducedMotion)
@@ -692,9 +686,6 @@ public sealed class DockSettingsPreview : Grid, IDockSpotlightDimmer
             return;
         UpdatePreviewLayerVisibility();
     }
-
-    private static LiquidDockCoverStyle ToLiquidCoverStyle(DockCoverMode mode) =>
-        mode == DockCoverMode.Circles ? LiquidDockCoverStyle.Circles : LiquidDockCoverStyle.LiquidBleed;
 
     private static LiquidDockAnchor ToLiquidAnchor(DockAnchorMode mode) =>
         mode == DockAnchorMode.Floating ? LiquidDockAnchor.Floating : LiquidDockAnchor.EdgeConnected;

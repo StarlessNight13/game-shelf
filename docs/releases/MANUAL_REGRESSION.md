@@ -1,8 +1,15 @@
 # Windows release acceptance checklist
 
+## Desktop game menu input
+
+The Explorer-hosted Dock uses the same temporary foreground window as Shelf to receive game-menu clicks. **Remove from shelf** saves the selected game's hidden state.
+
+- Windows restore and Release solution build passed with zero warnings and errors. The App background suite stopped at the Shelf expanded-preview assertion. The Dock-only background suite stopped at the Liquid Formation material transition assertion. Both failures also reproduced in a comparison build without the menu change.
+- [ ] Pending an authorized Windows desktop session. In preview and Explorer-hosted Shelf and Dock, right-click an inert fixture and select **Remove from shelf**. Verify that only the selected case disappears, stays hidden after restart, and returns after toggling its visibility in **Settings → Library & sources → Games** and saving. Capture the menu and before/after desktop state, then verify keyboard invocation and outside-click dismissal. The Hosting background subset was skipped because a secondary display was not verified.
+
 ## Action Bubble removal (2026-12-19)
 
-Current scope is Shelf, Dock and planned Carousel. Bubble views, controls and host adapters are removed; stored layout value 1 migrates to Shelf with other preferences retained. Bubble sections below are historical evidence, not current acceptance requirements.
+Current scope is Shelf and Dock. Bubble views, controls and host adapters are removed; stored layout values 1 (Action Bubble) and 3 (retired Carousel) migrate to Shelf with other preferences retained. Bubble sections below are historical evidence, not current acceptance requirements.
 
 Recorded validation: Windows-local isolated copy, .NET 10 Release solution restore/build pass with zero warnings/errors; Core (including v0/v1 retired-layout migration), Settings `--background`, and App `--dock-only --background` pass. App `--background` fails at the previously recorded board assertion: “The clear action is not hit-testable in the narrow viewport.” Initial build through the WSL UNC share failed with missing Core metadata assemblies; Windows-local compilation passes.
 
@@ -914,3 +921,342 @@ Validation: source review, XAML XML parsing and `git diff --check` on Linux. Win
 - [ ] Windows restore/Release build; Core and Launching smoke suites, Settings and App background suites for affected consumers.
 - [ ] Authorized desktop before/after screenshots and interaction: all directions with odd/even libraries, ties, hidden games, menu and Settings movement disabled, Preview/Save/Cancel/reset/restart, launch feedback/animations during reorder.
 - [ ] Owned launch fixture: accepted increments once; failed/suppressed/cancelled/demo attempts do not; concurrent launches and launches during Settings preview preserve counts and draft rollback. Real-game acceptance pending.
+
+
+## Dock animation overhaul and Idle animation (2026-12-22)
+
+Implemented across the opt-in Dock (default Shelf unchanged):
+
+- **Launch Animations:** Adapted overlays, bounds and wave impulses to **Liquid Bleed** (analytical slice silhouettes including extended outer flanks via `ComputeExtendedSlotBounds` clamped to contour bounds, soft radial glow, dashed silhouette `EnergyCharge`, tinted `Spotlight` + `DimFactor` veil, static silhouette-clipped `Ripple`/`GhostTrail`/`Shimmer`, slice-centered `ProgressOrbit`, lower-slice `Ignition` sparks) and **Circles** (medallion-centered rings/glows) across **Edge-Connected** and **Floating** anchors. Per-item transforms, opacity and Spotlight dim flow through `LiquidDockItemEffectState` and `LiquidDockRenderer`.
+- **Animation Selector:** Added `AnimationSelectorComboBox` disabling mouse-wheel selection changes (scrolling the popup list when open or forwarding scroll when closed), committing clicks reliably on mouse-down (ignoring scrollbars), scrolling the selected item into view on open, highlighting the selected option (including hover and High Contrast), and triggering immediate live previews deduplicated against `SelectionChanged` alongside explicit **Preview animation** buttons.
+- **Visibility Animations:** Pruned from 13 to 8 non-renumbered kinds (`Unfold = 0`, `Glide = 1`, `SpringRise = 2`, `Cascade = 3`, `LiquidFormation = 5`, `AuroraFormation = 6`, `CurtainReveal = 8`, `None = 12`). Removed `MagneticAssembly (4)`, `Bloom (7)`, `GlassFormation (9)`, `Materialize (10)` and `Wave (11)` and added load-time migration in `JsonSettingsStore` (`Unfold` for appearance, `null`/**Match Appearance** for disappearance, keeping unknown values rejected read-only). `Unfold` expands horizontally outward from actual `VisibleContentBounds` center; `LiquidFormation` is redesigned as a blur-free, ambient-free analytical 128/40-node surface-tension morph (`LiquidDockFormationMorph`) with subtle silhouette-clipped sheen; `Unfold` and `Glide` catalog descriptions match the Settings contract assertions.
+- **Disappearance Animations:** Added `NominalDisappearDuration` and intentional, cohesive hide choreography across all active styles without double-multiplied outer/tray opacity; `DockView.Liquid.cs` blends contour overrides over 180 ms when interrupted mid-flight; disappearance live preview holds briefly hidden (400 ms) before smoothly reappearing.
+- **Idle Animation (new category):** Added `DockIdleAnimationKind` (`None = 0` default, `Liquid = 1`), `DockIdleAnimationSettingsHelper`, `LiquidDockIdleWave` (3-harmonic subtle organic deformation, pinned flanks and flush bottom in Edge-Connected, gentle bottom wave and flank breathing in Floating, local hover attenuation, zero impact on item slots/icons/titles/hit targets), throttled ~30 FPS contour-only loop, **Settings → Dock options → Idle animation** UI with live preview, draft reset and reduced-motion note.
+
+Recorded validation (Linux, `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` with SDK `10.0.100`):
+
+- `dotnet restore GameShelf.slnx` and `dotnet build GameShelf.slnx -c Release --no-restore`: **0 warnings, 0 errors** across all 14 projects (including cross-targeted WPF projects).
+- `GameShelf.Core.SmokeTests`: **PASS** (including 8-kind enum, retired migration `4,7,9,10,11`, non-retired rejection, `DockIdleAnimationKind` round-trip/validation/invalid-JSON handling).
+- `GameShelf.Dock.SmokeTests`: **PASS** (566,117 assertions).
+- `GameShelf.LiquidDock.SmokeTests`: **PASS** (80,599 assertions, including `LiquidDockIdleWave` and `LiquidDockFormationMorph` bounds, finiteness, pinning, hover attenuation and intentional disappear distinctness).
+- Stray-reference grep across `src/` and `tests/` (excluding `bin`/`obj`): no remaining active references to retired animation kinds.
+
+Pending checks (not run on Linux; Windows WPF execution and interactive desktop session not authorized/available here):
+
+- [ ] Windows WPF runtime smoke suites: `GameShelf.App.SmokeTests --background --dock-only` (covers adaptive Launch overlays/outer flanks, 8-kind Visibility matrices, redesigned `LiquidFormation`, intentional Disappear, `IdleAnimation` contour/pause/unload checks) and `GameShelf.Settings.SmokeTests --background` (covers `AnimationSelectorComboBox`, **Match Appearance**, `Unfold`/`Glide` descriptions, `LiquidFormation` sheen, `DockIdleAnimationSelector`, immediate preview callbacks, Save/Cancel/Reset).
+- [ ] `GameShelf.Hosting.SmokeTests --background --monitor 1` (requires a verified secondary display).
+- [ ] Authorized actual Windows before/after screenshots and interactive visual acceptance: all Launch Animations in **Liquid Bleed** and **Circles** × **Edge-Connected** and **Floating** (including first/last outer covers with extended flanks, Spotlight dim, EnergyCharge dashed contour, Shimmer clip, ProgressOrbit backing); `AnimationSelectorComboBox` click reliability, wheel behavior (open and closed), selected highlight (including High Contrast) and live preview responsiveness; center-outward `Unfold`, redesigned `LiquidFormation` and all surviving Appearance/Disappearance styles; **Idle Animation → Liquid** organic subtlety, icon/text sharpness, hover attenuation, pause when hidden/suspended/reduced motion, and rapid visibility-change interruptions; CPU/GPU/frame pacing check across idle and active transitions.
+
+## Library & sources and Artwork redesign (2026-12-22)
+
+Implemented a substantial WPF redesign of **Settings → Library & sources** and **Settings → Artwork** plus the per-game artwork picker, preserving existing functionality and user data (settings draft Preview/Save/Cancel, immediate credential actions, shared SteamGridDB connection, manual artwork overrides, cache contents). Planned Carousel placeholders/spec/roadmap were removed; default Shelf is unchanged and Dock remains opt-in. The Artwork page uses in-place rows with bounded cached cover thumbnails, state filters/counts, Attention-first/Title/State sorts, pause/stop reasons and Fetch missing/Cancel; queue results distinguish Missing, and a manual save/reset re-reads one game's cache (`RefreshAsync`, including while paused or fetching) so stale Needs review/Failed/Cancelled states resolve without network work. The picker downloads the full image only for the selected cover, loads result thumbnails one at a time (preferring the provider thumbnail, falling back to the full image), scrolls a same-size replacement result set to the top before requesting visible thumbnails, keeps a downloading cover's fit choice off the saved image, and discards picks on game/face/search changes through independent Saved/Results/Preview/Write lanes. Cache thumbnail reads are read-only and share-tolerant (`FileShare.ReadWrite | Delete`) and atomic writes retry briefly while a reader holds a file, so reads no longer block replacement saves. Capture helpers were updated to the new selectors and to the save-in-place Settings flow (`Capture-Settings.ps1` Save-then-Cancel close; `Capture-Preview.ps1` Cover/Spine and Fill/Fit radios, "Apply fit", more-actions Reset menu, Games-tab visibility eye toggle).
+
+Recorded validation on Windows (isolated restore, SDK 10.0.401): solution restore/Release build **0 warnings / 0 errors**; `GameShelf.Core.SmokeTests` and `GameShelf.Discovery.SmokeTests` passed; `GameShelf.Settings.SmokeTests --background`, `GameShelf.Artwork.SmokeTests --background` and `GameShelf.App.SmokeTests --background --artwork-only` passed. General `GameShelf.App.SmokeTests --background` stopped at the known narrow-board clear-action hit-test assertion (pre-existing, unrelated). Both changed capture scripts pass PowerShell parsing. No actual desktop/input, secondary monitor or real games were tested in this pass.
+
+The Artwork connection and picker menus use text fonts for labels. The Games row menu and keyboard shortcut labels use the Windows menu font, with the ellipsis glyph styled separately. Windows Release build and Artwork and Settings background suites passed. The Settings check also verifies that adding to an active installed library preserves the draft **Show installed games** setting.
+
+- [ ] Authorized Windows screenshots and interaction for both redesigned pages and the picker at normal and minimum sizes. Check both Library & sources tabs, Artwork connection and key states, the artwork picker's search and preview, and legible text in all three more-actions menus. Verify that minimum-size scrolling keeps footer actions reachable and rows usable.
+- [ ] Source scan/add/remove/confirmation: Refresh rescans and Cancel preserves the prior snapshot; Add game (.exe) validates and saves immediately (invalid/shortcut/network targets rejected); removing a manual game deletes only its library entry; any confirmation dialogs behave correctly; counts/partial-failure reporting stays accurate.
+- [ ] Keyboard and file dialogs: full keyboard paths on both pages and in the picker (tab order, arrows, Enter/Space, Escape semantics in search/key fields, context-menu key/Shift+F10), focus visibility and selection retention while queue states change; Choose image… PNG/JPEG picker save/cancel/invalid-file paths for cover and custom spine.
+- [ ] Real SteamGridDB with a user key: save/change/test/remove key (masked, connected/failed states), automatic fetching including hidden games, manual search and cover/spine saving, Refresh saved cover, Reset this face, rate-limit/authentication stops and Fetch missing retry (including while paused), thumbnail fallback when previews fail, and offline restart persistence. Demo cases must never trigger downloads.
+- [ ] Capture-helper acceptance on an authorized desktop: `Capture-Preview.ps1 -CheckArtwork` (note: its Settings entry point uses the empty-queue "Edit artwork…" button, so run it against the demo fixture) and `Capture-Settings.ps1` save-in-place, hide/move and minimum-size flows; virtualized Games-row eye-toggle clicks must land on the intended row.
+
+## Floating Liquid Bleed bidirectional bulge (2026-12-22)
+
+Implemented symmetric upward-and-downward water-wave bulging for **Floating + Liquid Bleed** while leaving **Edge-Connected** (flush bottom, upward-only) and **Floating + Circles** (26-DIP clearance, flat bottom, upward-only) unchanged:
+
+- `LiquidDockGeometry`: added `FloatingClearanceBleed = 42` (responsive Liquid Bleed resting clearance so the downward crest stays cleanly above the stage bottom), `FloatingBleedBottomWaveFraction = 0.5`, and `FloatingClearanceFor(modeT, metrics)`; split top/bottom floating wave weights symmetrically at `modeT = 1` with `wave.Sample(1 - u)` on the right-to-left bottom contour and clamped endcap heights/radii so contours never cross. `BuildShape` also derives `PeakHeight` from `PeakHeight(mode, metrics)` so responsive snapshots report the `65 * scale` peak accurately.
+- `LiquidDockLayout`: updated `IsPointerInDock` and `IsInClickRows` (taking `LiquidDockCoverStyle`) to use `FloatingClearanceFor`; in `LiquidDockSimulation.Snapshot()`, kept bleed artwork vertically centered inside the symmetric Floating + Bleed bulge and shifted `ScrimBounds` and `TitleY` down by the local bottom drop.
+- `LiquidDockRenderModels`, `LiquidDockVisualResources`, `LiquidDockRenderer`: added `FloatingBleedBottomWaveFraction` and `BleedScrimExtensionFill` (`#F207080B` / `windowBrush` in High Contrast); shifted per-item scrim (with seamless extension down to `stageH`), title baseline/pill gap, and running pills by the local bottom drop while keeping the artwork fallback centered in Floating + Bleed.
+- `DockView.Liquid.cs`: updated `GetLiquidDockBounds()` to scan visible `shape.BottomPoints` for the lower bound instead of stopping at `shape.DockBottomY`.
+- Tests: added Floating + Liquid Bleed lowered-bottom hit-test/hover, bidirectional symmetry, unclipped clearance, centered artwork, scrim/title drop, non-mirrored off-center peak alignment, ripple deformation, and Floating + Circles / Edge-Connected + Bleed upward-only checks in `GameShelf.LiquidDock.SmokeTests`, plus a `DockView` contour and `GetLiquidDockBounds()` expansion check in `GameShelf.App.SmokeTests`.
+
+Recorded validation (Linux, `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` with SDK `10.0.100`):
+
+- `dotnet restore GameShelf.slnx` and `dotnet build GameShelf.slnx -c Release --no-restore`: **0 warnings, 0 errors** across all 14 projects.
+- `GameShelf.LiquidDock.SmokeTests`: **PASS** (80,649 assertions).
+- `GameShelf.Dock.SmokeTests`: **PASS** (566,117 assertions).
+- `git diff --check`: **PASS** (exit 0).
+
+Pending checks (not run on Linux; Windows WPF runtime execution and interactive desktop session unavailable/unauthorized here):
+
+- [ ] Windows WPF runtime smoke suites: `GameShelf.App.SmokeTests --background --dock-only` (includes new `CheckFloatingBleedBidirectionalBulge`), `GameShelf.Settings.SmokeTests --background`, and `GameShelf.Hosting.SmokeTests --background --monitor 1` (requires a verified secondary display).
+- [ ] Authorized actual Windows before/after screenshots and interactive checks: **Floating + Liquid Bleed** center/off-center/endcap hover and launch ripple (both upward and downward crests unclipped with visible floating gap, artwork centered, scrim/title/running pill tracking downward bulge with no cutoff seam, hit testing and Win32 interactive region covering the lower bulge), plus unchanged **Floating + Circles** and **Edge-Connected** modes across 100%/mixed DPI and High Contrast.
+
+## Circles cover mode removal (2026-12-22)
+
+Removed the retired **Circles** cover mode and **Covers** selector so the opt-in Liquid Dock renders **Liquid Bleed** exclusively across **Edge-Connected** and **Floating** anchors (default **Shelf** and retired `BubbleAppearance.Circle` compatibility field untouched):
+
+- **Core settings:** deleted `src/GameShelf.Core/Settings/DockCoverMode.cs` and removed `DockCoverMode` and its validation check from `UserSettings`. Existing saved `settings.json` files holding `"dockCoverMode": 0` or `1` continue to load cleanly with `CanSave = true` (unknown JSON properties ignored on deserialize) while preserving all other preferences.
+- **Liquid Dock engine & renderer:** simplified `LiquidDockGeometry`, `LiquidDockLayout`, `LiquidDockSimulation`, `LiquidDockGeometryBuilder`, `LiquidDockRenderModels`, `LiquidDockVisualResources`, `LiquidDockRenderSnapshotAdapter`, and `LiquidDockRenderer` to remove `ModeT`, `BleedMix`, `LiquidDockCoverStyle`, Circles medallion drawing/metrics/pens, open contour strokes, and Circles-only floating ambient shadow layers/constants. `FloatingClearanceBleed = 42` and bidirectional symmetric floating wave bulging remain active.
+- **Launch animations & UI:** simplified `DockLaunchVisualMetrics` and `DockLaunchAnimationDefinitions` (retaining both the Liquid Bleed slice path and generic `BaseSize` fallback for detached tests); removed `CoverMode` / **Covers** radio controls from `DockView.Liquid.cs`, `MainWindow.xaml.cs`, `SettingsWindow.xaml`, `SettingsWindow.xaml.cs`, and `DockSettingsPreview.cs` (`SetLiquidAnchor`).
+- **Tests:** updated `Core.SmokeTests` (including explicit legacy `"dockCoverMode": 0`/`1` load checks), `LiquidDock.SmokeTests`, `App.SmokeTests` (`DockChecks`, `DockLaunchAnimationChecks`, `ResidentLifecycleChecks`, `ArtworkRefreshChecks`), and `Settings.SmokeTests` (including negative checks that the removed radio controls are absent).
+
+Recorded validation (Linux, `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` with SDK `10.0.100`):
+
+- `dotnet restore GameShelf.slnx` and `dotnet build GameShelf.slnx -c Release --no-restore`: **0 warnings, 0 errors** across all 14 projects.
+- `GameShelf.Core.SmokeTests`: **PASS**.
+- `GameShelf.LiquidDock.SmokeTests`: **PASS** (80,648 assertions).
+- `GameShelf.Dock.SmokeTests`: **PASS** (566,117 assertions).
+- Stray-reference grep across `src/` and `tests/` (excluding `bin`/`obj`): only the intentional negative `FindName("DockCoverModeCircles") is null` / `FindName("DockCoverModeLiquidBleed") is null` assertions remain.
+- `git diff --check`: **PASS** (exit 0).
+
+Pending checks (not run on Linux; Windows WPF runtime execution and interactive desktop session unavailable/unauthorized here):
+
+- [ ] Windows WPF runtime smoke suites: `GameShelf.App.SmokeTests --background --dock-only`, `GameShelf.Settings.SmokeTests --background`, and `GameShelf.Hosting.SmokeTests --background --monitor 1` (requires a verified secondary display).
+- [ ] Authorized actual Windows before/after screenshots and interactive checks: **Settings → Dock options** shows no **Covers** selector and retains Fluent **Anchor** radios, Preview/Save/Cancel/reset work cleanly (including loading a saved file with legacy `"dockCoverMode"`), and **Liquid Bleed** renders cleanly across **Edge-Connected** and **Floating** (including bidirectional wave bulge, launch animations, idle wave, High Contrast, and mixed DPI).
+
+## Cached artwork visibility in the Dock (2026-12-22)
+
+The Dock's idle item effect now uses unit scale and full opacity, so cached covers and titles remain visible in Liquid Bleed and Circles. The Artwork cancellation message explains that stopping a fetch keeps saved artwork.
+
+Windows SDK 10.0.401 Release restore and build passed with zero warnings and errors. Artwork background and App background artwork-only passed. The latter renders the real Dock off-screen and verifies a cached cover update changes the pixels in both modes. App background Dock-only passed its Settings Preview contract and then stopped at the previously recorded first-item hit-test assertion. Actual desktop screenshots and live SteamGridDB validation remain pending.
+
+## Fluent Dock animation dropdowns (2026-12-22)
+
+Launch, Appearance, Disappearance and Idle animation selectors use the standard Settings ComboBox template for their field and dropdown. Their animation-specific selection, scrolling and preview behavior continues to use the custom control. Windows SDK 10.0.401 Release restore and build passed with zero warnings and errors. Settings background passed, including a template and popup-part check for each selector.
+
+## Interactive spine artwork cropping (2026-12-22)
+
+Added non-destructive interactive pan, zoom and reset cropping on the **Spine** tab of `ArtworkWindow` in **Fill** mode, rendered with exact parity on the Shelf's `GameCase` spines via a shared `ImageBrush` (`Stretch = Fill`, `RelativeToBoundingBox` `Viewbox`) computed against `ShelfMetrics.SpineInnerWidth` (48) × `ShelfMetrics.CaseInnerHeight` (428):
+
+- **Core (`src/GameShelf.Core/Artwork/ArtworkCrop.cs`):** pure `ArtworkCrop` (`OffsetX`, `OffsetY` in `[0, 1]`, `Zoom` in `[1.0, 4.0]`) and `ArtworkCropLayout` math (`ComputeLayout`, `PanBy`, `WithZoom`), normalizing default `(0.5, 0.5, 1.0)` to `null` for center-crop `UniformToFill` parity.
+- **Cache (`src/GameShelf.App/Artwork/ArtworkCache.cs`):** optional nullable `Crop` property on `ArtworkSelection` (omitted from `selection.json` when null for v1 backward compatibility; out-of-range JSON rejected read-only), `SaveAsync` support for `crop` and `derivedSpineCrop` (preserving derived spine crop when refreshing the same cover blob, resetting on replacement), `DeriveSpineAsync` preserving crop for unchanged cover blobs, and atomic `SetPresentationAsync`.
+- **Rendering (`ArtworkCropRenderer`, `GameCasePresentation`, `GameCase.xaml`):** frozen `SpineBrush` updated only when `Spine`, `SpineStretch` or `SpineCrop` changes; `GameCase` renders `<Border x:Name="SpineArtwork" Background="{Binding SpineBrush}"/>`.
+- **Editor (`ArtworkWindow.xaml`, `ArtworkWindow.xaml.cs`):** `294 × 430` `PreviewStage` with dimmed full-image backdrop (`SpineBackdropImage`, `Opacity = 0.24`), live cropped `SpineCropSurface`, `1.5`-DIP accent `SpineCropFrame`, direct mouse left-drag panning with incremental delta and clean capture release, mouse-wheel zoom, keyboard controls (arrows, **Shift**+arrows, **+**/**−**, **Home**/**0**), and compact `SpineCropBar` (**Zoom** slider `100%–400%`, readout, **Reset**). Works for saved derived spines, saved custom spines and unsaved cover picks on the Spine tab when no custom spine exists; keeps `ArtworkPreview` synchronized and preserves existing save/status strings.
+- **Tests:** added crop geometry/validation checks in `GameShelf.Core.SmokeTests`, persistence/derivation/corruption/unshown picker crop/unclipped `760×560` & `980×700` checks in `GameShelf.Artwork.SmokeTests`, and frozen `SpineBrush`/notification/fallback checks in `GameShelf.App.SmokeTests`.
+
+Recorded validation (isolated Windows-local copy, Windows SDK `10.0.401`):
+
+- `dotnet restore GameShelf.slnx` and `dotnet build GameShelf.slnx -c Release --no-restore`: **0 warnings, 0 errors**.
+- `GameShelf.Core.SmokeTests`: **PASS** (including `PASS: artwork crop contract.`).
+- `GameShelf.Artwork.SmokeTests --background`: **PASS**.
+- `GameShelf.App.SmokeTests --background --artwork-only`: **PASS**.
+- `GameShelf.Settings.SmokeTests --background`, `GameShelf.Hosting.SmokeTests --background` (no secondary display verified) and interactive desktop suites/capture helpers: not run (outside changed surface / interactive desktop not authorized).
+
+Pending actual Windows desktop acceptance:
+
+- [ ] Authorized before/after screenshots comparing cropped derived and custom spines in the `ArtworkWindow` preview (at minimum `760×560` and default `980×700`, 100%/125%/150% DPI) and on the live Shelf (`GameCase`), confirming exact edge alignment with the dimmed backdrop and zero clipping.
+- [ ] Physical mouse drag (including edge clamp and immediate reversal, releasing outside the window and focus loss), mouse wheel zoom, slider drag, and keyboard pan/zoom/reset on the **Spine** tab, plus Fit/Fill toggle, Discard, Cancel download restoration, Save/restart offline persistence, and custom spine preservation.
+- [ ] `GameShelf.Artwork.SmokeTests` on-screen picker checks and `Capture-Artwork.ps1 -CheckUpdates` in an authorized interactive session.
+
+- [ ] In an authorized Windows desktop session, capture the open dropdowns and check label contrast, selected and keyboard-focused rows, and preview behavior in dark theme and high contrast.
+
+## Liquid idle motion visibility (2026-12-22)
+
+Liquid idle now moves the top contour farther and faster. The Edge-Connected bottom stays flush and the covers, titles and hit targets keep their positions. The top displacement stays inside the desktop region padding. Settings reports when Windows animations are off or the Dock must finish another animation before idle preview can play.
+
+The shared Windows build was blocked by in-progress Dock cover-mode contract changes. The idle changes built on the last buildable snapshot with SDK 10.0.401, and Liquid Dock (80,651 assertions) and Settings background passed there. The added numeric regression checks movement at compact scale and bounds at large scale. Integrated Windows compilation and actual desktop motion and screenshot acceptance remain pending.
+
+## Dock idle animation options (2026-12-22)
+
+Added **Surface Sheen**, **Ripples**, and **Breathing Tide** to the opt-in Dock. Surface Sheen uses a retained WPF animation clipped to the silhouette. Ripples renders contour updates during bursts and schedules the next burst with a dispatcher timer. Breathing Tide shares the existing throttled contour loop and calculates its time envelope once per frame. Idle motion is suppressed by Windows reduced motion and High Contrast.
+
+- Isolated Windows-local Windows SDK 10.0.401 restore and Release solution build passed with zero warnings and errors. Core, Liquid Dock (80,662 assertions), and Settings background passed.
+- App background Dock-only passed the focused idle drawing and lifecycle checks, including the absence of Dock frame updates during Surface Sheen and the still intervals between ripple bursts. The wider run stopped at the Settings Preview horizontal-position assertion.
+- [ ] Authorized Windows desktop before/after screenshots and motion review for all three effects in Floating and Edge-Connected. Check cover/title readability, pointer interaction, clipping, preview rollback, OS High Contrast and reduced motion toggles, display scaling, and pause/resume during launch and visibility transitions.
+- [ ] Measure desktop idle CPU/GPU and frame delivery on representative hardware.
+
+### Settings Preview horizontal-position regression check
+
+The background fixture now uses a 75%-wide Dock, where Settings offers horizontal positioning. It verifies the preview window and rendered cover in work-area coordinates as the preview moves right, moves left, and returns to center on Cancel. It also checks Anchor and position propagation to the detached desktop Dock, draft isolation, and saved preferences.
+
+Windows Release restore and build passed with zero warnings and errors. The Dock-only App run passed the idle animation and Settings Preview checks, then stopped at the previously recorded first-item hit-test assertion. Actual Explorer placement remains pending an authorized desktop session.
+
+### First-item Dock hit-test regression check
+
+The background fixture now lays out the Dock after resizing before testing the first rendered cover. It verifies that a point inside the silhouette selects the first game and that a point below the Dock at the same X coordinate misses.
+
+Windows Release restore and build passed with zero warnings and errors. The Dock-only App run passed the idle, Settings Preview, Dock view, and launch-animation checks. It then stopped at the High Contrast Liquid Formation visibility assertion for the mid-transition tray frame. Physical pointer testing remains pending an authorized desktop session.
+
+### High Contrast Liquid Formation regression check
+
+The visibility definition tests now verify that Liquid Formation keeps the tray layer at identity in High Contrast during appearance and disappearance. They also verify that the outer and item layers continue to animate. The normal-contrast tray animation checks still apply.
+
+Windows Release restore and build passed with zero warnings and errors. The Dock-only App run passed the visibility definition checks, including High Contrast Liquid Formation, and stopped at a separate mixed-effect handoff continuity assertion. Live High Contrast desktop review remains pending an authorized session.
+
+### Mixed-effect handoff continuity regression check
+
+The Aurora Formation to Curtain Reveal fixture checks that the retarget preserves the exact captured frame. It then verifies that the first blended clip starts within the existing tolerance of the full Dock bounds and begins closing. The later handoff still has to match Curtain Reveal and clean up Aurora's ambient layer.
+
+Windows Release restore and build passed with zero warnings and errors. The Dock-only App run passed the mixed-effect handoff checks for both styles and stopped at the narrow-tray Liquid Formation assertion that expects 1:1 icon scale.
+
+### Windows background smoke regression
+
+The Liquid Formation checks now cover uniform item scaling that settles at 1:1, contour motion, and the sheen overlay during its active phase. The Shelf board fixtures use hidden, nonactivating WPF sources for input hit testing and the preview's Loaded callback. The Hosting fixtures verify notification forwarding with a populated Dock and check that both Explorer hooks and all five fullscreen observer hooks are released.
+
+- Isolated Windows SDK 10.0.401 restore and Release solution build passed with zero warnings and errors.
+- All 12 smoke-test projects passed their noninteractive checks. This includes App background, App background Dock-only, Artwork and Settings background, and Hosting background on DISPLAY2. Hosting completed 18 desktop/preview cycles with a steady GDI handle count of 22 at the recorded checkpoints.
+- [ ] Interactive input, focus, dialogs, screenshots, and real-game or visual acceptance remain pending an authorized session.
+
+## Development auto-reload (2026-12-22)
+
+Implemented automatic rebuild-and-restart on source changes in [scripts/Start-App.ps1](../../scripts/Start-App.ps1) (invoked via [Start-App.cmd](../../Start-App.cmd)) without modifying application code under `src/`:
+
+- Added a C# 5 `GameShelfDevHelper` polling watcher (via `DirectoryInfo.EnumerateFileSystemInfos`) covering `src/GameShelf.App`, `src/GameShelf.Core` (skipping `bin`, `obj`, and dot-prefixed directories) and root build files (`Directory.Build.props`, `Directory.Build.targets`, `Directory.Packages.props`, `global.json`, `GameShelf-icon.ico`), so edits saved from both Windows NTFS and WSL2 UNC paths (`\\wsl.localhost\...`) trigger reliably.
+- Added `-NoWatch` (disables auto-reload for manual `R` only), `-WatchDebounceMs` (default 600 ms, range 100–10000 ms), and interactive console key **W** to pause/resume auto-reload alongside **R** (rebuild now) and **Q** (quit and resume normal desktop shelf). Snapshots are captured before `dotnet build` so edits saved during compilation trigger a follow-up reload; transient I/O errors skip the poll tick rather than mistaking partial scans for deletions.
+- Improved `Stop-DevelopmentApp` to close open modal dialogs and post `WM_CLOSE` to hidden desktop `Game Shelf - ` main windows before falling back to `CloseMainWindow()` and the 5-second forced-kill timeout. Guarded `GameShelfPauseControl` and `GameShelfDevHelper` `Add-Type` blocks against repeated loads in one PowerShell session.
+- Preserved isolated development profile/artifacts, desktop pause/resume, redirected-input single-run mode, and pure ASCII encoding for Windows PowerShell 5.1 compatibility.
+
+Recorded noninteractive validation (Windows PowerShell 5.1 invoked with `-NoProfile -NonInteractive -ExecutionPolicy Bypass`; no app launch, build, or desktop pause performed):
+
+- ASCII byte check on `scripts/Start-App.ps1`: **PASS** (23,223 bytes, no non-ASCII bytes).
+- PowerShell 5.1 AST parse and parameter metadata check: **PASS** (0 parse errors; all 11 parameters present including `NoWatch` and `WatchDebounceMs`).
+- Parameter validation checks: **PASS** (`-Installed -Demo -NoPause`, `-Desktop -Preview -NoPause`, and `-WatchDebounceMs 50 -NoPause` each exited with code 1 and expected errors before touching the desktop shelf).
+- Extracted `GameShelfDevHelper` C# 5 `Add-Type` compilation: **PASS**.
+- Isolated temp-directory `GameShelfDevHelper` checks: **PASS** (7 tracked files across `.cs`/`.xaml`/`.csproj`/root build files, missing `src\GameShelf.App` returns `null`, detects edit/add/delete, ignores `bin`/`obj`/dot-dirs/`*.tmp`/`*.pubxml`/`.git`/`README.md`).
+- WSL2 UNC repository scan (`\\wsl.localhost\Ubuntu\home\starless\projects\game-shelf`): **PASS** (172 files: 152 `.cs`, 14 `.xaml`, 29 ms).
+
+Pending acceptance (not run here; requires an authorized interactive Windows session):
+
+- [ ] Windows PowerShell 5.1 and PowerShell 7 live auto-reload: C# and XAML edits from both Windows and WSL paths trigger automatic rebuild and restart; multi-file saves debounce into one rebuild; build failures stay idle until the next save or **R**; edits reverted during debounce cancel reload; edits made during a build trigger a follow-up reload.
+- [ ] Interactive console controls and cleanup: **W** pauses/resumes auto-reload, **R** forces immediate rebuild, **Q** and Ctrl+C exit cleanly and restore normal desktop pause state (preserving prior manual pause); `-NoWatch` and custom `-WatchDebounceMs` behave as documented.
+- [ ] Graceful `--desktop` shutdown on reload with and without open modal dialogs (Settings, Artwork, Metadata) leaves no ghost tray icon or 5-second kill fallback, and does not terminate launched games.
+
+## Dialog title bar contrast (2026-12-22)
+
+Added `WindowTitleBarChrome` (`src/GameShelf.App/Controls/WindowTitleBarChrome.cs`) to style the native DWM title bar on Fluent dark titled windows so the caption strip separates cleanly from the `#202020` `ApplicationBackgroundBrush` body in both active and inactive states (Windows 11 `DWMWA_USE_IMMERSIVE_DARK_MODE`, `DWMWA_CAPTION_COLOR`, and `DWMWA_TEXT_COLOR` using Win32 `0x00BBGGRR` `COLORREF` packing: active `#363B44` / `#F5F7FA`, inactive `#2E323A` / `#CBD0D9`):
+
+- Attached to `SettingsWindow`, `ArtworkWindow`, `MetadataWindow`, `FluentDialog`, and `BoardColorPicker`. Frameless/transparent windows (`MainWindow`, `DesktopShelfWindow`, `AuroraAmbientOverlay`) are excluded, and `SettingsWindow`'s root `<Grid Margin="8">` layout is unchanged.
+- Defers `HwndSource` hooks and `SystemParameters.StaticPropertyChanged` subscription until an HWND exists (`SourceInitialized`), re-applies on activation/theme/DWM broadcasts and `Loaded`, resets DWM caption/text colors to `DWMWA_COLOR_DEFAULT` under High Contrast, and ignores non-zero HRESULTs / missing entry points so Windows 10 fails silently without crashing.
+- Added noninteractive unit/lifecycle contracts in `GameShelf.Settings.SmokeTests` (`WindowTitleBarChromeContracts` plus `SettingsWindow` attachment/detachment) and `GameShelf.Artwork.SmokeTests` (`ArtworkWindow` attachment/detachment).
+
+Validation scope: Settings/UI chrome change applies solution restore & Release build plus `GameShelf.Settings.SmokeTests --background` and `GameShelf.Artwork.SmokeTests --background` (when Windows WPF execution is available). Pending checks below were not run on Linux and no interactive desktop session was authorized.
+
+- [ ] Windows WPF runtime smoke suites: `GameShelf.Settings.SmokeTests --background` and `GameShelf.Artwork.SmokeTests --background`.
+- [ ] Authorized actual Windows before/after screenshots and checks: `SettingsWindow`, `ArtworkWindow`, `MetadataWindow`, `FluentDialog`, and `BoardColorPicker` title bar color separation and text/caption-button readability in active and inactive states, High Contrast toggle back to system chrome, Windows 10 fallback (no error/crash), and 100%/125%/150% DPI.
+
+## Conditional Dock corner-radius and position controls (2026-12-22)
+
+In **Settings → Dock options → Size and position**, wrapped the two conditional controls in named `StackPanel`s (`DockCornerRadiusOptions` and `DockHorizontalPositionOptions`, both defaulting to `Visibility="Collapsed"`) and updated `SettingsWindow.UpdateDockOptions()`:
+
+- **Floating corner radius** (label, Reset button, slider, and DIP readout) is visible only when **Anchor** is **Floating** and collapsed for **Edge-Connected**.
+- **Horizontal position (left to right)** (label, Reset button, slider, and percentage readout) is visible only when **Dock width** is below `100%` (`DockWidthSlider.Value < 100 - 1e-6`) and collapsed at `100%`.
+- Underlying slider/setting values are preserved while hidden so toggling back restores the user's prior choice without altering saved preferences or draft state.
+
+Recorded validation (isolated Windows-local copy, Windows SDK `10.0.401`, noninteractive):
+
+- `dotnet restore GameShelf.slnx` and `dotnet build GameShelf.slnx -c Release --no-restore`: **0 warnings, 0 errors**.
+- `dotnet run --project tests/GameShelf.Settings.SmokeTests -c Release --no-build --no-restore -- --background`: **PASS** (`PASS: background settings storage, board preview rollback/save, projection, startup, instance and tray callbacks. SKIP: settings and metadata dialogs.`). Added assertions cover initial visibility (both default collapsed and saved `Floating`/`75%` visible with `Save` disabled), live toggling, hidden-value preservation (`36` DIP corner radius and `0.25` horizontal position), and `ResetDockPlacementOptions` / `ResetDockAppearanceOptions` collapsing.
+- `GameShelf.Hosting.SmokeTests --background` (no verified secondary display) and interactive desktop captures/checks: not run.
+
+Pending actual Windows desktop acceptance:
+
+- [ ] Authorized before/after Windows screenshots of **Settings → Dock options** showing **Floating corner radius** hidden on **Edge-Connected** / visible on **Floating**, and **Horizontal position** hidden at **100%** width / visible below **100%**, with clean spacing and scrollbar behavior at normal and minimum window sizes and 100%/125%/150% DPI.
+- [ ] Interactive verification that toggling Anchor/Width and using Preview/Save/Cancel/Reset preserves hidden slider values and updates the live Dock cleanly.
+
+## Start-App stale WPF markup cache fix (2026-12-22)
+
+A mid-build edit to `SettingsWindow.xaml` and `SettingsWindow.xaml.cs` (combined with WSL2/Windows timestamp skew) left `GameShelf.App_MarkupCompile.cache` and `SettingsWindow.baml` newer than the edited XAML while `SettingsWindow.g.cs` remained old, causing `MarkupCompilePass1` to skip regenerating `SettingsWindow.g.cs` and repeat stale `CS0103` errors for `DockCornerRadiusOptions` and `DockHorizontalPositionOptions` inside `Start-App.ps1`'s reused temp `--artifacts-path`. The source itself built cleanly with 0 warnings / 0 errors.
+
+Updated [scripts/Start-App.ps1](../../scripts/Start-App.ps1) without touching `src/`:
+
+- Added `Test-MarkupRebuildNeeded` (matches `.xaml`, `.csproj`, `.props`, `.targets`) and `Clear-WpfMarkupCache` (removes `*_MarkupCompile.cache`, `*_MarkupCompile.lref`, `*.baml`, and `*.g.cs` under `$developmentArtifacts\obj\GameShelf.App`, preserving `*.GlobalUsings.g.cs`).
+- Automatically clears WPF's temporary markup cache before `dotnet build` when auto-reload detects XAML/project/build edits, when retrying after a failed build, or on manual **R** reload, while keeping pure `.cs`-only rebuilds incremental.
+
+Recorded noninteractive validation (Windows PowerShell 5.1, Windows SDK `10.0.401`, no app launch or desktop pause performed):
+
+- ASCII byte check on `scripts/Start-App.ps1`: **PASS** (24,383 bytes, no non-ASCII bytes).
+- PowerShell 5.1 AST parse and `Test-MarkupRebuildNeeded` unit checks: **PASS** (returns `true` for `.xaml`/`.csproj`/`.props`/`.targets`, `false` for `.cs`/empty).
+- Poisoned WPF markup cache end-to-end verification (isolated temp dirs): baseline Debug build succeeded (0 warnings / 0 errors); advancing `GameShelf.App_MarkupCompile.cache` and `SettingsWindow.baml` past an edited `SettingsWindow.xaml` reproduced `CS0103` (`exit 1`); `Clear-WpfMarkupCache` removed stale markup files while preserving `GameShelf.App.GlobalUsings.g.cs`; subsequent Debug rebuild passed (**0 Warning(s), 0 Error(s)**).
+- Direct workspace Debug build (`src/GameShelf.App/GameShelf.App.csproj` into fresh temp `--artifacts-path`): **PASS** (**0 Warning(s), 0 Error(s)**).
+
+Pending acceptance (not run here; requires an authorized interactive Windows session):
+
+- [ ] Restart `.\Start-App.cmd` once (press **Q** in the old console first) and confirm XAML/code-behind edits, mid-build saves, failed-build retries, and manual **R** reload cleanly with no stale `CS0103` errors.
+
+## Liquid-native Dock launch animations (2026-12-22)
+
+Trimmed the opt-in Dock launch animation catalog from 14 to **8 curated Liquid Bleed–native choices** (keeping **Aurora — Liquid Morph**, **Aurora — Dissolve**, and **None** unchanged) and rebuilt the 5 surviving non-Aurora effects natively for the Surface-Tension Liquid Bleed Dock (default **Shelf** untouched):
+
+- **Core enum & migration:** retained persisted enum values without renumbering (`SpringBounce = 0`, `Ripple = 2`, `EnergyCharge = 4`, `Spotlight = 6`, `Shimmer = 10`, `None = 11`, `AuroraLiquidMorph = 12`, `AuroraDissolve = 13`), added `UserSettings.IsRetiredDockLaunchAnimation` (`1, 3, 5, 7, 8, 9`), and migrated retired saved values cleanly to `SpringBounce` in `JsonSettingsStore.ReadAsync` (keeping invalid values `-1`, `14`, `99` rejected read-only).
+- **Scaled Liquid wave impulses & contour surges:** added `LiquidDockWaveField.InjectLaunchImpulse` and `LiquidDockSimulation.InjectLaunchImpulse` (`strength`, `upwardBias`, `widthScale`), updated `DockLaunchAnimationEnvironment.LiquidSurfaceImpulse` and `Context.PulseLiquidSurface`, added `DockLaunchAnimationSessionBase.CrestLiftDip` + `DockLaunchAnimationHost.CopyActiveCrestSurges`, and applied localized contour surges in `DockView.ComputeContourOverrides` (preserving Edge-Connected flush bottoms/end pinning and leaving layout/activation bounds unchanged; `RequestLaunch` injects the legacy ripple only when `IsNone`).
+- **Liquid-native effects (no `< 1.0` artwork shrink, no legacy `Ellipse` rings, live `RefreshVisualMetrics()`):** **Liquid Surge** (`SpringBounce`) drives a damped spring crest surge + subtle parallax/zoom; **Liquid Ripple** (`Ripple`) drives a damped splash-rebound wave with 2 live-clipped hollow radial shockwave bands and luminous rim `Path`; **Energy Charge** uses a gentle breathing crest lift + live-clipped dual-layer outer-glow/bright-core marching silhouette `Path`s; **Spotlight** dims neighbors, lifts the crest and applies a live-clipped top-lit sheen + dual perimeter `Path`s; **Shimmer** sweeps a glossy multi-stop diagonal sheen inside a live-clipped silhouette container. Removed retired definitions (`Pulse`, `LiftAndGlow`, `Ignition`, `GhostTrail`, `ElasticPop`, `ProgressOrbit`) and unused circle-icon bounds helpers while keeping `DockSettingsPreview` (`VisualMetrics == null`) fallbacks and safe non-contiguous catalog index mapping in `DockLaunchAnimationSettingsHelper`.
+- **Tests:** added `--launch-animations-only` to `GameShelf.App.SmokeTests`; updated `Core` (8 values + retired migration `1,3,5,7,8,9`), `Dock` (8-entry catalog + `LiquidCrestLiftDip` + fallback envelope), `LiquidDock` (`InjectLaunchImpulse`), `Settings` (8-item selector + non-contiguous tag round-trip), and `App` (`DockLaunchAnimationChecks` covering crest surges, live-clipped overlays, no `< 1.0` artwork shrink, zero legacy `Ellipse` rings, settled wave baseline hygiene, and Aurora transitions/cleanup).
+
+Recorded validation (isolated Windows-local copy, Windows SDK `10.0.401`, noninteractive):
+
+- Stray-reference grep across `src/` and `tests/` (excluding `bin`/`obj`): **clean** (zero active references to retired enum members or animation classes).
+- `dotnet restore GameShelf.slnx` and `dotnet build GameShelf.slnx -c Release --no-restore`: **0 Warning(s), 0 Error(s)**.
+- `GameShelf.Core.SmokeTests`: **PASS**.
+- `GameShelf.Dock.SmokeTests`: **PASS** (565,956 assertions).
+- `GameShelf.LiquidDock.SmokeTests`: **PASS** (80,652 assertions).
+- `GameShelf.Settings.SmokeTests --background`: **PASS**.
+- `GameShelf.App.SmokeTests --background --launch-animations-only`: **PASS** (80 start/stop cycles completed in 56 ms).
+- `GameShelf.Hosting.SmokeTests --background` (no verified secondary display) and interactive desktop screenshots/input: not run.
+
+Pending actual Windows desktop acceptance:
+
+- [ ] Authorized before/after Windows screenshots and live playback of all 8 launch animations across **Edge-Connected** and **Floating** anchors (verifying **Liquid Surge** crest height/spring settle, **Liquid Ripple** soft shockwave + splash wave, **Energy Charge** dual-layer perimeter trace, **Spotlight** neighbor dim + lifted sheen, **Shimmer** live-tracked diagonal sweep, and unchanged **Aurora — Liquid Morph** / **Dissolve** / **None**).
+- [ ] Confirm zero `< 1.0` dark-bar shrinkage, zero overlay drift during rapid hover/wave motion or scrolling, clean **Settings → Dock options** 8-item selector labels/previews (including migration of a saved retired value to **Liquid Surge**), High Contrast/reduced-motion behavior, and real-game launch coexistence/frame pacing.
+
+## Dock animation rendering work (2026-12-22)
+
+Settled Dock layout data is reused during launch and visibility effects. Contour-only frames reuse item drawing commands and keep titles and indicators independent of the silhouette clip. Outer cover drawing is refreshed when the slot extents change. Visibility sheen uses the renderer's current silhouette, and brush movement reuses its overlay clip when the silhouette and placement stay fixed. Immediate hides stop settled idle animation through the same endpoint handling as animated hides.
+
+- Windows restore and Release solution build passed in a Windows-local copy. The Liquid Dock numeric suite passed 80,652 assertions. Isolated WPF checks passed for settled snapshot reuse, exact equality between offscreen retained and direct idle rendering, idle cleanup, and sheen clip reuse and repositioning.
+- The focused Dock App suite stopped at the Settings Preview horizontal-position assertion. The launch-only suite stopped at the Aurora Liquid Morph geometry assertion. Both failures also reproduced in a comparison copy using full snapshot updates and direct drawing.
+- [ ] Pending authorized actual Windows before/after screenshots in Floating and Edge-Connected modes, visibility interruptions, hover and launch playback, and measurement of CPU, GPU and presented frame pacing. Hosting checks were skipped because a secondary display was not verified.
+
+## Dynamic Ambient Lighting pending acceptance (2026-12-22)
+
+Added an opt-in Dynamic Ambient Lighting glow for both layouts, exposed under **Settings → Appearance** (default **off**; intensity 25–150%, radius 40–240 px, transition speed 50–200%) with Settings controls and reset. It uses a shared `Presentation/AmbientLighting` layer and controller plus view partials (`ShelfView.AmbientLighting`, `DockView.AmbientLighting`), with persisted settings. Color is sampled from the active game's locally displayed cover; missing, demo and placeholder artwork stays dark and inert. High Contrast renders no glow, and reduced motion snaps color changes and the leave fade instead of animating. `MainWindow` now applies current previewed/saved values at initial load to the preview XAML Shelf and preview Dock, to desktop Shelf and Dock views created later, on layout/mode switches, and during Settings Preview/Save/Cancel rollback for both layouts without rebuilding views for lighting-only changes. Explorer-hosted desktop glow remains clipped by the existing native window region.
+
+Windows verification passed on 2026-12-22 using SDK 10.0.401 and an isolated copy of the working tree at base `fa49216`, including the uncommitted ambient lighting changes. `dotnet restore GameShelf.slnx` and `dotnet build GameShelf.slnx -c Release` succeeded with zero warnings and errors. The Core, Settings (`--background`) and App (`--background`) smoke suites passed in Release using `--no-build --no-restore`. The Settings suite exercised legacy defaults, preview rollback, and save/reload. The App suite exercised general layout contracts and did not directly assert ambient rendering.
+
+Pending interactive acceptance requires an authorized Windows desktop session.
+
+- [ ] **Settings and enablement:** disabled by default on a clean profile. Preview shows the draft glow on the live Shelf or Dock. Cancel/close rolls back the saved values and restores the prior look. Save persists enablement and the three sliders and survives restart. Reset restores defaults.
+- [ ] **Owned covers:** real box-art covers produce their own sampled color transitions between adjacent cases and a smooth fade on leave in both layouts, including the default Shelf hover expansion and Dock cover hover, with no visible gradient seams, colored halo around the wrong case or leftover light after switching.
+- [ ] **Missing, demo and dark artwork:** demo cases remain inert. Demo and missing covers stay unlit in preview and desktop modes. Check that very dark covers do not produce a distracting halo.
+- [ ] **Accessibility and motion:** Windows High Contrast removes the glow immediately and restores it when disabled. Reduced motion snaps color changes/leave fades while the glow itself remains visible. Verify that toggling either at runtime updates live views.
+- [ ] **Scroll, layout and lifecycle:** scrolling the Shelf, resizing/reflowing, changing window size or layout, entering/leaving preview, suspending and unloading/resuming do not strand a glow, leave a stale anchor or keep timers/renders active. The glow stays anchored to its active case, and idle behavior adds no continuous animation when off or when no case is active.
+- [ ] **Desktop composition:** in actual Explorer-hosted desktop Shelf and Dock, record the visible glow radius and any hard edges caused by the existing region at 100%/125%/150% DPI and multiple monitors. Verify desktop-icon click-through, pointer input and window activation.
+- [ ] **Evidence:** before/after actual desktop screenshots (glow off vs on, and per layout) at supported DPI, compared against expectations with differences recorded, captured only in an explicitly authorized interactive session.
+- [ ] **First-hover latency:** observe the initial color sample and subsequent cached hovers using owned covers at typical display decode sizes.
+
+## Dock options card layout (2026-12-22)
+
+Dock options uses grouped cards with aligned controls, one reset per section, slider resets only for changed values, play-icon animation previews and color swatches. Stored settings are unchanged.
+
+- Windows-local copy, SDK `10.0.401`: Release solution build passed with 0 warnings/errors; `GameShelf.Settings.SmokeTests --background` passed, including new slider-reset, merged-reset and swatch checks.
+- Offscreen WPF renders at the default and minimum window sizes were reviewed for default, Ripple, and Floating/custom Aurora options. They are not desktop acceptance.
+- [ ] Pending authorized Windows check: before/after desktop screenshots, 100/150% DPI, high contrast, keyboard focus order (including focus moving to the slider after its reset hides), dropdowns, color picker and live animation previews.
+
+## General, Shelf options and Appearance card layout (2026-12-22)
+
+All Settings pages now share the card layout. Updates shows one next step (check, download or install) plus Cancel while busy; Shelf sliders show a reset only when changed; Appearance offers Shelf and Dock as picture tiles. Accessible control names and stored settings are unchanged.
+
+- Windows-local copy, SDK `10.0.401`: Release solution build passed with 0 warnings/errors; `GameShelf.Settings.SmokeTests --background` passed, including new update-action and Shelf slider-reset checks. Its settings and metadata dialog checks were skipped because they open windows.
+- Offscreen WPF renders at the default and minimum widths were reviewed, including simulated update states. They are not desktop acceptance.
+- [ ] Pending authorized Windows check: before/after desktop screenshots, 100/150% DPI, high contrast, keyboard selection and focus on the layout tiles, a real update check/download/install, and `Capture-Settings.ps1`.
+
+The Settings sidebar now has page icons, compact rows, the page accent color and a focus outline for keyboard navigation only. The same build and Settings background checks passed after this change.
+
+- [ ] Pending Windows check: arrow-key and Tab navigation in the sidebar, and no outline after a mouse click.
+
+## Performance pass (2026-12-22)
+
+Launch, startup, hosting, Dock idle, running-game check, settings I/O and artwork decode changes. Nothing is committed.
+
+Measured with a console harness on the real loading code, not the full app, with no GPU or presented frames: Ryzen 7 5800X, Windows 11 build 26200, .NET 10.0.12; 200 synthetic 600 × 900 JPEGs, a fresh process per case, median of 3, private-memory increase in MiB. Before: 443.2.
+
+| After | 100% | 150% | 200% |
+| --- | --- | --- | --- |
+| Shelf | 129.7 | 250.8 | 422.0 |
+| Dock | 108.2 | 202.1 | 262.7 |
+
+Load time is unchanged at 100% and about 0.1 s longer in total at 150–200%.
+
+Startup timing (library loading only, not window or rendering; five fresh processes per build, warm caches, 13 Steam games): first displayable snapshot 704 ms before, 226 ms after; complete library 704 ms before, 689 ms after. With one added simulated 3 s source (one run per build), first snapshot 3026 ms before, 227 ms after
+
+- Background suites pass on the combined tree (Hosting with `--background --monitor 1`). Two independent source reviews were done.
+- One accidental interactive App-suite run (4 times, inert temporary data) occurred during development and is not acceptance evidence. The interactive App path also fails on the baseline, because its test calls a removed `MoveMenuTo` method.
+- [ ] Before/after Shelf and Dock screenshots at 100/150/200% and mixed DPI, comparing cover sharpness.
+- [ ] Idle animation smoothness.
+- [ ] Real lock, display-off and maximized-window pause and resume.
+- [ ] Aurora completion fade with a real game.
+- [ ] Wallpaper, scale and taskbar changes, and Explorer restart.
+- [ ] Cold-boot startup.
+- [ ] Full-app CPU, GPU and memory.
+- [ ] Popup closing with a deferred update.

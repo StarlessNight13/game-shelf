@@ -1,4 +1,5 @@
 using System.IO;
+using GameShelf.Core.Artwork;
 using GameShelf.Core.Catalog;
 using GameShelf.Core.Settings;
 
@@ -24,6 +25,77 @@ try
 catch (OperationCanceledException)
 {
     // Expected behavior.
+}
+
+// A slow source must not hold back the finished ones on a first load.
+{
+    var fast = new GatedLibrarySource("fast");
+    var slow = new GatedLibrarySource("slow");
+    var catalog = new GameLibraryCatalog([fast, slow]);
+    var partials = new List<GameLibrarySnapshot>();
+    var shown = new TaskCompletionSource();
+    void Partial(GameLibrarySnapshot snapshot) { partials.Add(snapshot); shown.TrySetResult(); }
+    var grace = TimeSpan.FromMilliseconds(20);
+    var limit = TimeSpan.FromSeconds(5);
+
+    fast.Release("fast:1");
+    var load = catalog.RefreshAsync(grace, Partial);
+    await shown.Task.WaitAsync(limit);
+    Require(!load.IsCompleted && partials.Count == 1 && partials[0].Games.Single().Id == "fast:1"
+        && partials[0].Providers.Single().SourceId == "fast", "A partial library must hold exactly the finished sources.");
+    slow.Release("slow:1");
+    var final = await load.WaitAsync(limit);
+    Require(partials.Count == 1 && final.Games.Count == 2 && final.Providers.Count == 2, "The final library is incomplete.");
+
+    partials.Clear();
+    await catalog.RefreshAsync(TimeSpan.FromSeconds(30), Partial).WaitAsync(limit);
+    Require(partials.Count == 0, "Sources finishing within the grace period must not publish a partial library.");
+
+    // Nothing has finished when the grace period ends: the first source to finish is shown.
+    fast.Reset(); slow.Reset(); shown = new();
+    load = catalog.RefreshAsync(grace, Partial);
+    await Task.Delay(100);
+    Require(partials.Count == 0, "A partial library was published before any source finished.");
+    fast.Release("fast:1");
+    await shown.Task.WaitAsync(limit);
+    slow.Fail();
+    final = await load.WaitAsync(limit);
+    Require(final.Games.Single().Id == "fast:1"
+        && final.Providers.Single(p => p.SourceId == "slow").Issues.Single().Code == "provider-failed",
+        "A failing slow source must be isolated.");
+
+    // A finished source without games is not worth showing: the wait goes on.
+    var empty = new GatedLibrarySource("empty");
+    var three = new GameLibraryCatalog([empty, fast, slow]);
+    empty.ReleaseNothing(); fast.Reset(); slow.Reset(); partials.Clear(); shown = new();
+    load = three.RefreshAsync(grace, Partial);
+    await Task.Delay(100);
+    Require(partials.Count == 0, "An empty partial library was published.");
+    fast.Release("fast:1");
+    await shown.Task.WaitAsync(limit);
+    Require(partials.Single().Games.Count == 1 && !load.IsCompleted, "The first games were not shown.");
+    slow.Release("slow:1");
+    await load.WaitAsync(limit);
+
+    fast.Reset(); slow.Reset(); partials.Clear(); shown = new();
+    load = catalog.RefreshAsync(grace, Partial);
+    fast.ReleaseNothing();
+    await Task.Delay(100);
+    slow.Release("slow:1");
+    Require((await load.WaitAsync(limit)).Games.Count == 1 && partials.Count == 0, "An empty library was published before the final one.");
+
+    fast.Reset(); fast.Release("fast:1");
+    slow.Reset(); partials.Clear(); shown = new();
+    using var stop = new CancellationTokenSource();
+    load = catalog.RefreshAsync(grace, Partial, stop.Token);
+    await shown.Task.WaitAsync(limit);
+    stop.Cancel();
+    try
+    {
+        await load.WaitAsync(limit);
+        throw new Exception("A cancelled load must not return results.");
+    }
+    catch (OperationCanceledException) { }
 }
 
 // Usage ordering: all directions, stable ranking, hidden entries and manual restoration.
@@ -74,28 +146,29 @@ Require(defaults.DockAppearanceAnimation == DockVisibilityAnimationKind.Unfold
     && defaults.DockDisappearanceAnimation is null
     && defaults.DockVisibilityAnimationSpeedPercent == 100
     && defaults.DockVisibilityAnimationIntensityPercent == 100
-    && defaults.DockRespectReducedMotion,
-    "Default dock visibility animation settings must be Unfold / Reverse Appearance / 100% / 100% / respect reduced motion.");
+    && defaults.DockRespectReducedMotion
+    && defaults.DockIdleAnimation == DockIdleAnimationKind.None,
+    "Default dock visibility/idle animation settings must be Unfold / Match Appearance / 100% / 100% / respect reduced motion / idle None.");
+var expectedVisibilityValues = new[] { 0, 1, 2, 3, 5, 6, 8, 12 };
 Require((int)DockVisibilityAnimationKind.Unfold == 0 && (int)DockVisibilityAnimationKind.Glide == 1
     && (int)DockVisibilityAnimationKind.SpringRise == 2 && (int)DockVisibilityAnimationKind.Cascade == 3
-    && (int)DockVisibilityAnimationKind.MagneticAssembly == 4 && (int)DockVisibilityAnimationKind.LiquidFormation == 5
-    && (int)DockVisibilityAnimationKind.AuroraFormation == 6 && (int)DockVisibilityAnimationKind.Bloom == 7
-    && (int)DockVisibilityAnimationKind.CurtainReveal == 8 && (int)DockVisibilityAnimationKind.GlassFormation == 9
-    && (int)DockVisibilityAnimationKind.Materialize == 10 && (int)DockVisibilityAnimationKind.Wave == 11
-    && (int)DockVisibilityAnimationKind.None == 12,
-    "Dock visibility animation persistence values changed.");
+    && (int)DockVisibilityAnimationKind.LiquidFormation == 5 && (int)DockVisibilityAnimationKind.AuroraFormation == 6
+    && (int)DockVisibilityAnimationKind.CurtainReveal == 8 && (int)DockVisibilityAnimationKind.None == 12
+    && Enum.GetValues<DockVisibilityAnimationKind>().Select(kind => (int)kind).Order().SequenceEqual(expectedVisibilityValues),
+    "Dock visibility animation persistence values changed or retained retired values.");
+Require((int)DockIdleAnimationKind.None == 0 && (int)DockIdleAnimationKind.Liquid == 1
+    && (int)DockIdleAnimationKind.SurfaceSheen == 2 && (int)DockIdleAnimationKind.Ripples == 3
+    && (int)DockIdleAnimationKind.BreathingTide == 4 && Enum.GetValues<DockIdleAnimationKind>().Length == 5,
+    "Dock idle animation persistence values changed.");
 Require((int)DockBackgroundKind.Transparent == 0 && (int)DockBackgroundKind.Solid == 1
     && (int)DockBackgroundKind.Mica == 2 && (int)DockBackgroundKind.MicaAlt == 3
     && (int)DockBackgroundKind.Acrylic == 4 && (int)DockBackgroundKind.AcrylicThin == 5
     && (int)DockBackgroundKind.CustomColor == 6 && (int)DockBackgroundKind.CustomAcrylic == 7,
     "Dock background persistence values changed.");
 Require(defaults.DockAnchorMode == DockAnchorMode.EdgeConnected
-    && defaults.DockCoverMode == DockCoverMode.LiquidBleed
     && (int)DockAnchorMode.EdgeConnected == 0 && (int)DockAnchorMode.Floating == 1
-    && (int)DockCoverMode.LiquidBleed == 0 && (int)DockCoverMode.Circles == 1
-    && Enum.GetValues<DockAnchorMode>().Length == 2
-    && Enum.GetValues<DockCoverMode>().Length == 2,
-    "Dock Anchor Mode / Cover Mode defaults or persistence values changed.");
+    && Enum.GetValues<DockAnchorMode>().Length == 2,
+    "Dock Anchor Mode default or persistence values changed.");
 Require(defaults.BoardWidgets.Widgets.Single(w => w.Enabled).Kind == BoardWidgetKind.GameCount
     && defaults.BoardWidgets.Widgets.Single(w => w.Enabled).Zone == BoardWidgetZone.Center, "Fresh widget default must be centered GameCount only.");
 Require(defaults.BoardWidgets.Widgets.Length == Enum.GetValues<BoardWidgetKind>().Length, "Fresh widget defaults must include every widget kind.");
@@ -153,7 +226,7 @@ try
     var dockSaved = new UserSettings
     {
         Layout = LayoutMode.Dock, DockStyle = DockStyle.Connected, DockIconSize = 32, DockHorizontalPosition = 0, DockBottomOffset = 0,
-        DockAnchorMode = DockAnchorMode.Floating, DockCoverMode = DockCoverMode.Circles,
+        DockAnchorMode = DockAnchorMode.Floating,
         DockShadow = true, DockShadowOpacity = 0.75,
         HorizontalPosition = 0.3, BubbleHorizontalPosition = 0.2
     };
@@ -161,16 +234,14 @@ try
     var dockLoaded = (await dockStore.LoadAsync()).Settings;
     Require(dockLoaded.DockStyle == DockStyle.Connected && dockLoaded.Layout == LayoutMode.Dock && dockLoaded.DockIconSize == 32
         && dockLoaded.DockHorizontalPosition == 0 && dockLoaded.DockBottomOffset == 0
-        && dockLoaded.DockAnchorMode == DockAnchorMode.Floating && dockLoaded.DockCoverMode == DockCoverMode.Circles
+        && dockLoaded.DockAnchorMode == DockAnchorMode.Floating
         && dockLoaded.DockShadow && dockLoaded.DockShadowOpacity == 0.75
         && dockLoaded.HorizontalPosition == 0.3 && dockLoaded.BubbleHorizontalPosition == 0.2,
-        "Dock layout (value 2), Anchor/Cover Mode and minimum dock preferences must round-trip without disturbing Shelf/Bubble placement.");
-    Require(dockSaved with { DockAnchorMode = DockAnchorMode.EdgeConnected } is { DockCoverMode: DockCoverMode.Circles, DockStyle: DockStyle.Connected }
-        && dockSaved with { DockCoverMode = DockCoverMode.LiquidBleed } is { DockAnchorMode: DockAnchorMode.Floating }
-        && dockSaved with { DockAnchorMode = DockAnchorMode.Floating, DockCoverMode = DockCoverMode.Circles } == dockSaved
-        && dockSaved != dockSaved with { DockAnchorMode = DockAnchorMode.EdgeConnected }
-        && dockSaved != dockSaved with { DockCoverMode = DockCoverMode.LiquidBleed },
-        "Dock Anchor/Cover Mode must survive record clone/with and equality paths.");
+        "Dock layout (value 2), Anchor Mode and minimum dock preferences must round-trip without disturbing Shelf/Bubble placement.");
+    Require(dockSaved with { DockAnchorMode = DockAnchorMode.EdgeConnected } is { DockStyle: DockStyle.Connected }
+        && dockSaved with { DockAnchorMode = DockAnchorMode.Floating } == dockSaved
+        && dockSaved != dockSaved with { DockAnchorMode = DockAnchorMode.EdgeConnected },
+        "Dock Anchor Mode must survive record clone/with and equality paths.");
 
     var visPath = Path.Combine(settingsRoot, "visibility.json");
     var visStore = new JsonSettingsStore(visPath);
@@ -179,29 +250,65 @@ try
     {
         Layout = LayoutMode.Dock,
         DockAppearanceAnimation = DockVisibilityAnimationKind.Cascade,
-        DockDisappearanceAnimation = DockVisibilityAnimationKind.Wave,
+        DockDisappearanceAnimation = DockVisibilityAnimationKind.LiquidFormation,
         DockVisibilityAnimationSpeedPercent = 150,
         DockVisibilityAnimationIntensityPercent = 75,
-        DockRespectReducedMotion = false
+        DockRespectReducedMotion = false,
+        DockIdleAnimation = DockIdleAnimationKind.Liquid
     };
     await visStore.SaveAsync(visSaved);
     var visLoaded = (await visStore.LoadAsync()).Settings;
     Require(visLoaded.DockAppearanceAnimation == DockVisibilityAnimationKind.Cascade
-        && visLoaded.DockDisappearanceAnimation == DockVisibilityAnimationKind.Wave
+        && visLoaded.DockDisappearanceAnimation == DockVisibilityAnimationKind.LiquidFormation
         && Math.Abs(visLoaded.DockVisibilityAnimationSpeedPercent - 150) < 0.0001
         && Math.Abs(visLoaded.DockVisibilityAnimationIntensityPercent - 75) < 0.0001
-        && !visLoaded.DockRespectReducedMotion,
-        "Dock visibility animation settings must round-trip.");
+        && !visLoaded.DockRespectReducedMotion
+        && visLoaded.DockIdleAnimation == DockIdleAnimationKind.Liquid,
+        "Dock visibility and idle animation settings must round-trip.");
+    foreach (var kind in Enum.GetValues<DockIdleAnimationKind>())
+    {
+        await visStore.SaveAsync(visSaved with { DockIdleAnimation = kind });
+        var savedIdle = await visStore.LoadAsync();
+        Require(savedIdle.CanSave && savedIdle.Settings.DockIdleAnimation == kind,
+            $"Dock idle animation {kind} must round-trip.");
+    }
     var reverseSaved = visSaved with { DockDisappearanceAnimation = null };
     await visStore.SaveAsync(reverseSaved);
     var reverseLoaded = (await visStore.LoadAsync()).Settings;
     Require(reverseLoaded.DockDisappearanceAnimation is null && reverseLoaded.DockAppearanceAnimation == DockVisibilityAnimationKind.Cascade,
-        "Dock disappearance Reverse Appearance (null) must round-trip.");
+        "Dock disappearance Match Appearance (null) must round-trip.");
+
+    foreach (var retiredValue in new[] { 4, 7, 9, 10, 11 })
+    {
+        var retiredPath = Path.Combine(settingsRoot, $"retired-vis-{retiredValue}.json");
+        var raw = $"{{\"version\":1,\"dockAppearanceAnimation\":{retiredValue},\"dockDisappearanceAnimation\":{retiredValue}}}";
+        await File.WriteAllTextAsync(retiredPath, raw);
+        var migrated = await new JsonSettingsStore(retiredPath).LoadAsync();
+        Require(migrated.CanSave
+            && migrated.Settings.DockAppearanceAnimation == DockVisibilityAnimationKind.Unfold
+            && migrated.Settings.DockDisappearanceAnimation is null
+            && await File.ReadAllTextAsync(retiredPath) == raw,
+            $"Retired visibility value {retiredValue} must migrate safely to Unfold / Match Appearance and remain savable.");
+    }
+    foreach (var invalidVis in new[] { -1, 13, 999 })
+    {
+        var invalidVisPath = Path.Combine(settingsRoot, $"invalid-vis-{invalidVis}.json");
+        var raw = $"{{\"version\":1,\"dockAppearanceAnimation\":{invalidVis},\"dockDisappearanceAnimation\":{invalidVis}}}";
+        await File.WriteAllTextAsync(invalidVisPath, raw);
+        var rejected = await new JsonSettingsStore(invalidVisPath).LoadAsync();
+        Require(!rejected.CanSave
+            && await File.ReadAllTextAsync(invalidVisPath) == raw,
+            $"Unknown non-retired visibility value {invalidVis} must stay rejected read-only.");
+    }
 
     foreach (var bad in new[]
     {
         visSaved with { DockAppearanceAnimation = (DockVisibilityAnimationKind)999 },
         visSaved with { DockDisappearanceAnimation = (DockVisibilityAnimationKind)999 },
+        visSaved with { DockAppearanceAnimation = (DockVisibilityAnimationKind)4 },
+        visSaved with { DockIdleAnimation = (DockIdleAnimationKind)(-1) },
+        visSaved with { DockIdleAnimation = (DockIdleAnimationKind)5 },
+        visSaved with { DockIdleAnimation = (DockIdleAnimationKind)99 },
         visSaved with { DockVisibilityAnimationSpeedPercent = 49 },
         visSaved with { DockVisibilityAnimationSpeedPercent = 201 },
         visSaved with { DockVisibilityAnimationSpeedPercent = double.NaN },
@@ -210,8 +317,23 @@ try
         visSaved with { DockVisibilityAnimationIntensityPercent = double.PositiveInfinity },
     })
     {
-        try { bad.Validate(); throw new Exception("Invalid dock visibility animation settings were accepted."); }
+        try { bad.Validate(); throw new Exception("Invalid dock visibility/idle animation settings were accepted."); }
         catch (InvalidDataException) { }
+    }
+    foreach (var badIdleJson in new[]
+    {
+        "{\"version\":1,\"dockIdleAnimation\":-1}",
+        "{\"version\":1,\"dockIdleAnimation\":5}",
+        "{\"version\":1,\"dockIdleAnimation\":99}"
+    })
+    {
+        var badIdlePath = Path.Combine(settingsRoot, "invalid-idle-" + Guid.NewGuid().ToString("N") + ".json");
+        await File.WriteAllTextAsync(badIdlePath, badIdleJson);
+        var invalidIdle = await new JsonSettingsStore(badIdlePath).LoadAsync();
+        Require(!invalidIdle.CanSave
+            && invalidIdle.Settings.DockIdleAnimation == DockIdleAnimationKind.None
+            && await File.ReadAllTextAsync(badIdlePath) == badIdleJson,
+            "Invalid DockIdleAnimation values must normalize to None and preserve data read-only.");
     }
 
     var legacyPath = Path.Combine(settingsRoot, "legacy.json");
@@ -222,25 +344,33 @@ try
     Require(legacy.BubbleHorizontalPosition == 1 && legacy.BubbleVerticalPosition == 0, "Legacy settings must default bubble placement to (1,0).");
     Require(legacy.DockIconSize == 40 && legacy.DockHorizontalPosition == 0.5 && legacy.DockBottomOffset == 12
         && legacy.DockBackground == DockBackgroundKind.Mica && !legacy.DockShadow && legacy.DockShadowOpacity == 0.5
-        && legacy.DockAnchorMode == DockAnchorMode.EdgeConnected && legacy.DockCoverMode == DockCoverMode.LiquidBleed,
+        && legacy.DockAnchorMode == DockAnchorMode.EdgeConnected,
         "Legacy settings without dock fields must receive dock defaults.");
+    foreach (var retiredCoverValue in new[] { 0, 1 })
+    {
+        var retiredCoverPath = Path.Combine(settingsRoot, $"retired-cover-{retiredCoverValue}.json");
+        await File.WriteAllTextAsync(retiredCoverPath,
+            $"{{\"version\":1,\"layout\":2,\"dockAnchorMode\":1,\"dockCoverMode\":{retiredCoverValue},\"dockHorizontalPosition\":0.25}}");
+        var retiredCoverLoaded = await new JsonSettingsStore(retiredCoverPath).LoadAsync();
+        Require(retiredCoverLoaded.CanSave
+            && retiredCoverLoaded.Settings.Layout == LayoutMode.Dock
+            && retiredCoverLoaded.Settings.DockAnchorMode == DockAnchorMode.Floating
+            && retiredCoverLoaded.Settings.DockHorizontalPosition == 0.25,
+            $"Legacy settings containing dockCoverMode={retiredCoverValue} must load cleanly and preserve other preferences.");
+    }
     foreach (var badMode in new UserSettings[]
     {
         new() { DockAnchorMode = (DockAnchorMode)(-1) }, new() { DockAnchorMode = (DockAnchorMode)2 },
-        new() { DockAnchorMode = (DockAnchorMode)99 },
-        new() { DockCoverMode = (DockCoverMode)(-1) }, new() { DockCoverMode = (DockCoverMode)2 },
-        new() { DockCoverMode = (DockCoverMode)99 }
+        new() { DockAnchorMode = (DockAnchorMode)99 }
     })
     {
-        try { badMode.Validate(); throw new Exception("Expected Dock Anchor/Cover Mode validation failure."); }
+        try { badMode.Validate(); throw new Exception("Expected Dock Anchor Mode validation failure."); }
         catch (InvalidDataException) { }
     }
     foreach (var badModeJson in new[]
     {
         "{\"version\":1,\"dockAnchorMode\":-1}", "{\"version\":1,\"dockAnchorMode\":2}",
-        "{\"version\":1,\"dockAnchorMode\":99}",
-        "{\"version\":1,\"dockCoverMode\":-1}", "{\"version\":1,\"dockCoverMode\":2}",
-        "{\"version\":1,\"dockCoverMode\":99}"
+        "{\"version\":1,\"dockAnchorMode\":99}"
     })
     {
         var badModePath = Path.Combine(settingsRoot, "invalid-mode-" + Guid.NewGuid().ToString("N") + ".json");
@@ -248,16 +378,16 @@ try
         var invalidMode = await new JsonSettingsStore(badModePath).LoadAsync();
         Require(!invalidMode.CanSave
             && invalidMode.Settings.DockAnchorMode == DockAnchorMode.EdgeConnected
-            && invalidMode.Settings.DockCoverMode == DockCoverMode.LiquidBleed
             && await File.ReadAllTextAsync(badModePath) == badModeJson,
-            "Invalid Dock Anchor/Cover Mode values must normalize to safe defaults and preserve data read-only.");
+            "Invalid Dock Anchor Mode values must normalize to safe defaults and preserve data read-only.");
     }
     Require(legacy.DockAppearanceAnimation == DockVisibilityAnimationKind.Unfold
         && legacy.DockDisappearanceAnimation is null
         && legacy.DockVisibilityAnimationSpeedPercent == 100
         && legacy.DockVisibilityAnimationIntensityPercent == 100
-        && legacy.DockRespectReducedMotion,
-        "Legacy settings without visibility animation fields must receive visibility defaults.");
+        && legacy.DockRespectReducedMotion
+        && legacy.DockIdleAnimation == DockIdleAnimationKind.None,
+        "Legacy settings without visibility/idle animation fields must receive defaults.");
 
     Require(legacy.BubbleAppearance == BubbleAppearance.Circle, "Legacy settings must default to Circle.");
     var oldBoardPath = Path.Combine(settingsRoot, "old-board.json");
@@ -324,6 +454,22 @@ try
             && !migratedReloaded.DockShadow && migratedReloaded.DockShadowOpacity == 0.5,
             "Circle round trip failed or altered existing dock preferences.");
     }
+    // Retired Carousel value 3 must load as Shelf, keep other preferences and remain saveable.
+    foreach (var version in new[] { 0, 1 })
+    {
+        var retiredPath = Path.Combine(settingsRoot, $"carousel-v{version}.json");
+        await File.WriteAllTextAsync(retiredPath, "{\"version\":" + version + ",\"layout\":3,\"horizontalPosition\":0.3,\"bottomOffset\":40,\"dockIconSize\":52,\"dockHorizontalPosition\":0.4,\"dockBottomOffset\":90}");
+        var retiredStore = new JsonSettingsStore(retiredPath);
+        var retired = await retiredStore.LoadAsync();
+        Require(retired.CanSave && retired.Settings.Layout == LayoutMode.Shelf && retired.Settings.Version == 1
+            && retired.Settings.HorizontalPosition == 0.3 && retired.Settings.BottomOffset == 40
+            && retired.Settings.DockIconSize == 52 && retired.Settings.DockHorizontalPosition == 0.4 && retired.Settings.DockBottomOffset == 90,
+            "Retired Carousel layout value 3 must migrate to Shelf while keeping other preferences and saving enabled.");
+        await retiredStore.SaveAsync(retired.Settings);
+        var retiredReloaded = (await retiredStore.LoadAsync()).Settings;
+        Require(retiredReloaded.Layout == LayoutMode.Shelf && retiredReloaded.HorizontalPosition == 0.3 && retiredReloaded.DockIconSize == 52,
+            "Saving after retired Carousel migration must preserve Shelf and other preferences.");
+    }
     foreach (var bad in new[] { -1, 2, 999 })
     {
         try { new UserSettings { BubbleAppearance = (BubbleAppearance)bad }.Validate(); throw new Exception("Expected appearance validation failure."); }
@@ -360,7 +506,6 @@ try
         && missingDock.Settings.DockIconSize == 40 && missingDock.Settings.DockHorizontalPosition == 0.5
         && missingDock.Settings.DockBottomOffset == 12 && missingDock.Settings.DockBackground == DockBackgroundKind.Mica
         && missingDock.Settings.DockAnchorMode == DockAnchorMode.EdgeConnected
-        && missingDock.Settings.DockCoverMode == DockCoverMode.LiquidBleed
         && !missingDock.Settings.DockShadow && missingDock.Settings.DockShadowOpacity == 0.5,
         "Settings without Dock fields must default Dock preferences while preserving existing fields.");
     await missingDockStore.SaveAsync(missingDock.Settings);
@@ -371,7 +516,6 @@ try
         && missingDockReloaded.DockIconSize == 40 && missingDockReloaded.DockHorizontalPosition == 0.5
         && missingDockReloaded.DockBottomOffset == 12 && missingDockReloaded.DockBackground == DockBackgroundKind.Mica
         && missingDockReloaded.DockAnchorMode == DockAnchorMode.EdgeConnected
-        && missingDockReloaded.DockCoverMode == DockCoverMode.LiquidBleed
         && !missingDockReloaded.DockShadow && missingDockReloaded.DockShadowOpacity == 0.5,
         "Saving migrated settings must preserve existing fields and store default Dock preferences.");
 
@@ -514,14 +658,11 @@ try
         && defaults.DockAuroraCustomColor3 == UserSettings.DefaultDockAuroraCustomColor3
         && defaults.Version == 1,
         "Launch/Aurora animation defaults must match the documented settings at schema version 1.");
-    Require((int)DockLaunchAnimationKind.SpringBounce == 0 && (int)DockLaunchAnimationKind.Pulse == 1
-        && (int)DockLaunchAnimationKind.Ripple == 2 && (int)DockLaunchAnimationKind.LiftAndGlow == 3
-        && (int)DockLaunchAnimationKind.EnergyCharge == 4 && (int)DockLaunchAnimationKind.Ignition == 5
-        && (int)DockLaunchAnimationKind.Spotlight == 6 && (int)DockLaunchAnimationKind.GhostTrail == 7
-        && (int)DockLaunchAnimationKind.ElasticPop == 8 && (int)DockLaunchAnimationKind.ProgressOrbit == 9
+    Require((int)DockLaunchAnimationKind.SpringBounce == 0 && (int)DockLaunchAnimationKind.Ripple == 2
+        && (int)DockLaunchAnimationKind.EnergyCharge == 4 && (int)DockLaunchAnimationKind.Spotlight == 6
         && (int)DockLaunchAnimationKind.Shimmer == 10 && (int)DockLaunchAnimationKind.None == 11
         && (int)DockLaunchAnimationKind.AuroraLiquidMorph == 12 && (int)DockLaunchAnimationKind.AuroraDissolve == 13
-        && Enum.GetValues<DockLaunchAnimationKind>().Length == 14,
+        && Enum.GetValues<DockLaunchAnimationKind>().Length == 8,
         "Launch animation persistence values/order changed.");
     var launchAnimStore = new JsonSettingsStore(Path.Combine(settingsRoot, "launch-animation.json"));
     await launchAnimStore.LoadAsync();
@@ -555,6 +696,15 @@ try
         && legacyAnim.Settings.DockLaunchAnimationSpeed == 1.0 && legacyAnim.Settings.DockLaunchAnimationIntensity == 1.0
         && legacyAnim.Settings.DockLaunchAnimationColor == "#E11421",
         "Settings without launch-animation fields must receive defaults.");
+    foreach (var retiredRaw in new[] { 1, 3, 5, 7, 8, 9 })
+    {
+        var retiredPath = Path.Combine(settingsRoot, $"retired-launch-{retiredRaw}.json");
+        await File.WriteAllTextAsync(retiredPath, $"{{\"version\":1,\"layout\":2,\"dockLaunchAnimation\":{retiredRaw},\"dockHeight\":320}}");
+        var migrated = await new JsonSettingsStore(retiredPath).LoadAsync();
+        Require(migrated.CanSave && migrated.Settings.DockLaunchAnimation == DockLaunchAnimationKind.SpringBounce
+            && migrated.Settings.Layout == LayoutMode.Dock && migrated.Settings.DockHeight == 320,
+            $"Retired launch animation value {retiredRaw} must migrate cleanly to SpringBounce while preserving other settings.");
+    }
     foreach (var badAnim in new UserSettings[]
     {
         new() { DockLaunchAnimation = (DockLaunchAnimationKind)(-1) }, new() { DockLaunchAnimation = (DockLaunchAnimationKind)14 },
@@ -611,16 +761,15 @@ try
     await modeResetStore.SaveAsync(new UserSettings
     {
         Layout = LayoutMode.Dock, DockStyle = DockStyle.Connected,
-        DockAnchorMode = DockAnchorMode.Floating, DockCoverMode = DockCoverMode.Circles,
+        DockAnchorMode = DockAnchorMode.Floating,
         DockBackground = DockBackgroundKind.Transparent
     });
     await modeResetStore.ResetAsync();
     var resetModes = (await modeResetStore.LoadAsync()).Settings;
     Require(resetModes.Layout == LayoutMode.Shelf && resetModes.DockStyle == DockStyle.Separate
         && resetModes.DockAnchorMode == DockAnchorMode.EdgeConnected
-        && resetModes.DockCoverMode == DockCoverMode.LiquidBleed
         && resetModes.DockBackground == DockBackgroundKind.Mica,
-        "Reset must restore Shelf, Separate and default Anchor/Cover Mode preferences.");
+        "Reset must restore Shelf, Separate and default Anchor Mode preferences.");
     Require(Directory.GetFiles(settingsRoot, "dock-modes-reset.json.preserved-*").Length == 1,
         "Reset must preserve the previous settings file.");
 
@@ -680,3 +829,107 @@ try
     throw new Exception("Unknown Dock styles must be rejected.");
 }
 catch (InvalidDataException) { }
+
+// ArtworkCrop defaults, validation, normalization, layout, pan and focal-preserving zoom.
+{
+    static void Near(double actual, double expected, string message, double tolerance = 1e-4)
+        => Require(Math.Abs(actual - expected) <= tolerance, $"{message} (expected {expected:F6}, got {actual:F6})");
+
+    var cropDefault = ArtworkCrop.Default;
+    Require(cropDefault.IsDefault && cropDefault.IsValid && cropDefault.NormalizeOrNull() is null,
+        "Default ArtworkCrop must be valid, default and normalize to null.");
+    Require(new ArtworkCrop(0.50005, 0.49995, 1.00005).IsDefault
+        && new ArtworkCrop(0.50005, 0.49995, 1.00005).NormalizeOrNull() is null,
+        "Near-default ArtworkCrop must normalize to null.");
+    Require(new ArtworkCrop(0.0, 0.0, 1.0).IsValid && new ArtworkCrop(1.0, 1.0, 4.0).IsValid,
+        "Boundary ArtworkCrop values must be valid.");
+    foreach (var bad in new[]
+    {
+        new ArtworkCrop(-0.01, 0.5, 1.0),
+        new ArtworkCrop(1.01, 0.5, 1.0),
+        new ArtworkCrop(0.5, -0.01, 1.0),
+        new ArtworkCrop(0.5, 1.01, 1.0),
+        new ArtworkCrop(0.5, 0.5, 0.99),
+        new ArtworkCrop(0.5, 0.5, 4.01),
+        new ArtworkCrop(double.NaN, 0.5, 1.0),
+        new ArtworkCrop(0.5, double.PositiveInfinity, 1.0),
+        new ArtworkCrop(0.5, 0.5, double.NegativeInfinity)
+    })
+    {
+        Require(!bad.IsValid, $"Invalid ArtworkCrop was accepted: {bad}");
+        Require(bad.Clamp().IsValid, $"Clamped ArtworkCrop must be valid: {bad}");
+    }
+    Require(new ArtworkCrop(0.25, 0.5, 1.0).RoughlyEquals(new ArtworkCrop(0.25005, 0.5, 1.0))
+        && !new ArtworkCrop(0.25, 0.5, 1.0).RoughlyEquals(new ArtworkCrop(0.26, 0.5, 1.0))
+        && cropDefault.RoughlyEquals(null),
+        "ArtworkCrop.RoughlyEquals mismatch.");
+
+    // 600x900 cover inside 48x428 spine viewport: baseScale = 428/900, scaledW ≈ 285.333, overhangX ≈ 237.333.
+    var coverLayout = cropDefault.ComputeLayout(600, 900, 48, 428);
+    Near(coverLayout.ScaledHeight, 428.0, "Cover scaled height must match viewport height.");
+    Near(coverLayout.ScaledWidth, 600.0 * (428.0 / 900.0), "Cover scaled width mismatch.");
+    Near(coverLayout.OverhangX, coverLayout.ScaledWidth - 48.0, "Cover horizontal overhang mismatch.");
+    Near(coverLayout.OverhangY, 0.0, "Cover vertical overhang must be zero at zoom 1.");
+    Near(coverLayout.ImageLeft, -coverLayout.OverhangX * 0.5, "Center cover crop must center horizontally.");
+    Near(coverLayout.ViewboxWidth, 48.0 / coverLayout.ScaledWidth, "Cover viewbox width mismatch.");
+    Near(coverLayout.ViewboxHeight, 1.0, "Cover viewbox height mismatch.");
+    Near(coverLayout.ViewboxX, (1.0 - coverLayout.ViewboxWidth) * 0.5, "Center cover viewbox X mismatch.");
+    Require(coverLayout.CanPanX && !coverLayout.CanPanY, "Cover should pan horizontally only at zoom 1.");
+
+    // Landscape 1920x1080 inside 48x428.
+    var wideLayout = new ArtworkCrop(0.0, 0.5, 1.0).ComputeLayout(1920, 1080, 48, 428);
+    Near(wideLayout.ImageLeft, 0.0, "Left-edge landscape crop must align left edge to 0.");
+    Near(wideLayout.ViewboxX, 0.0, "Left-edge landscape viewbox X must be 0.");
+    Require(wideLayout.CanPanX && !wideLayout.CanPanY, "Landscape should pan horizontally only.");
+
+    // Tall 40x900 inside 48x428: scales to fill width, overhangs vertically.
+    var tallLayout = new ArtworkCrop(0.5, 1.0, 1.0).ComputeLayout(40, 900, 48, 428);
+    Near(tallLayout.ScaledWidth, 48.0, "Tall scaled width must match viewport width.");
+    Require(tallLayout.OverhangY > 0.5 && !tallLayout.CanPanX && tallLayout.CanPanY, "Tall image should pan vertically only.");
+    Near(tallLayout.ImageTop, -tallLayout.OverhangY, "Bottom-edge tall crop must align bottom edge.");
+
+    // Exact 48x428 at zoom 1 cannot pan; at zoom 2 can pan both axes.
+    var exactLayout = cropDefault.ComputeLayout(48, 428, 48, 428);
+    Require(!exactLayout.CanPanX && !exactLayout.CanPanY && exactLayout.ViewboxWidth == 1.0 && exactLayout.ViewboxHeight == 1.0,
+        "Exact-fit image must not pan at zoom 1.");
+    var zoomedExact = new ArtworkCrop(0.5, 0.5, 2.0).ComputeLayout(48, 428, 48, 428);
+    Require(zoomedExact.CanPanX && zoomedExact.CanPanY, "Zoomed exact image must pan on both axes.");
+    Near(zoomedExact.ViewboxWidth, 0.5, "2x zoomed viewbox width must be 0.5.");
+    Near(zoomedExact.ViewboxHeight, 0.5, "2x zoomed viewbox height must be 0.5.");
+
+    // PanBy clamps to both edges and reverses cleanly with no dead zone.
+    var pannedLeft = cropDefault.PanBy(10000, 0, 600, 900, 48, 428);
+    Near(pannedLeft.OffsetX, 0.0, "PanBy right-shift must clamp to OffsetX=0.");
+    var pannedBack = pannedLeft.PanBy(-20, 0, 600, 900, 48, 428);
+    Require(pannedBack.OffsetX > 0.0, "PanBy must reverse immediately from the edge.");
+    var pannedRight = pannedBack.PanBy(-10000, 0, 600, 900, 48, 428);
+    Near(pannedRight.OffsetX, 1.0, "PanBy left-shift must clamp to OffsetX=1.");
+
+    // WithZoom preserves focal center and clamps out-of-range zoom.
+    var offCenter = new ArtworkCrop(0.2, 0.5, 1.0);
+    var beforeZoom = offCenter.ComputeLayout(600, 900, 48, 428);
+    var beforeCenterU = beforeZoom.ViewboxX + beforeZoom.ViewboxWidth * 0.5;
+    var zoomedIn = offCenter.WithZoom(2.0, 600, 900, 48, 428);
+    var afterZoom = zoomedIn.ComputeLayout(600, 900, 48, 428);
+    var afterCenterU = afterZoom.ViewboxX + afterZoom.ViewboxWidth * 0.5;
+    Near(afterCenterU, beforeCenterU, "WithZoom must preserve horizontal focal center.");
+    Near(zoomedIn.Zoom, 2.0, "WithZoom zoom level mismatch.");
+    var zoomedOut = zoomedIn.WithZoom(0.2, 600, 900, 48, 428);
+    Near(zoomedOut.Zoom, ArtworkCrop.MinimumZoom, "WithZoom must clamp below MinimumZoom.");
+    Near(zoomedOut.OffsetY, ArtworkCrop.DefaultOffset, "Zooming back to 1.0 must recenter collapsed Y axis.");
+    Near(zoomedIn.WithZoom(10.0, 600, 900, 48, 428).Zoom, ArtworkCrop.MaximumZoom, "WithZoom must clamp above MaximumZoom.");
+
+    Console.WriteLine("PASS: artwork crop contract.");
+}
+
+sealed class GatedLibrarySource(string id) : IGameLibrarySource
+{
+    private TaskCompletionSource<IReadOnlyList<GameEntry>> _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public string SourceId => id;
+    public void Release(string game) => _gate.TrySetResult([new(game, game, "Fixture", "#384F63")]);
+    public void ReleaseNothing() => _gate.TrySetResult([]);
+    public void Fail() => _gate.TrySetException(new IOException("fixture"));
+    public void Reset() => _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public Task<IReadOnlyList<GameEntry>> ScanAsync(CancellationToken cancellationToken = default) =>
+        _gate.Task.WaitAsync(cancellationToken);
+}

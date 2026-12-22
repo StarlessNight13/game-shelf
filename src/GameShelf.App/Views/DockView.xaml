@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:liquid="clr-namespace:GameShelf.App.Presentation.LiquidDock"
+             xmlns:ambient="clr-namespace:GameShelf.App.Presentation.AmbientLighting"
              Background="Transparent"
              ClipToBounds="True"
              Focusable="True"
@@ -271,6 +272,15 @@
                 <Canvas x:Name="Surface" Background="Transparent" ClipToBounds="True">
                     <Grid x:Name="Tray" Visibility="Collapsed">
                         <Grid x:Name="TrayVisibilityHost">
+                            <!-- Opt-in Dynamic Ambient Lighting (default off): a non-hit-testable,
+                                 non-focusable in-surface glow canvas behind the Liquid renderer and
+                                 cover art. DesiredSize stays 0x0 so layout, hit geometry and the
+                                 ordinary disabled-state appearance are unchanged while off; the
+                                 Explorer host's native window region still crops painting to the
+                                 dock's interactive bounds, so the glow is clipped to the dock
+                                 surface (no separate HWND, region or input change). -->
+                            <ambient:AmbientLightLayer x:Name="AmbientLightLayer"
+                                                       IsHitTestVisible="False" />
                             <Border x:Name="TraySurface" Background="{DynamicResource DockTrayBrush}"
                                     CornerRadius="16" Visibility="Collapsed" />
                             <Border x:Name="TrayOutline" BorderBrush="{DynamicResource DockTrayBorderBrush}"

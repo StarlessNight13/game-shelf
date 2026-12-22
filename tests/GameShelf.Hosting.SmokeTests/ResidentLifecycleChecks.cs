@@ -70,12 +70,14 @@ internal static partial class Program
             await Task.Delay(350);
             var activity = (FullscreenActivityMonitor)HostField("_activity")!;
             Require((background || !activity.HasPendingCheck) && ((List<nint>)typeof(FullscreenActivityMonitor)
-                .GetField("_hooks", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(activity)!).Count == 4,
+                .GetField("_hooks", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(activity)!).Count == 5,
                 "Fullscreen hooks/checks accumulated after attachment.");
-            Require((nint)HostField("_eventHook")! != 0 && (background || !((DispatcherTimer)HostField("_refresh")!).IsEnabled),
+            Require((nint)HostField("_eventHookLifecycle")! != 0 && (nint)HostField("_eventHookLocation")! != 0
+                && (background || !((DispatcherTimer)HostField("_refresh")!).IsEnabled),
                 "Desktop attachment lost its hook or left an idle refresh timer.");
             await host.SetModeAsync(DesktopHostMode.Preview);
-            Require(HostField("_activity") is null && (nint)HostField("_eventHook")! == 0
+            Require(HostField("_activity") is null && (nint)HostField("_eventHookLifecycle")! == 0
+                && (nint)HostField("_eventHookLocation")! == 0
                 && !((DispatcherTimer)HostField("_refresh")!).IsEnabled,
                 "Preview switch retained desktop hooks or a refresh timer.");
             Require(!activity.HasPendingCheck && ((List<nint>)typeof(FullscreenActivityMonitor)

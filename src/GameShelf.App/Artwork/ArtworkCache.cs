@@ -3,13 +3,15 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Windows.Media.Imaging;
 using GameShelf.Core.Artwork;
 
 namespace GameShelf.App.Artwork;
 
 public sealed record ArtworkSelection(string Blob, ArtworkFit Fit, string Source, string? ImageUrl = null, int? GridId = null, string? Author = null,
-    ArtworkOrigin Origin = ArtworkOrigin.Manual, int? GameId = null);
+    ArtworkOrigin Origin = ArtworkOrigin.Manual, int? GameId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ArtworkCrop? Crop = null);
 public sealed record CachedArtworkFace(BitmapSource Image, ArtworkSelection Selection);
 public sealed record CachedGameArtwork(CachedArtworkFace? Cover, CachedArtworkFace? Spine, bool HasError = false);
 internal readonly record struct ArtworkCacheInspection(bool HasCover, bool HasSpine, bool SpineMatchesCover, bool SpineIsDerived, bool HasError);
@@ -19,20 +21,23 @@ public sealed class ArtworkCache(string root)
 {
     private const int MaxDecodedCacheEntries = 256;
     private static readonly JsonSerializerOptions SelectionJsonOptions = new() { MaxDepth = 8 };
-    private static readonly ConcurrentDictionary<string, WeakReference<BitmapSource>> DecodedBlobCache = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<(string Hash, int Width, int Height), WeakReference<BitmapSource>> DecodedBlobCache = new();
+    private const int MaxVerifiedEntries = 4096;
+    // Blobs whose content matched their name in this process, with the file state that was hashed.
+    private static readonly ConcurrentDictionary<string, (long Length, DateTime LastWriteUtc)> VerifiedBlobs = new(StringComparer.OrdinalIgnoreCase);
     private sealed record Selections(int Version = 1, ArtworkSelection? Cover = null, ArtworkSelection? Spine = null);
     public static string DefaultRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameShelf", "artwork");
     private string DirectoryFor(string gameId) => Path.Combine(root, Hash(Encoding.UTF8.GetBytes(gameId)));
     private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
-    private static BitmapSource? TryGetDecodedCached(string blobHash)
+    private static BitmapSource? TryGetDecodedCached((string Hash, int Width, int Height) key)
     {
-        if (DecodedBlobCache.TryGetValue(blobHash, out var weak) && weak.TryGetTarget(out var image))
+        if (DecodedBlobCache.TryGetValue(key, out var weak) && weak.TryGetTarget(out var image))
             return image;
         return null;
     }
 
-    private static void CacheDecoded(string blobHash, BitmapSource image)
+    private static void CacheDecoded((string Hash, int Width, int Height) key, BitmapSource image)
     {
         if (!image.IsFrozen) return;
         if (DecodedBlobCache.Count > MaxDecodedCacheEntries)
@@ -41,10 +46,14 @@ public sealed class ArtworkCache(string root)
                 if (!pair.Value.TryGetTarget(out _))
                     DecodedBlobCache.TryRemove(pair.Key, out _);
         }
-        DecodedBlobCache[blobHash] = new WeakReference<BitmapSource>(image);
+        DecodedBlobCache[key] = new WeakReference<BitmapSource>(image);
     }
 
-    public Task<CachedGameArtwork> LoadAsync(string gameId, CancellationToken cancellationToken = default) => Task.Run(async () =>
+    public Task<CachedGameArtwork> LoadAsync(string gameId, CancellationToken cancellationToken = default)
+        => LoadAsync(gameId, ArtworkDecodeTarget.Full, cancellationToken);
+
+    /// <summary>Loads both faces decoded no larger than <paramref name="target"/> needs, including this game's spine zoom.</summary>
+    public Task<CachedGameArtwork> LoadAsync(string gameId, ArtworkDecodeTarget target, CancellationToken cancellationToken = default) => Task.Run(async () =>
     {
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
         Interlocked.Increment(ref ArtworkRefreshDiagnostics.Loads);
@@ -59,12 +68,15 @@ public sealed class ArtworkCache(string root)
                 using var readLock = attempt == 1 && Directory.Exists(directory)
                     ? await AcquireWriteLockAsync(directory, cancellationToken) : null;
                 var selections = await ReadSelectionsAsync(directory, cancellationToken);
-                var cover = await LoadFaceAsync(directory, selections.Cover, cancellationToken, retryOnRace: attempt == 0);
+                var spineZoom = selections.Spine is { Fit: ArtworkFit.CenterCrop, Crop: { } crop } ? crop.Zoom : 1;
+                var sharedBlob = selections.Cover is not null && selections.Spine?.Blob == selections.Cover.Blob;
+                var cover = await LoadFaceAsync(directory, selections.Cover, target.CoverFill(sharedBlob ? spineZoom : null),
+                    cancellationToken, retryOnRace: attempt == 0);
                 // Verified immutable blobs apply to both faces. Derived spines often use
                 // the cover blob; share its frozen pixels while keeping face metadata.
                 var spine = cover is not null && selections.Spine?.Blob == cover.Selection.Blob
                     ? new CachedArtworkFace(cover.Image, selections.Spine)
-                    : await LoadFaceAsync(directory, selections.Spine, cancellationToken, retryOnRace: attempt == 0);
+                    : await LoadFaceAsync(directory, selections.Spine, target.SpineFill(spineZoom), cancellationToken, retryOnRace: attempt == 0);
                 return new CachedGameArtwork(cover, spine, selections.Cover is not null && cover is null || selections.Spine is not null && spine is null);
             }
             catch (Exception e) when (attempt == 0 && e is IOException or UnauthorizedAccessException && Directory.Exists(directory))
@@ -74,6 +86,28 @@ public sealed class ArtworkCache(string root)
             catch (Exception e) when (IsStorageError(e)) { return new CachedGameArtwork(null, null, true); }
         }
         return new CachedGameArtwork(null, null, true);
+    }, cancellationToken);
+
+    /// <summary>
+    /// List thumbnail of the saved cover, decoded to fit the given pixel box off the calling thread. Strictly read-only:
+    /// no lock file, repair, cleanup or network. Its brief open handle can still delay a concurrent atomic replace,
+    /// which the writer retries.
+    /// </summary>
+    public Task<BitmapSource?> LoadThumbnailAsync(string gameId, int maximumWidth, int maximumHeight,
+        CancellationToken cancellationToken = default) => Task.Run(async () =>
+    {
+        const FileShare share = FileShare.ReadWrite | FileShare.Delete;
+        var directory = DirectoryFor(gameId);
+        try
+        {
+            var cover = (await ReadSelectionsAsync(directory, cancellationToken, share)).Cover;
+            if (cover is null) return null;
+            var bytes = await ReadImageAsync(Path.Combine(directory, cover.Blob), share, cancellationToken);
+            if (Hash(bytes) != cover.Blob[..64]) return null;
+            cancellationToken.ThrowIfCancellationRequested();
+            return (BitmapSource?)ArtworkImage.Decode(bytes, maximumWidth, maximumHeight);
+        }
+        catch (Exception e) when (IsStorageError(e)) { return null; }
     }, cancellationToken);
 
     internal Task<ArtworkCacheInspection> InspectAsync(string gameId, CancellationToken cancellationToken = default) => Task.Run(async () =>
@@ -111,10 +145,13 @@ public sealed class ArtworkCache(string root)
     }, cancellationToken);
 
     public Task SaveAsync(string gameId, ArtworkFace face, byte[] bytes, ArtworkFit fit,
-        ArtworkCandidate? candidate = null, CancellationToken cancellationToken = default, int? matchedGameId = null) => Task.Run(async () =>
+        ArtworkCandidate? candidate = null, CancellationToken cancellationToken = default, int? matchedGameId = null,
+        ArtworkCrop? crop = null, ArtworkCrop? derivedSpineCrop = null) => Task.Run(async () =>
     {
         var decoded = ArtworkImage.Decode(bytes); // Fully decode before any persisted selection changes.
-        if (!Enum.IsDefined(face) || !Enum.IsDefined(fit) || matchedGameId is <= 0) throw new InvalidDataException();
+        if (!Enum.IsDefined(face) || !Enum.IsDefined(fit) || matchedGameId is <= 0
+            || (crop is not null && !crop.IsValid) || (derivedSpineCrop is not null && !derivedSpineCrop.IsValid))
+            throw new InvalidDataException();
         if (candidate is not null && (!SteamGridDbClient.IsImageUrl(candidate.ImageUrl) || candidate.Id <= 0 || candidate.Author.Length > 200)) throw new InvalidDataException();
         var directory = DirectoryFor(gameId);
         Directory.CreateDirectory(directory);
@@ -122,13 +159,18 @@ public sealed class ArtworkCache(string root)
         var selections = await ReadSelectionsAsync(directory, cancellationToken);
         var hash = Hash(bytes);
         var blob = hash + ".image";
+        var normalizedCrop = fit == ArtworkFit.CenterCrop ? crop?.NormalizeOrNull() : null;
+        var normalizedDerivedCrop = derivedSpineCrop?.NormalizeOrNull();
         var selection = new ArtworkSelection(blob, fit, candidate is null ? "Local image" : "SteamGridDB", candidate?.ImageUrl.AbsoluteUri,
-            candidate?.Id, candidate?.Author, GameId: matchedGameId);
+            candidate?.Id, candidate?.Author, GameId: matchedGameId, Crop: normalizedCrop);
         await WriteAtomicAsync(Path.Combine(directory, blob), bytes, cancellationToken);
-        CacheDecoded(hash, decoded);
+        CacheDecoded((hash, ArtworkDecodeTarget.MaximumWidth, ArtworkDecodeTarget.MaximumHeight), decoded);
         var updated = face == ArtworkFace.Cover ? selections with { Cover = selection } : selections with { Spine = selection };
         if (face == ArtworkFace.Cover && (selections.Spine is null || selections.Spine.Origin == ArtworkOrigin.Derived))
-            updated = updated with { Spine = selection with { Origin = ArtworkOrigin.Derived, Fit = ArtworkFit.CenterCrop } };
+        {
+            var spineCrop = normalizedDerivedCrop ?? (selections.Spine is { Origin: ArtworkOrigin.Derived } existing && existing.Blob == blob ? existing.Crop : null);
+            updated = updated with { Spine = selection with { Origin = ArtworkOrigin.Derived, Fit = ArtworkFit.CenterCrop, Crop = spineCrop } };
+        }
         await WriteAtomicAsync(Path.Combine(directory, "selection.json"), JsonSerializer.SerializeToUtf8Bytes(updated), cancellationToken);
         Cleanup(directory, updated);
     }, cancellationToken);
@@ -149,7 +191,7 @@ public sealed class ArtworkCache(string root)
         var cover = new ArtworkSelection(blob, ArtworkFit.CenterCrop, "SteamGridDB", candidate.ImageUrl.AbsoluteUri,
             candidate.Id, candidate.Author, ArtworkOrigin.Automatic, matchedGameId);
         await WriteAtomicAsync(Path.Combine(directory, blob), bytes, cancellationToken);
-        CacheDecoded(hash, decoded);
+        CacheDecoded((hash, ArtworkDecodeTarget.MaximumWidth, ArtworkDecodeTarget.MaximumHeight), decoded);
         var updated = selections with { Cover = cover, Spine = selections.Spine ?? cover with { Origin = ArtworkOrigin.Derived } };
         await WriteAtomicAsync(Path.Combine(directory, "selection.json"), JsonSerializer.SerializeToUtf8Bytes(updated), cancellationToken);
         Cleanup(directory, updated);
@@ -163,8 +205,11 @@ public sealed class ArtworkCache(string root)
         using var writeLock = await AcquireWriteLockAsync(directory, cancellationToken);
         var selections = await ReadSelectionsAsync(directory, cancellationToken);
         if (selections.Cover is null || selections.Spine is not null && selections.Spine.Origin != ArtworkOrigin.Derived) return false;
-        if (await LoadFaceAsync(directory, selections.Cover, cancellationToken, retryOnRace: false) is null) throw new InvalidDataException();
-        var derived = selections.Cover with { Origin = ArtworkOrigin.Derived, Fit = ArtworkFit.CenterCrop };
+        if (await LoadFaceAsync(directory, selections.Cover, (ArtworkDecodeTarget.MaximumWidth, ArtworkDecodeTarget.MaximumHeight),
+                cancellationToken, retryOnRace: false) is null) throw new InvalidDataException();
+        var derived = selections.Spine is { Origin: ArtworkOrigin.Derived } existing && existing.Blob == selections.Cover.Blob
+            ? selections.Cover with { Origin = ArtworkOrigin.Derived, Fit = existing.Fit, Crop = existing.Crop }
+            : selections.Cover with { Origin = ArtworkOrigin.Derived, Fit = ArtworkFit.CenterCrop, Crop = null };
         if (derived == selections.Spine) return false;
         var updated = selections with { Spine = derived };
         await WriteAtomicAsync(Path.Combine(directory, "selection.json"), JsonSerializer.SerializeToUtf8Bytes(updated), cancellationToken);
@@ -197,9 +242,32 @@ public sealed class ArtworkCache(string root)
         await WriteAtomicAsync(Path.Combine(directory, "selection.json"), JsonSerializer.SerializeToUtf8Bytes(updated), cancellationToken);
     }, cancellationToken);
 
-    public static async Task<byte[]> ReadImageAsync(string path, CancellationToken cancellationToken = default)
+    public Task SetPresentationAsync(string gameId, ArtworkFace face, ArtworkFit fit, ArtworkCrop? crop, CancellationToken cancellationToken = default) => Task.Run(async () =>
     {
-        using var stream = File.OpenRead(path);
+        if (!Enum.IsDefined(face) || !Enum.IsDefined(fit) || (crop is not null && !crop.IsValid)) throw new InvalidDataException();
+        var directory = DirectoryFor(gameId);
+        Directory.CreateDirectory(directory);
+        using var writeLock = await AcquireWriteLockAsync(directory, cancellationToken);
+        var selections = await ReadSelectionsAsync(directory, cancellationToken);
+        var selection = face == ArtworkFace.Cover ? selections.Cover : selections.Spine;
+        if (selection is null) throw new InvalidDataException("No saved image for this face.");
+        var updatedSelection = selection with { Fit = fit, Crop = crop?.NormalizeOrNull() };
+        var updated = face == ArtworkFace.Cover ? selections with { Cover = updatedSelection }
+            : selections with { Spine = updatedSelection };
+        await WriteAtomicAsync(Path.Combine(directory, "selection.json"), JsonSerializer.SerializeToUtf8Bytes(updated), cancellationToken);
+    }, cancellationToken);
+
+    public static Task<byte[]> ReadImageAsync(string path, CancellationToken cancellationToken = default)
+        => ReadImageAsync(path, FileShare.Read, cancellationToken);
+
+    private static async Task<byte[]> ReadImageAsync(string path, FileShare share, CancellationToken cancellationToken)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, share);
+        return await ReadImageAsync(stream, cancellationToken);
+    }
+
+    private static async Task<byte[]> ReadImageAsync(FileStream stream, CancellationToken cancellationToken)
+    {
         var length = stream.Length;
         if (length is 0 or > ArtworkImage.MaximumBytes) throw new InvalidDataException("Image size is unsupported.");
         var bytes = new byte[(int)length];
@@ -207,7 +275,7 @@ public sealed class ArtworkCache(string root)
         return bytes;
     }
 
-    private static async Task<Selections> ReadSelectionsAsync(string directory, CancellationToken cancellationToken)
+    private static async Task<Selections> ReadSelectionsAsync(string directory, CancellationToken cancellationToken, FileShare share = FileShare.Read)
     {
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
         Interlocked.Increment(ref ArtworkRefreshDiagnostics.SelectionReads);
@@ -217,7 +285,7 @@ public sealed class ArtworkCache(string root)
         byte[] bytes;
         try
         {
-            using var stream = File.OpenRead(path);
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, share);
             var length = stream.Length;
             if (length is 0 or > 16 * 1024) throw new InvalidDataException();
             bytes = new byte[(int)length];
@@ -233,6 +301,7 @@ public sealed class ArtworkCache(string root)
             if (selection.Blob is not { Length: 70 } || !selection.Blob.EndsWith(".image", StringComparison.Ordinal)
                 || selection.Blob[..64].Any(c => !char.IsAsciiHexDigitLower(c)) || !Enum.IsDefined(selection.Fit)
                 || !Enum.IsDefined(selection.Origin) || selection.GameId is <= 0
+                || (selection.Crop is not null && !selection.Crop.IsValid)
                 || selection.Source is not ("Local image" or "SteamGridDB") || selection.Author?.Length > 200
                 || (selection.ImageUrl is not null && (!Uri.TryCreate(selection.ImageUrl, UriKind.Absolute, out var url) || !SteamGridDbClient.IsImageUrl(url))))
                 throw new InvalidDataException();
@@ -240,7 +309,8 @@ public sealed class ArtworkCache(string root)
         return selections;
     }
 
-    private static async Task<CachedArtworkFace?> LoadFaceAsync(string directory, ArtworkSelection? selection, CancellationToken cancellationToken, bool retryOnRace)
+    private static async Task<CachedArtworkFace?> LoadFaceAsync(string directory, ArtworkSelection? selection, (int Width, int Height) fill,
+        CancellationToken cancellationToken, bool retryOnRace)
     {
         if (selection is null) return null;
         try
@@ -248,14 +318,14 @@ public sealed class ArtworkCache(string root)
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
             Interlocked.Increment(ref ArtworkRefreshDiagnostics.BlobReads);
 #endif
-            var bytes = await ReadImageAsync(Path.Combine(directory, selection.Blob), cancellationToken);
-            var expectedHash = selection.Blob[..64];
-            if (Hash(bytes) != expectedHash) return null;
-            var image = TryGetDecodedCached(expectedHash);
+            var bytes = await ReadBlobAsync(Path.Combine(directory, selection.Blob), selection.Blob[..64], cancellationToken);
+            if (bytes is null) return null;
+            var key = (selection.Blob[..64], fill.Width, fill.Height);
+            var image = TryGetDecodedCached(key);
             if (image is null)
             {
-                image = ArtworkImage.Decode(bytes);
-                CacheDecoded(expectedHash, image);
+                image = ArtworkImage.DecodeToFill(bytes, fill.Width, fill.Height);
+                CacheDecoded(key, image);
             }
             return new(image, selection);
         }
@@ -268,11 +338,35 @@ public sealed class ArtworkCache(string root)
         if (selection is null) return false;
         try
         {
-            var bytes = await ReadImageAsync(Path.Combine(directory, selection.Blob), cancellationToken);
-            return Hash(bytes) == selection.Blob[..64];
+            var path = Path.Combine(directory, selection.Blob);
+            return IsVerified(path) || await ReadBlobAsync(path, selection.Blob[..64], cancellationToken) is not null;
         }
         catch (Exception e) when (retryOnRace && e is IOException or UnauthorizedAccessException) { throw; }
         catch (Exception e) when (IsStorageError(e)) { return false; }
+    }
+
+    /// <summary>The blob's bytes, or null when they no longer match its name.</summary>
+    private static async Task<byte[]?> ReadBlobAsync(string path, string expectedHash, CancellationToken cancellationToken)
+    {
+        // Writers are refused while this handle is open, so the recorded state is the one hashed.
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var state = (stream.Length, File.GetLastWriteTimeUtc(stream.SafeFileHandle));
+        var bytes = await ReadImageAsync(stream, cancellationToken);
+        if (Hash(bytes) != expectedHash)
+        {
+            VerifiedBlobs.TryRemove(path, out _);
+            return null;
+        }
+        if (VerifiedBlobs.Count >= MaxVerifiedEntries) VerifiedBlobs.Clear();
+        VerifiedBlobs[path] = state;
+        return bytes;
+    }
+
+    private static bool IsVerified(string path)
+    {
+        if (!VerifiedBlobs.TryGetValue(path, out var state)) return false;
+        var file = new FileInfo(path);
+        return file.Exists && file.Length == state.Length && file.LastWriteTimeUtc == state.LastWriteUtc;
     }
 
     private static bool IsStorageError(Exception e) => e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException
@@ -299,10 +393,18 @@ public sealed class ArtworkCache(string root)
                 stream.Flush(true);
             }
             cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporary, destination, true);
+            // Windows refuses to replace a file that a reader has open, whatever it shares. Reads are short.
+            for (var attempt = 0; ; attempt++)
+            {
+                try { File.Move(temporary, destination, true); break; }
+                catch (Exception e) when (attempt < 40 && IsInUse(e)) { await Task.Delay(25, cancellationToken); }
+            }
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
+
+    // Access denied, or the Win32 sharing and lock violations.
+    private static bool IsInUse(Exception e) => e is UnauthorizedAccessException || e is IOException && (e.HResult & 0xFFFF) is 32 or 33;
 
     private static void Cleanup(string directory, Selections selections)
     {

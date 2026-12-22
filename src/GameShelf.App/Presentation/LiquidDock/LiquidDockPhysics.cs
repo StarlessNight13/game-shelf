@@ -159,6 +159,52 @@ public sealed class LiquidDockWaveField
     }
 
     /// <summary>
+    /// Adds a scaled launch impulse around <paramref name="centerX"/> so each launch animation
+    /// drives its own liquid crest rise or splash rebound without disturbing prior wave motion.
+    /// </summary>
+    public void InjectLaunchImpulse(
+        double centerX,
+        double leftX,
+        double rightX,
+        double strength,
+        double upwardBias = 1.0,
+        double widthScale = 1.0)
+    {
+        if (!double.IsFinite(centerX) || !double.IsFinite(leftX) || !double.IsFinite(rightX))
+            throw new ArgumentOutOfRangeException(nameof(centerX), "Launch impulse bounds and center must be finite.");
+        if (!double.IsFinite(strength) || strength <= 0) return;
+
+        var s = Math.Clamp(strength, 0.0, 2.5);
+        var bias = double.IsFinite(upwardBias) ? Math.Clamp(upwardBias, -1.5, 1.5) : 1.0;
+        var wScale = double.IsFinite(widthScale) ? Math.Clamp(widthScale, 0.5, 2.5) : 1.0;
+        var span = Math.Max(LiquidDockPhysics.MinimumWaveSpan * _scale, rightX - leftX);
+        var innerSigma = 30 * _scale * wScale;
+        var outerSigma = 78 * _scale * wScale;
+        var innerDenominator = 2 * innerSigma * innerSigma;
+        var outerDenominator = 2 * outerSigma * outerSigma;
+        if (!double.IsFinite(span) || span <= 0 || !double.IsFinite(innerDenominator) ||
+            innerDenominator <= 0 || !double.IsFinite(outerDenominator) || outerDenominator <= 0)
+            throw new ArgumentOutOfRangeException(nameof(centerX), "Launch impulse bounds are not representable at this scale.");
+
+        var injected = false;
+        for (var i = 0; i < _height.Length; i++)
+        {
+            var u = i / (double)(_height.Length - 1);
+            var x = leftX + u * span;
+            var dx = x - centerX;
+            var inner = Math.Exp(-(dx * dx) / innerDenominator);
+            var outer = Math.Exp(-(dx * dx) / outerDenominator);
+            var impulse = _scale * s * (185 * bias * inner - 52 * bias * outer);
+            if (!double.IsFinite(impulse)) continue;
+            var velocity = _velocity[i] + impulse;
+            if (!double.IsFinite(velocity)) velocity = Math.Sign(impulse) * _maximumVelocity;
+            _velocity[i] = LiquidDockPhysics.Clamp(velocity, -_maximumVelocity, _maximumVelocity);
+            if (_velocity[i] != 0) injected = true;
+        }
+        if (injected) _settled = false;
+    }
+
+    /// <summary>
     /// Advances the coupled Laplacian field by a bounded delta in two explicit substeps, matching
     /// the reference equation. Returns true while another frame is needed.
     /// </summary>

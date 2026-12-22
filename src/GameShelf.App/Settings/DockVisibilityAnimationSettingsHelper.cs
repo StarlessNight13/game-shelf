@@ -9,20 +9,6 @@ internal static class DockVisibilityAnimationSettingsHelper
 {
     public const string ReverseAppearanceTag = "ReverseAppearance";
 
-    /// <summary>Qualitative speed label plus the retained numeric percent.</summary>
-    public static string DescribeSpeed(double percent)
-    {
-        var name = Math.Abs(percent - 100) < 0.001 ? "Normal" : percent < 100 ? "Slow" : "Fast";
-        return $"{name} ({percent:0}%)";
-    }
-
-    /// <summary>Qualitative intensity label plus the retained numeric percent.</summary>
-    public static string DescribeIntensity(double percent)
-    {
-        var name = Math.Abs(percent - 100) < 0.001 ? "Medium" : percent < 100 ? "Gentle" : "Strong";
-        return $"{name} ({percent:0}%)";
-    }
-
     /// <summary>
     /// True when something actually animates. Reverse Appearance resolves to the
     /// appearance kind, so None on both must hide speed/intensity.
@@ -43,7 +29,7 @@ internal static class DockVisibilityAnimationSettingsHelper
     {
         ArgumentNullException.ThrowIfNull(selector);
         selector.Items.Clear();
-        selector.Items.Add(MakeItem(ReverseAppearanceTag, "Reverse Appearance"));
+        selector.Items.Add(MakeItem(ReverseAppearanceTag, "Match Appearance"));
         foreach (var kind in DockVisibilityAnimationCatalog.AllKinds)
             selector.Items.Add(MakeItem(kind.ToString(), DockVisibilityAnimationCatalog.DisplayName(kind)));
         selector.SelectedIndex = 0;
@@ -56,7 +42,9 @@ internal static class DockVisibilityAnimationSettingsHelper
     {
         var effective = disappearance ?? appearance;
         var desc = DescriptionFor(effective);
-        return disappearance is null ? $"Reverse Appearance: {desc}" : desc;
+        return disappearance is null
+            ? $"Match Appearance ({DockVisibilityAnimationCatalog.DisplayName(appearance)}): {desc}"
+            : desc;
     }
 
     public static bool TrySelectAppearance(ComboBox selector, DockVisibilityAnimationKind kind) =>

@@ -13,18 +13,11 @@ public static class LiquidDockRenderMetrics
     public const double StageHeight = 280.0;
     public const double FloatingHeight = 74.0;
     public const double FloatingGap = 26.0;
-    public const double EdgeCirclesHeight = 80.0;
+    public const double FloatingBleedBottomWaveFraction = 0.5;
     public const double EdgeBleedHeight = 78.0;
     public const double EdgeFlankWidth = 148.0;
-    public const double WaveLiftCircles = 19.0;
     public const double WaveLiftBleed = 21.0;
 
-    public const double MedallionRadius = 25.0;
-    public const double MedallionRingRadius = 24.5;
-    public const double MedallionIdleRingThickness = 1.0;
-    public const double MedallionRunningRingThickness = 1.5;
-
-    public const double ArcStrokeThickness = 1.0;
     public const double DividerThickness = 1.0;
 
     public const double TitleFontSize = 11.0;
@@ -33,7 +26,6 @@ public static class LiquidDockRenderMetrics
     public const double TitleHiddenSlideOffset = 4.0;
 
     public const double RunningPillBleedWidth = 14.0;
-    public const double RunningPillCircleWidth = 6.0;
     public const double RunningPillHeight = 2.8;
     public const double RunningPillRadius = 1.4;
     public const double RunningPillTopOffset = 4.5;
@@ -42,13 +34,6 @@ public static class LiquidDockRenderMetrics
     public const double BleedScrimHeight = 58.0;
     public const double BleedScrimTopOffset = 52.0;
     public const double BleedScrimOpacity = 0.95;
-
-    public const double FloatingShadowOpacity = 0.88;
-    public const double FloatingShadowHorizontalInset = 14.0;
-    public const double FloatingShadowTopOffset = 12.0;
-    public const double FloatingShadowCoreHeight = 20.0;
-    public const double FloatingShadowCoreRadius = 10.0;
-    public const double FloatingShadowMinWidth = 100.0;
 
     public const double OuterCoverCenterInset = 92.0;
     public const double BleedImageHorizontalPadding = 32.0;
@@ -96,12 +81,34 @@ public sealed record LiquidDockContourSnapshot
     /// <c>StageHeight - FloatingGap * (1 - EdgeMix)</c>).
     /// </summary>
     public double BottomY { get; init; } = LiquidDockRenderMetrics.StageHeight;
+}
 
-    /// <summary>Optional left edge of the floating capsule used to size the ambient dark shadow.</summary>
-    public double FloatingShadowLeft { get; init; } = double.NaN;
+/// <summary>
+/// Transient per-item transform/opacity/dim override fed from launch or visibility animations
+/// into <see cref="LiquidDockRenderer"/> so covers and medallions animate cohesively inside the
+/// shared surface.
+/// </summary>
+public readonly record struct LiquidDockItemEffectState(
+    double TranslateX = 0,
+    double TranslateY = 0,
+    double ScaleX = 1,
+    double ScaleY = 1,
+    double Opacity = 1,
+    double DimFactor = 1)
+{
+    public static LiquidDockItemEffectState Identity { get; } = new(
+        TranslateX: 0, TranslateY: 0, ScaleX: 1, ScaleY: 1, Opacity: 1, DimFactor: 1);
 
-    /// <summary>Optional right edge of the floating capsule used to size the ambient dark shadow.</summary>
-    public double FloatingShadowRight { get; init; } = double.NaN;
+    public bool IsIdentityTransform =>
+        Math.Abs(TranslateX) < 0.01
+        && Math.Abs(TranslateY) < 0.01
+        && Math.Abs(ScaleX - 1.0) < 0.001
+        && Math.Abs(ScaleY - 1.0) < 0.001;
+
+    public bool IsIdentity =>
+        IsIdentityTransform
+        && Math.Abs(Opacity - 1.0) < 0.001
+        && Math.Abs(DimFactor - 1.0) < 0.001;
 }
 
 /// <summary>
@@ -133,17 +140,8 @@ public sealed record LiquidDockItemRenderState
     /// <summary>Right edge of this item's horizontal slot in stage space.</summary>
     public required double SlotRight { get; init; }
 
-    /// <summary>Horizontal center of artwork, medallion, title, and running pill.</summary>
+    /// <summary>Horizontal center of artwork, title, and running pill.</summary>
     public required double CenterX { get; init; }
-
-    /// <summary>Vertical center of the medallion in Circles mode.</summary>
-    public required double CircleCenterY { get; init; }
-
-    /// <summary>Base medallion radius before <see cref="CircleScale"/> is applied.</summary>
-    public double CircleRadius { get; init; } = LiquidDockRenderMetrics.MedallionRadius;
-
-    /// <summary>Visual scale multiplier for the medallion (e.g., <c>1 + waveRatio * 0.10</c>).</summary>
-    public double CircleScale { get; init; } = 1.0;
 
     /// <summary>
     /// Optional explicit vertical center for the Liquid Bleed artwork. When <see cref="double.NaN"/>,
@@ -178,6 +176,9 @@ public sealed record LiquidDockItemRenderState
     /// <summary>True when keyboard focus is currently on this item.</summary>
     public bool IsFocused { get; init; }
 
+    /// <summary>Transient per-item launch/visibility transform and opacity state.</summary>
+    public LiquidDockItemEffectState Effect { get; init; } = LiquidDockItemEffectState.Identity;
+
     /// <summary>Slot width clamped to a non-negative finite value.</summary>
     public double SlotWidth => double.IsFinite(SlotLeft) && double.IsFinite(SlotRight)
         ? Math.Max(0.0, SlotRight - SlotLeft)
@@ -197,27 +198,21 @@ public sealed record LiquidDockRenderSnapshot
     public required IReadOnlyList<LiquidDockItemRenderState> Items { get; init; }
 
     /// <summary>
-    /// Mode crossfade factor in <c>[0, 1]</c>: <c>0</c> is dark obsidian Circles mode,
-    /// <c>1</c> is full-bleed Liquid Bleed mode.
-    /// </summary>
-    public double BleedMix { get; init; } = 1.0;
-
-    /// <summary>
     /// Anchor morph factor in <c>[0, 1]</c>: <c>0</c> is Floating closed capsule,
     /// <c>1</c> is Edge-Connected open upper arc.
     /// </summary>
     public double EdgeMix { get; init; } = 1.0;
 
     /// <summary>
-    /// Current nominal dock height in stage DIPs (e.g., 74 floating, 78–80 edge-connected).
-    /// When <see cref="double.NaN"/>, derived from <see cref="EdgeMix"/> and <see cref="BleedMix"/>.
+    /// Current nominal dock height in stage DIPs (e.g., 74 floating, 78 edge-connected).
+    /// When <see cref="double.NaN"/>, derived from <see cref="EdgeMix"/>.
     /// </summary>
     public double DockHeight { get; init; } = double.NaN;
 
     /// <summary>Maximum expected wave lift in stage DIPs (used for default divider height).</summary>
     public double MaxWaveLift { get; init; } = LiquidDockRenderMetrics.WaveLiftBleed;
 
-    /// <summary>When true, uses high-contrast system colors and suppresses decorative shadows/halos.</summary>
+    /// <summary>When true, uses high-contrast system colors and suppresses decorative halos.</summary>
     public bool HighContrast { get; init; }
 
     /// <summary>
@@ -227,17 +222,10 @@ public sealed record LiquidDockRenderSnapshot
     public bool ReducedMotion { get; init; }
 
     /// <summary>
-    /// Base opacity multiplier for the floating dark ambient shadow (applied only while floating
-    /// in Circles mode; zero white shadow/glow/rim is ever emitted in bleed mode).
-    /// </summary>
-    public double FloatingShadowOpacity { get; init; } = LiquidDockRenderMetrics.FloatingShadowOpacity;
-
-    /// <summary>
     /// Optional explicit uniform visual scale factor relative to the 40 DIP reference dock.
     /// When <see cref="double.NaN"/> (default), <see cref="LiquidDockRenderer"/> derives the
-    /// effective scale from supplied snapshot metrics (<see cref="RunningPillHeight"/>, item
-    /// <see cref="LiquidDockItemRenderState.CircleRadius"/>, <see cref="TitleBaselineOffset"/>,
-    /// or <see cref="LiquidDockContourSnapshot.StageHeight"/>) for backward compatibility.
+    /// effective scale from supplied snapshot metrics (<see cref="RunningPillHeight"/>,
+    /// <see cref="TitleBaselineOffset"/>, or <see cref="LiquidDockContourSnapshot.StageHeight"/>).
     /// </summary>
     public double VisualScale { get; init; } = double.NaN;
 

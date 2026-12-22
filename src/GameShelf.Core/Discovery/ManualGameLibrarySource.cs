@@ -19,13 +19,32 @@ public sealed class ManualGameLibrarySource(string catalogPath) : DiagnosticGame
         var path = await ValidateExecutableAsync(selectedPath, cancellationToken).ConfigureAwait(false);
         var title = ManifestIO.Title(Path.GetFileNameWithoutExtension(path));
         var entry = new ManualGameEntry(Identity(path), title, path);
+        await UpdateCatalogAsync(entries =>
+        {
+            entries.RemoveAll(e => e.Id == entry.Id);
+            entries.Add(entry);
+            return true;
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Removes a manual catalog entry by id. Only the catalog file changes; the game's executable is never touched.
+    /// Returns false, without rewriting the catalog, when the id is not present.
+    /// </summary>
+    public async Task<bool> RemoveAsync(string id, CancellationToken cancellationToken = default)
+        => await UpdateCatalogAsync(entries => entries.RemoveAll(e => e.Id == id) > 0, cancellationToken).ConfigureAwait(false);
+
+    /// <summary>
+    /// Shared locked read-modify-write for the manual catalog. An unreadable or invalid existing catalog throws and is
+    /// never replaced with an empty one. The catalog is rewritten atomically only when <paramref name="mutate"/> reports a change.
+    /// </summary>
+    private async Task<bool> UpdateCatalogAsync(Func<List<ManualGameEntry>, bool> mutate, CancellationToken cancellationToken)
+    {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            // An invalid existing catalog must never be replaced with an empty one.
             var entries = (await ReadEntriesAsync(cancellationToken).ConfigureAwait(false)).ToList();
-            entries.RemoveAll(e => e.Id == entry.Id);
-            entries.Add(entry);
+            if (!mutate(entries)) return false;
             var directory = Path.GetDirectoryName(Path.GetFullPath(catalogPath))!;
             Directory.CreateDirectory(directory);
             var temporary = Path.Combine(directory, $"manual-{Guid.NewGuid():N}.tmp");
@@ -42,6 +61,7 @@ public sealed class ManualGameLibrarySource(string catalogPath) : DiagnosticGame
                 File.Move(temporary, catalogPath, overwrite: true);
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            return true;
         }
         finally { _gate.Release(); }
     }

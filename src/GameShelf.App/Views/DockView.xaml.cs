@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using GameShelf.App.Artwork;
+using GameShelf.App.Hosting;
 using GameShelf.App.Presentation;
 using GameShelf.App.Presentation.DockVisibilityAnimations;
 using GameShelf.App.Presentation.LaunchAnimations;
@@ -55,8 +56,14 @@ public sealed partial class DockView : UserControl
     private IReadOnlyDictionary<string, CachedGameArtwork>? _cachedArtwork;
     private bool _cachedArtworkOwned;
     private bool _suspended;
+    // Display-rate CompositionTarget.Rendering subscription; pure idle uses _idleFrameTimer instead.
     private bool _frameSubscribed;
     private long _lastFrameTimestamp;
+    private TimeSpan _lastRenderingTime;
+    private DispatcherTimer? _idleFrameTimer;
+    // 30 ms lands on the second default 15.6 ms Windows timer tick (~31 ms, ~32 fps);
+    // a 33 ms interval would round up to the third (~47 ms).
+    private static readonly TimeSpan IdleFrameInterval = TimeSpan.FromMilliseconds(30);
     private bool _reducedMotion;
     private bool _highContrast;
     private DockBackgroundSpec _backgroundSpec = DockBackgroundSpec.Default;
@@ -74,6 +81,7 @@ public sealed partial class DockView : UserControl
     private bool _releasingCapture;
     private ContextMenu? _actions;
     private DockOutsideClick? _outsideClick;
+    private readonly DesktopMenuForeground _menuForeground = new();
     private string? _menuTargetId;
     private bool _loaded;
     private DockStyle _style;
@@ -83,7 +91,7 @@ public sealed partial class DockView : UserControl
         _launchAnimationHost = new DockLaunchAnimationHost(ApplySpotlightDim);
         InitializeComponent();
         _auroraScene = new DockAuroraScene(DockSceneHost, _auroraPresenter,
-            () => 0.5,
+            ResolveAuroraOriginFraction,
             () => _buttons.Select(pair => (
                 pair.Key,
                 (pair.Value.Template.FindName("LaunchContentHost", pair.Value) as FrameworkElement)!)));
@@ -101,13 +109,15 @@ public sealed partial class DockView : UserControl
                 TraySheenGeometryProvider = GetTraySheenGeometry,
                 IsPreview = false
             });
-        _visibilityController.Completed += OnVisibilityControllerCompleted;
+        _visibilityController.BeforeTrayFrameApplied += ApplyLiquidAnimationFrame;
         _visibilityController.FrameApplied += OnVisibilityControllerFrameApplied;
         _launchAnimationHost.SessionCompleted += OnLaunchAnimationSessionCompleted;
         _launchAnimationHost.SessionTimedOut += OnLaunchAnimationTimedOut;
         _auroraScene.ActiveStateChanged += OnAuroraActiveStateChanged;
+        _auroraScene.VisualsRestoring += OnAuroraVisualsRestoring;
         Loaded += DockView_Loaded;
         Unloaded += DockView_Unloaded;
+        IsVisibleChanged += DockView_IsVisibleChanged;
         SizeChanged += (_, _) => { InvalidateInteractiveBounds(); };
         UpdateSystemSettings();
         ApplyTheme();
@@ -258,7 +268,14 @@ public sealed partial class DockView : UserControl
             CancelPress();
             InvalidateInteractiveBounds();
             NotifyIfLaunchDeferralCleared();
+            if (IdleAnimation != DockIdleAnimationKind.None) ApplyLiquidAnimationFrame();
         }
+    }
+
+    /// <summary>The frame loop may be released while Aurora holds the Dock, so restores request a frame.</summary>
+    private void OnAuroraVisualsRestoring()
+    {
+        if (_liquidInitialized) StartLiquidFrames();
     }
 
     private void SuppressAuroraInteraction()
@@ -302,9 +319,9 @@ public sealed partial class DockView : UserControl
             ClearLaunchFeedbackFor(gameId);
             UpdateButtonAccessibility();
             UpdateTitle();
-            ApplyLiquidSnapshot();
-            InvalidateInteractiveBounds();
         }
+        if (_liquidInitialized) ApplyLiquidSnapshot();
+        InvalidateInteractiveBounds();
         NotifyIfLaunchDeferralCleared();
     }
 
@@ -315,9 +332,9 @@ public sealed partial class DockView : UserControl
             ClearLaunchFeedbackFor(gameId);
             UpdateButtonAccessibility();
             UpdateTitle();
-            ApplyLiquidSnapshot();
-            InvalidateInteractiveBounds();
         }
+        if (_liquidInitialized) ApplyLiquidSnapshot();
+        InvalidateInteractiveBounds();
         NotifyIfLaunchDeferralCleared();
     }
 
@@ -376,9 +393,16 @@ public sealed partial class DockView : UserControl
     internal int RealizedGameCount => _buttons.Count;
     internal IReadOnlyList<string> RealizedGameIds => _buttons.Keys.ToArray();
     internal bool IsFrameSubscribed => _frameSubscribed;
+    internal bool IsIdleFrameTimerRunning => _idleFrameTimer?.IsEnabled == true;
+    internal bool IsFrameLoopActive => _frameSubscribed || IsIdleFrameTimerRunning;
     internal double ScrollOffset => _scrollOffset;
     internal double MaximumScroll => _maxScroll;
-    internal bool IsActionsOpen => _actions?.IsOpen == true;
+    /// <summary>Raised when an action menu closes.</summary>
+    internal event EventHandler? ActionsClosed;
+    /// <summary>Stands in for a real popup, which background checks must not open.</summary>
+    internal bool? ActionsOpenForTesting { get; set; }
+    internal bool IsActionsOpen => ActionsOpenForTesting ?? _actions?.IsOpen == true;
+    private void OnActionsClosed() => ActionsClosed?.Invoke(this, EventArgs.Empty);
     internal IReadOnlyList<DockFace> RenderedFaces => _renderedFaces;
 
     public void SetGames(IReadOnlyList<GameShelfCoreCatalog.GameEntry> games, string? artworkDirectory = null,
@@ -504,7 +528,7 @@ public sealed partial class DockView : UserControl
         UpdateButtonAccessibility();
         UpdateTitle();
         if (_liquidInitialized) ApplyLiquidSnapshot();
-        if (!_reducedMotion && !_suspended && _loaded && !_simulation.IsSettled) StartLiquidFrames();
+        if (!_reducedMotion && !_suspended && _loaded && NeedsFrameLoop) StartLiquidFrames();
         InvalidateInteractiveBounds();
         NotifyIfLaunchDeferralCleared();
     }
@@ -520,6 +544,7 @@ public sealed partial class DockView : UserControl
             CloseActions();
             CancelPress();
             StopLiquidFrames();
+            ResetIdleVisualState();
             _pointer = null;
             _pointerActive = false;
             _keyboardMode = false;
@@ -626,6 +651,20 @@ public sealed partial class DockView : UserControl
         InvalidateInteractiveBounds();
     }
 
+    private void DockView_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!IsVisible)
+        {
+            ResetIdleVisualState();
+            SyncAmbientLighting();
+            if (!NeedsFrameLoop) StopLiquidFrames();
+        }
+        else if (IdleAnimation != DockIdleAnimationKind.None)
+        {
+            ApplyLiquidAnimationFrame();
+        }
+    }
+
     private void DockView_Unloaded(object sender, RoutedEventArgs e)
     {
         CancelAnimationPreview();
@@ -633,12 +672,14 @@ public sealed partial class DockView : UserControl
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= UserPreferenceChanged;
         SystemParameters.StaticPropertyChanged -= SystemParameters_StaticPropertyChanged;
         StopLiquidFrames();
+        ResetIdleVisualState();
         ClearLaunchFeedback();
         _launchAnimationHost.CancelAll();
         _auroraScene.CancelAll();
         UnregisterAllLaunchEnvironments();
         HandleVisibilityUnloaded();
         CloseActions();
+        _menuForeground.Dispose();
         CancelPress();
         _pointer = null;
         _pointerActive = false;
@@ -648,6 +689,10 @@ public sealed partial class DockView : UserControl
         _simulation.ClearPointer();
         _simulation.ClearFocus();
         _simulation.Suspend();
+        // Ambient lighting: release the glow and its state; recreated on first use next load.
+        _ambientLight?.Dispose();
+        _ambientLight = null;
+        _ambientActiveId = null;
         InvalidateInteractiveBounds();
     }
 
@@ -676,6 +721,7 @@ public sealed partial class DockView : UserControl
             if (reduced)
             {
                 StopLiquidFrames();
+                ResetIdleVisualState();
                 _simulation.Suspend();
                 SettleLiquidSimulationForReducedMotion();
                 if (_liquidInitialized) ApplyLiquidSnapshot();
@@ -691,14 +737,25 @@ public sealed partial class DockView : UserControl
         if (SystemParameters.HighContrast != _highContrast)
         {
             _highContrast = SystemParameters.HighContrast;
+            if (_highContrast) ResetIdleVisualState();
             ApplyTheme();
             if (_liquidInitialized) ApplyLiquidSnapshot();
+            if (!NeedsFrameLoop) StopLiquidFrames();
         }
+
+        // Live reduced-motion/High Contrast changes re-bind the ambient glow options; the
+        // saved Dynamic Ambient Lighting preference itself is untouched.
+        RefreshAmbientLightSystemPreferences();
     }
 
     internal void ApplyLaunchReducedMotion(bool reduced)
     {
         _reducedMotion = reduced;
+        if (reduced)
+        {
+            StopIdleFrameTimer();
+            ResetIdleVisualState();
+        }
         var strandedAuroraRequested = reduced ? CollectAuroraRequestedFeedback() : [];
         _launchAnimationHost.SetReducedMotion(reduced);
         if (reduced)
@@ -760,15 +817,52 @@ public sealed partial class DockView : UserControl
     private void StartFrames() => StartLiquidFrames();
     private void StopFrames() => StopLiquidFrames();
 
+    private bool IsPureIdle =>
+        _simulation.IsSettled
+        && !_launchAnimationHost.IsAnyActive
+        && !_auroraScene.IsInputBlocked
+        && !IsVisibilityAnimating;
+
+    /// <summary>
+    /// Starts the frame loop, or moves it between its two drivers: a ~30 FPS timer for pure idle
+    /// contour motion (so WPF's render loop is not held at display rate) and Rendering otherwise.
+    /// Motion is time-based and the last timestamp carries across a handover.
+    /// </summary>
     private void StartLiquidFrames()
     {
-        if (_frameSubscribed || _suspended || _reducedMotion || !_loaded) return;
-        _lastFrameTimestamp = Stopwatch.GetTimestamp();
+        if (_suspended || _reducedMotion || !_loaded) return;
+        if (!IsFrameLoopActive) _lastFrameTimestamp = Stopwatch.GetTimestamp();
+        if (IsPureIdle && (ShouldAnimateIdleContour || _idleBlend > 0.001))
+        {
+            UnsubscribeRendering();
+            if (_idleFrameTimer is null)
+            {
+                _idleFrameTimer = new DispatcherTimer(DispatcherPriority.Render, Dispatcher)
+                {
+                    Interval = IdleFrameInterval
+                };
+                _idleFrameTimer.Tick += IdleFrameTimer_Tick;
+            }
+            if (!_idleFrameTimer.IsEnabled) _idleFrameTimer.Start();
+            return;
+        }
+
+        StopIdleFrameTimer();
+        if (_frameSubscribed) return;
+        _lastRenderingTime = TimeSpan.MinValue;
         CompositionTarget.Rendering += CompositionTarget_Rendering;
         _frameSubscribed = true;
     }
 
     private void StopLiquidFrames()
+    {
+        StopIdleFrameTimer();
+        UnsubscribeRendering();
+    }
+
+    private void StopIdleFrameTimer() => _idleFrameTimer?.Stop();
+
+    private void UnsubscribeRendering()
     {
         if (!_frameSubscribed) return;
         CompositionTarget.Rendering -= CompositionTarget_Rendering;
@@ -777,18 +871,52 @@ public sealed partial class DockView : UserControl
 
     private void CompositionTarget_Rendering(object? sender, EventArgs e)
     {
+        // WPF can raise Rendering more than once for one composed frame.
+        if (e is RenderingEventArgs rendering)
+        {
+            if (rendering.RenderingTime == _lastRenderingTime) return;
+            _lastRenderingTime = rendering.RenderingTime;
+        }
+        AdvanceLiquidFrame();
+    }
+
+    private void IdleFrameTimer_Tick(object? sender, EventArgs e)
+    {
+        // Interaction, launch or visibility motion needs display-rate frames.
+        if (!IsPureIdle) StartLiquidFrames();
+        else AdvanceLiquidFrame();
+    }
+
+    private void AdvanceLiquidFrame()
+    {
         if (_suspended || _reducedMotion || !_loaded)
         {
+            ResetIdleVisualState();
             StopLiquidFrames();
             return;
         }
         var now = Stopwatch.GetTimestamp();
         var elapsed = TimeSpan.FromSeconds((now - _lastFrameTimestamp) / (double)Stopwatch.Frequency);
-        _lastFrameTimestamp = now;
         if (elapsed <= TimeSpan.Zero) return;
-        var active = _simulation.Step(elapsed);
-        ApplyLiquidSnapshot();
-        if (!active) StopLiquidFrames();
+        _lastFrameTimestamp = now;
+
+        if (IsPureIdle)
+        {
+            AdvanceIdleState(elapsed.TotalSeconds);
+            ApplyLiquidAnimationFrame();
+            if (NeedsFrameLoop) StartLiquidFrames();
+            else StopLiquidFrames();
+            return;
+        }
+
+        var layoutMoving = !_simulation.IsSettled;
+        if (layoutMoving) _simulation.Step(elapsed);
+        AdvanceIdleState(elapsed.TotalSeconds);
+        if (layoutMoving) ApplyLiquidSnapshot();
+        else ApplyLiquidAnimationFrame();
+        if (_launchAnimationHost.IsAnyActive)
+            _launchAnimationHost.RefreshVisualMetrics();
+        if (!NeedsFrameLoop) StopLiquidFrames();
     }
 
     internal static void UpdateArtworkClip(Border face, double scale)
@@ -996,7 +1124,7 @@ public sealed partial class DockView : UserControl
     private void RequestLaunch(int index)
     {
         if (_suspended || index < 0 || index >= _games.Count) return;
-        if (!_reducedMotion && !AuroraBlocksInput && !VisibilityBlocksInput)
+        if (!_reducedMotion && !AuroraBlocksInput && !VisibilityBlocksInput && _launchAnimation.IsNone)
             InjectLiquidRipple(index);
         GameLaunchRequested?.Invoke(this, _games[index]);
         if (!_reducedMotion && _loaded && !_simulation.IsSettled) StartLiquidFrames();
@@ -1181,8 +1309,12 @@ public sealed partial class DockView : UserControl
         Add("Remove from shelf", () => Request(GameAction.Remove), CanEditGames);
         menu.Items.Add(new Separator());
         PopulateAppActions?.Invoke(menu);
+        var menuHost = _menuForeground.Open(this, target);
+        if (menuHost?.RootVisual is UIElement anchor) menu.PlacementTarget = anchor;
         menu.Closed += (_, _) =>
         {
+            _menuForeground.Release(menuHost, deferDispose: true);
+            OnActionsClosed();
             if (!ReferenceEquals(_actions, menu)) return;
             _outsideClick?.Dispose();
             _outsideClick = null;
@@ -1199,6 +1331,7 @@ public sealed partial class DockView : UserControl
         };
         _actions = menu;
         menu.IsOpen = true;
+        if (!menu.IsOpen) _menuForeground.Release(menuHost, deferDispose: false);
 
         void Request(GameAction action) => GameActionRequested?.Invoke(this, new GameActionRequest(game, action));
         void Add(string label, Action invoke, bool enabled = true)
@@ -1293,7 +1426,9 @@ public sealed partial class DockView : UserControl
         {
             BaseSizeProvider = () => _iconSize,
             BehindOverlayLayer = button.Template.FindName("LaunchBackOverlay", button) as Panel,
-            AuroraScene = _auroraScene
+            AuroraScene = _auroraScene,
+            VisualMetricsProvider = () => BuildLaunchVisualMetrics(gameId),
+            LiquidSurfaceImpulse = (strength, upwardBias, widthScale) => InjectLaunchSurfaceImpulse(gameId, strength, upwardBias, widthScale)
         };
         _launchEnvironments[gameId] = environment;
         _launchAnimationHost.Register(gameId, environment);
@@ -1332,6 +1467,7 @@ public sealed partial class DockView : UserControl
         }
         _spotlightKey = spotlightKey;
         foreach (var (id, button) in _buttons) ApplySpotlightToButton(id, button);
+        if (_liquidInitialized) ApplyLiquidSnapshot();
     }
 
     private void ApplySpotlightToButton(string gameId, Button button)
@@ -1353,6 +1489,7 @@ public sealed partial class DockView : UserControl
         foreach (var (id, prior) in _spotlightPriorOpacity)
             if (_buttons.TryGetValue(id, out var button)) button.Opacity = prior;
         _spotlightPriorOpacity.Clear();
+        if (_liquidInitialized) ApplyLiquidSnapshot();
     }
 
     private List<string> CollectAuroraRequestedFeedback(HashSet<string>? retainedIds = null)

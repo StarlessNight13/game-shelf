@@ -175,6 +175,9 @@ public sealed class DockVisibilityAnimationController : IDisposable
 
     public event Action<DockVisibilityDirection, DockVisibilityAnimationCompletion>? Completed;
 
+    // The surface publishes the current contour before the tray queries its sheen clip.
+    internal event Action? BeforeTrayFrameApplied;
+
     /// <summary>
     /// Raised after every applied frame/snap/cancel state update (including immediate
     /// resolutions). Used by the view/host to refresh state and visible bounds.
@@ -476,6 +479,7 @@ public sealed class DockVisibilityAnimationController : IDisposable
         var liquidAvailable = IsLiquidMorphAvailable();
 
         var sameTimeline = continuation && _context is not null
+            && _direction == direction
             && _definition.Kind == newDefinition.Kind
             && DockVisibilityMath.Near(_spec.IntensityPercent, normalized.IntensityPercent);
 
@@ -549,7 +553,10 @@ public sealed class DockVisibilityAnimationController : IDisposable
         _hasItemBlend = hasItemBlend;
         _blendAmbient = blendAmbient;
 
-        var baseDuration = context.ScaleDuration(definition.NominalDuration);
+        var nominalDuration = direction == DockVisibilityDirection.Disappear
+            ? definition.NominalDisappearDuration
+            : definition.NominalDuration;
+        var baseDuration = context.ScaleDuration(nominalDuration);
         if (baseDuration <= TimeSpan.Zero)
         {
             ResolveEndpointWithoutAnimation(direction,
@@ -722,6 +729,7 @@ public sealed class DockVisibilityAnimationController : IDisposable
         _currentAmbientFrame = ambient;
 
         _targetApplier.Apply(outer);
+        BeforeTrayFrameApplied?.Invoke();
         _trayApplier?.Apply(tray, geometry.Style, highContrast, allowSoftBlur: context.LiquidMorphAvailable);
         ApplyItems(itemTargets, _currentItemFrames);
         _ambientApplier?.Apply(ambient, geometry, highContrast, softwareRendering: !context.LiquidMorphAvailable);

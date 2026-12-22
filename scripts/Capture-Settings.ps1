@@ -44,7 +44,7 @@ New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 $data = Join-Path ([IO.Path]::GetTempPath()) ('GameShelf-settings-capture-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $data | Out-Null
 # This helper starts in Preview, then verifies saved Desktop mode on later restarts.
-[IO.File]::WriteAllText((Join-Path $data 'settings.json'), '{"version":1,"desktopMode":false}')
+[IO.File]::WriteAllText((Join-Path $data 'settings.json'), '{"version":1,"desktopMode":false,"usageSortingEnabled":false}')
 $options = New-Object Diagnostics.ProcessStartInfo
 $options.FileName = (Resolve-Path $ApplicationPath).ProviderPath
 $options.UseShellExecute = $false
@@ -73,6 +73,19 @@ function Select-Category($Root, [string]$Name) {
     $nav = Element $Root 'Settings categories'
     ([Windows.Automation.SelectionItemPattern](Element $nav $Name).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
     Start-Sleep -Milliseconds 150
+}
+function Select-Games($Root) {
+    Select-Category $Root 'Library & sources'
+    ([Windows.Automation.SelectionItemPattern](Element $Root 'Games').GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+}
+function Save-And-Close($Root) {
+    Invoke $Root 'Save'
+    Wait-For { !(Element $Root 'Save').Current.IsEnabled } 'Settings did not finish saving.'
+    # Save stays disabled only once the draft has been saved. Cancel closes without reverting that save.
+    Wait-For { (Element $Root 'Preview').Current.IsEnabled } 'Settings did not finish applying.'
+    if ((Element $Root 'Save').Current.IsEnabled) { throw 'Settings save failed.' }
+    Invoke $Root 'Cancel'
+    Wait-For { [SettingsCapture]::Find($process.Id,'Game Shelf settings') -eq [IntPtr]::Zero } 'Settings did not close.'
 }
 function Set-Checked($Root, [string]$Name, [bool]$Value) {
     $nameCondition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty),$Name
@@ -106,6 +119,41 @@ function Case-Rows($List) {
         $previous = $row
     }
     throw 'Case enumeration exceeded its bound.'
+}
+function Find-Case-Row($List, [string]$AutomationId) {
+    $rows = @(Case-Rows $List)
+    foreach ($row in $rows) {
+        if ($row.GetCurrentPropertyValue([Windows.Automation.AutomationElement]::AutomationIdProperty) -eq $AutomationId) { return $row }
+    }
+    # AutomationId can be empty until a virtualized row is realized.
+    foreach ($row in $rows) {
+        Reveal-Row $row
+        if ($row.GetCurrentPropertyValue([Windows.Automation.AutomationElement]::AutomationIdProperty) -eq $AutomationId) { return $row }
+    }
+    throw "Game row unavailable: $AutomationId"
+}
+function Invoke-Game-Visibility($Root, [string]$AutomationId, [string]$ButtonName) {
+    $row = Find-Case-Row (Element $Root 'Case order and visibility') $AutomationId
+    Reveal-Row $row
+    $button = $null
+    for ($i=0; $i -lt 80; $i++) {
+        $nameCondition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty),$ButtonName
+        $button = $row.FindFirst([Windows.Automation.TreeScope]::Descendants,$nameCondition)
+        if ($null -ne $button -and $button.Current.IsEnabled -and !$button.Current.IsOffscreen) { break }
+        if ($i % 10 -eq 9) { Reveal-Row $row }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($null -eq $button -or !$button.Current.IsEnabled -or $button.Current.IsOffscreen) {
+        throw "Visibility button unavailable for ${AutomationId}: $ButtonName"
+    }
+    ([Windows.Automation.InvokePattern]$button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke()
+    $expectedName = if ($ButtonName -like 'Hide *') { 'Show ' + $ButtonName.Substring(5) } else { 'Hide ' + $ButtonName.Substring(5) }
+    for ($i=0; $i -lt 80; $i++) {
+        $nameCondition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty),$expectedName
+        if ($null -ne $row.FindFirst([Windows.Automation.TreeScope]::Descendants,$nameCondition)) { return }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Visibility change did not apply for $AutomationId."
 }
 function Capture([IntPtr]$Window, [string]$Name) {
     $ownerId = [uint32]0; [SettingsCapture]::GetWindowThreadProcessId($Window,[ref]$ownerId) | Out-Null
@@ -213,16 +261,15 @@ try {
     Select-Category $dialog 'Shelf options'
     ([Windows.Automation.RangeValuePattern](Element $dialog 'Horizontal position').GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)).SetValue(0.25)
     ([Windows.Automation.RangeValuePattern](Element $dialog 'Bottom offset').GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)).SetValue(40)
-    Select-Category $dialog 'Library & sources'
-    Set-Checked $dialog ('HOLLOW KNIGHT ' + [char]0xb7 + ' STEAM') $false
+    Select-Games $dialog
+    Capture $dialogHandle 'settings-library-games'
+    Invoke-Game-Visibility $dialog 'demo-01' 'Hide HOLLOW KNIGHT'
     $list = Element $dialog 'Case order and visibility'
-    $itemCondition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty),([Windows.Automation.ControlType]::ListItem)
     $items = @(Case-Rows $list)
     Reveal-Row $items[$items.Count-1]
     ([Windows.Automation.SelectionItemPattern]$items[$items.Count-1].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
-    Invoke $dialog 'Move up'
-    Invoke $dialog 'Save'
-    Wait-For { [SettingsCapture]::Find($process.Id,'Game Shelf settings') -eq [IntPtr]::Zero } 'Settings did not save.'
+    Invoke $items[$items.Count-1] 'Move up'
+    Save-And-Close $dialog
     $preferences = Get-Content (Join-Path $data 'settings.json') -Raw | ConvertFrom-Json
     if ([Math]::Abs($preferences.shelfItemScale * 100 - $ItemSizePercent) -gt 0.01) { throw 'Shelf item size was not saved.' }
     $expected = @('demo-02','demo-03','demo-04','demo-05','demo-06','demo-08','demo-07')
@@ -250,7 +297,7 @@ try {
     Wait-For { [SettingsCapture]::Find($process.Id,'Game Shelf settings') -ne [IntPtr]::Zero } 'Settings did not open for desktop choice.'
     $modeDialog = [Windows.Automation.AutomationElement]::FromHandle([SettingsCapture]::Find($process.Id,'Game Shelf settings'))
     Set-Checked $modeDialog 'Open on the desktop' $true
-    Invoke $modeDialog 'Save'
+    Save-And-Close $modeDialog
     Wait-For { [SettingsCapture]::Find($process.Id,'Game Shelf - Desktop',$true) -ne [IntPtr]::Zero } 'Desktop attachment failed.'
     $main = [SettingsCapture]::Find($process.Id,'Game Shelf - Desktop controls')
     $menu = Open-TrayMenu
@@ -291,18 +338,15 @@ try {
     $menu = Open-TrayMenu; Click-Menu $menu ('Settings' + [char]0x2026)
     Wait-For { [SettingsCapture]::Find($process.Id,'Game Shelf settings') -ne [IntPtr]::Zero } 'Tray settings did not open.'
     $dialog = [Windows.Automation.AutomationElement]::FromHandle([SettingsCapture]::Find($process.Id,'Game Shelf settings'))
-    Select-Category $dialog 'Library & sources'
+    Select-Games $dialog
     $visibilityList = Element $dialog 'Case order and visibility'
-    $checkboxCondition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty),([Windows.Automation.ControlType]::CheckBox)
     foreach ($row in @(Case-Rows $visibilityList)) {
         Reveal-Row $row
-        $checkbox = $row.FindFirst([Windows.Automation.TreeScope]::Descendants,$checkboxCondition)
-        if ($null -eq $checkbox) { throw 'Realized case row has no visibility checkbox.' }
-        $toggle = [Windows.Automation.TogglePattern]$checkbox.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-        if ($toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) { $toggle.Toggle() }
+        if ($row.Current.Name -match '^(.+), .+$' -and $row.Current.Name -notlike '*Hidden') {
+            Invoke $row ('Hide ' + $Matches[1])
+        }
     }
-    Invoke $dialog 'Save'
-    Wait-For { [SettingsCapture]::Find($process.Id,'Game Shelf settings') -eq [IntPtr]::Zero } 'Empty shelf preferences did not save.'
+    Save-And-Close $dialog
     if ((Case-Ids $main).Count -ne 0) { throw 'Hiding all games left a visible case.' }
     $root = [Windows.Automation.AutomationElement]::FromHandle($main)
     (Element $root 'Shelf menu').SetFocus()

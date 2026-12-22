@@ -320,6 +320,65 @@ try {
         ([System.Windows.Automation.SelectionItemPattern](Settings-Control $nav $Name).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
         Start-Sleep -Milliseconds 200
     }
+    function Reveal-GameRow($Row) {
+        $pattern = $null
+        if ($Row.TryGetCurrentPattern([System.Windows.Automation.VirtualizedItemPattern]::Pattern,[ref]$pattern)) {
+            ([System.Windows.Automation.VirtualizedItemPattern]$pattern).Realize()
+        }
+        $pattern = $null
+        if ($Row.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern,[ref]$pattern)) {
+            ([System.Windows.Automation.ScrollItemPattern]$pattern).ScrollIntoView()
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    function Game-Rows($List) {
+        # The Games list virtualizes rows. The item-container pattern enumerates
+        # logical entries, including those whose controls have not yet been realized.
+        $container = [System.Windows.Automation.ItemContainerPattern]$List.GetCurrentPattern([System.Windows.Automation.ItemContainerPattern]::Pattern)
+        $previous = $null
+        for ($i=0; $i -lt 10000; $i++) {
+            $row = $container.FindItemByProperty($previous,$null,$null)
+            if ($null -eq $row) { return }
+            Write-Output $row
+            $previous = $row
+        }
+        throw 'Game row enumeration exceeded its bound.'
+    }
+    function Find-GameRow($List, [string]$AutomationId) {
+        $rows = @(Game-Rows $List)
+        foreach ($row in $rows) {
+            if ($row.GetCurrentPropertyValue([System.Windows.Automation.AutomationElement]::AutomationIdProperty) -eq $AutomationId) { return $row }
+        }
+        # AutomationId can be empty until a virtualized row is realized.
+        foreach ($row in $rows) {
+            Reveal-GameRow $row
+            if ($row.GetCurrentPropertyValue([System.Windows.Automation.AutomationElement]::AutomationIdProperty) -eq $AutomationId) { return $row }
+        }
+        throw "Game row unavailable: $AutomationId"
+    }
+    function Click-GameVisibility($Dialog, [string]$AutomationId, [string]$ButtonName) {
+        $row = Find-GameRow (Settings-Control $Dialog 'Case order and visibility') $AutomationId
+        Reveal-GameRow $row
+        $button = $null
+        for ($i=0; $i -lt 80; $i++) {
+            $nameCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),$ButtonName
+            $button = $row.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$nameCondition)
+            if ($null -ne $button -and $button.Current.IsEnabled -and !$button.Current.IsOffscreen) { break }
+            if ($i % 10 -eq 9) { Reveal-GameRow $row }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($null -eq $button -or !$button.Current.IsEnabled -or $button.Current.IsOffscreen) {
+            throw "Visibility button unavailable for ${AutomationId}: $ButtonName"
+        }
+        Click-Owned $button
+        $expectedName = if ($ButtonName -like 'Hide *') { 'Show ' + $ButtonName.Substring(5) } else { 'Hide ' + $ButtonName.Substring(5) }
+        for ($i=0; $i -lt 80; $i++) {
+            $nameCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),$expectedName
+            if ($null -ne $row.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$nameCondition)) { return }
+            Start-Sleep -Milliseconds 100
+        }
+        throw "Visibility change did not apply for $AutomationId."
+    }
     if ($CheckLibrary) {
         Open-ShelfMenu | Out-Null
         function Find-NamedControl([string]$Name) {
@@ -375,7 +434,7 @@ try {
         $settingsHandle = [PreviewDesktop]::FindOwnedWindow($process.Id,'Game Shelf settings')
         $settingsDialog = [System.Windows.Automation.AutomationElement]::FromHandle($settingsHandle)
         Settings-Category $settingsDialog 'Artwork'
-        ([System.Windows.Automation.InvokePattern](Settings-Control $settingsDialog ('Edit game artwork'+[char]0x2026)).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
+        ([System.Windows.Automation.InvokePattern](Settings-Control $settingsDialog ('Edit artwork'+[char]0x2026)).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke()
         Start-Sleep -Milliseconds 400
         $dialogHandle = [PreviewDesktop]::FindOwnedWindow($process.Id,'Game artwork')
         if ($dialogHandle -eq [IntPtr]::Zero) { throw 'Artwork picker was not found.' }
@@ -392,9 +451,7 @@ try {
         Save-Capture 'artwork-picker' $dialogBounds $dialogHandle
         $keyCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'SteamGridDB API key'
         if ($null -ne $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$keyCondition)) { throw 'Per-game editor still contains credential entry.' }
-        $face = Settings-Control $dialog 'Artwork face'
-        $face.SetFocus()
-        [PreviewDesktop]::SendKey(35,$false); [PreviewDesktop]::SendKey(35,$true)
+        ([System.Windows.Automation.SelectionItemPattern](Settings-Control $dialog 'Spine').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
         Start-Sleep -Milliseconds 500
         Save-Capture 'artwork-spine' $dialogBounds $dialogHandle
         if ($CheckArtworkUpdates) {
@@ -407,18 +464,35 @@ try {
                 ![string]::Equals((Split-Path $ownedCache -Parent),[IO.Path]::GetTempPath().TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)) {
                 throw 'Artwork update checks may edit only the temporary Capture-Artwork.ps1 fixture.'
             }
-            $face.SetFocus()
-            [PreviewDesktop]::SendKey(36,$false); [PreviewDesktop]::SendKey(36,$true)
+            ([System.Windows.Automation.SelectionItemPattern](Settings-Control $dialog 'Cover').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
             Start-Sleep -Milliseconds 400
-            ([Windows.Automation.TogglePattern](Settings-Control $dialog 'Fit entire image').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)).Toggle()
-            ([Windows.Automation.InvokePattern](Settings-Control $dialog 'Apply fit to saved image').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke()
+            ([Windows.Automation.SelectionItemPattern](Settings-Control $dialog 'Fit').GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+            ([Windows.Automation.InvokePattern](Settings-Control $dialog 'Apply fit').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke()
             $savedFit = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty),'Image fit saved for this face.'
             for ($i=0; $i -lt 50; $i++) {
                 if ($null -ne $dialog.FindFirst([Windows.Automation.TreeScope]::Descendants,$savedFit)) { break }
                 Start-Sleep -Milliseconds 100
             }
             if ($i -eq 50) { throw 'Owned fit edit did not complete.' }
-            ([Windows.Automation.InvokePattern](Settings-Control $dialog 'Reset this face').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke()
+            ([Windows.Automation.InvokePattern](Settings-Control $dialog 'More artwork actions').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke()
+            $resetName = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty),'Reset this face'
+            $owned = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty),([int]$process.Id)
+            $resetMatch = New-Object Windows.Automation.AndCondition $resetName,$owned
+            $resetItem = $null
+            for ($i=0; $i -lt 50; $i++) {
+                $resetItem = $dialog.FindFirst([Windows.Automation.TreeScope]::Descendants,$resetMatch)
+                if ($null -eq $resetItem -or $resetItem.Current.IsOffscreen) {
+                    $roots = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,$owned)
+                    foreach ($ownedRoot in $roots) {
+                        $resetItem = $ownedRoot.FindFirst([Windows.Automation.TreeScope]::Descendants,$resetMatch)
+                        if ($null -ne $resetItem -and !$resetItem.Current.IsOffscreen) { break }
+                    }
+                }
+                if ($null -ne $resetItem -and !$resetItem.Current.IsOffscreen) { break }
+                Start-Sleep -Milliseconds 100
+            }
+            if ($i -eq 50) { throw 'Owned artwork actions menu did not open.' }
+            ([Windows.Automation.InvokePattern]$resetItem.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke()
             $resetDone = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty),'This face was reset. Its placeholder or explicit sample image is shown on the shelf.'
             for ($i=0; $i -lt 50; $i++) {
                 if ($null -ne $dialog.FindFirst([Windows.Automation.TreeScope]::Descendants,$resetDone)) { break }
@@ -664,11 +738,8 @@ try {
         $desktopToggle = [System.Windows.Automation.TogglePattern](Settings-Control $settingsRoot 'Open on the desktop').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
         if ($desktopToggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On) { $desktopToggle.Toggle() }
         Settings-Category $settingsRoot 'Library & sources'
-        $visibleCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),('My Hollow Knight '+[char]0xb7+' STEAM')
-        $checkboxType = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty),([System.Windows.Automation.ControlType]::CheckBox)
-        $checkboxMatch = New-Object System.Windows.Automation.AndCondition $visibleCondition,$checkboxType
-        $checkbox = $settingsRoot.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$checkboxMatch)
-        ([System.Windows.Automation.TogglePattern]$checkbox.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)).Toggle()
+        ([Windows.Automation.SelectionItemPattern](Settings-Control $settingsRoot 'Games').GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+        Click-GameVisibility $settingsRoot 'demo-01' 'Show My Hollow Knight'
         $saveCondition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty),'Save'
         Click-Owned ($settingsRoot.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$saveCondition))
         Start-Sleep -Milliseconds 600

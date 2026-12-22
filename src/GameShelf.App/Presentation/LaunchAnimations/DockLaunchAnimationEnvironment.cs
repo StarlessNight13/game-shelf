@@ -11,6 +11,17 @@ public interface IDockSpotlightDimmer
 }
 
 /// <summary>
+/// Live visual slot metrics supplied by a rendered Liquid Bleed Dock surface
+/// so launch animations adapt their geometry and clipping to the active cover slice
+/// silhouette. All coordinates are in the icon button's local DIP space.
+/// </summary>
+public readonly record struct DockLaunchVisualMetrics(
+    bool IsFloating,
+    double VisualScale,
+    Rect SlotBoundsInButton,
+    Geometry? SilhouetteClipInButton);
+
+/// <summary>
 /// Per-icon stage supplied by the integration worker. Hookup contract (for DockView and the
 /// Settings preview — neither is edited by this foundation):
 /// <code>
@@ -75,6 +86,18 @@ public sealed class DockLaunchAnimationEnvironment
     /// leaves this null and supplies the launched game's real tint instead.
     /// </summary>
     public string? AuroraGameTintHex { get; set; }
+
+    /// <summary>
+    /// Optional live geometry provider describing the rendered Liquid Bleed cover slice
+    /// in button-local DIP coordinates so launch animations adapt across both anchor modes.
+    /// </summary>
+    public Func<DockLaunchVisualMetrics?>? VisualMetricsProvider { get; set; }
+
+    /// <summary>
+    /// Optional callback allowing launch animations to inject a scaled impulse
+    /// into the Liquid Dock surface wave field (strength, upwardBias, widthScale).
+    /// </summary>
+    public Action<double, double, double>? LiquidSurfaceImpulse { get; set; }
 }
 
 /// <summary>Everything an animation definition needs; created by the host per playback.</summary>
@@ -104,6 +127,16 @@ public sealed class DockLaunchAnimationContext
     public DockLaunchAnimationMetadata Metadata { get; }
     public bool IsPreview { get; }
     public double BaseSize => Environment.EffectiveBaseSize;
+
+    /// <summary>Current rendered visual slot/silhouette metrics when supplied by the Dock view.</summary>
+    public DockLaunchVisualMetrics? VisualMetrics => Environment.VisualMetricsProvider?.Invoke();
+
+    /// <summary>Injects a bounded liquid-surface impulse if supported by the active Dock surface.</summary>
+    public void PulseLiquidSurface(double strength, double upwardBias = 1.0, double widthScale = 1.0)
+    {
+        if (double.IsFinite(strength) && strength > 0)
+            Environment.LiquidSurfaceImpulse?.Invoke(strength, upwardBias, widthScale);
+    }
 
     /// <summary>High-contrast-safe effect color: the system highlight color when high contrast is on.</summary>
     public Color EffectColor { get; }
@@ -172,6 +205,8 @@ public abstract class DockLaunchAnimationSessionBase : IDisposable
     protected ScaleTransform Scale { get; }
     protected TranslateTransform Translate { get; }
     public virtual bool IsPhysicsDriven => false;
+    /// <summary>Current Liquid Bleed crest surge displacement in stage DIPs (positive rises upward).</summary>
+    public virtual double CrestLiftDip => 0;
     protected bool IsCompleted => _completed;
 
     /// <summary>Advances a physics (spring) session; return false when settled.</summary>
@@ -262,6 +297,12 @@ public abstract class DockLaunchAnimationSessionBase : IDisposable
     /// <summary>Requests a graceful completion fade when the host learns the launched game window appeared.</summary>
     /// <returns>True when the session owns a bounded fade and will complete asynchronously.</returns>
     public virtual bool BeginCompletion() => false;
+
+    /// <summary>
+    /// Refreshes adaptive overlay geometry (for example slice paths or medallion rings)
+    /// when the Dock resizes, scrolls, hovers, or switches modes mid-animation.
+    /// </summary>
+    public virtual void RefreshVisualMetrics() { }
 
     public virtual void Dispose()
     {

@@ -1,5 +1,7 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -39,6 +41,11 @@ public partial class GameCase : Button
         brush.Freeze();
         return brush;
     }
+    // Inline XAML would parse and seal a new template for every case. Cached per UI thread.
+    [ThreadStatic] private static ControlTemplate? s_template;
+    private static ControlTemplate SharedTemplate => s_template ??= (ControlTemplate)((ResourceDictionary)Application.LoadComponent(
+        new Uri("/GameShelf.App;component/controls/gamecase.xaml", UriKind.Relative)))["GameCaseTemplate"];
+
     public static readonly DependencyProperty ExpansionProperty = DependencyProperty.Register(
         nameof(Expansion), typeof(double), typeof(GameCase),
         new PropertyMetadata(0.0, OnExpansionChanged));
@@ -59,7 +66,18 @@ public partial class GameCase : Button
 
     public GameCase()
     {
-        InitializeComponent();
+        // Local values, so theme and implicit styles cannot change the case.
+        Cursor = Cursors.Hand;
+        Padding = new Thickness(0);
+        BorderThickness = new Thickness(0);
+        VerticalAlignment = VerticalAlignment.Bottom;
+        Background = Brushes.Transparent;
+        FocusVisualStyle = null;
+        Style = null;
+        SetBinding(AutomationProperties.NameProperty, new Binding("Title"));
+        SetBinding(AutomationProperties.AutomationIdProperty, new Binding("Game.Id"));
+        SetBinding(AutomationProperties.HelpTextProperty, new Binding("InvocationHelp"));
+        Template = SharedTemplate;
         Margin = new Thickness(0, 0, ShelfMetrics.Gap, 0);
         Height = ShelfMetrics.CaseHeight;
         UpdateGeometry();

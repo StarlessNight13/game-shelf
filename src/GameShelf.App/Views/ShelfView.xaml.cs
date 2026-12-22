@@ -31,7 +31,7 @@ public partial class ShelfView : UserControl
     private GameCase? _mouseFocusedCase, _actionCase;
     private ContextMenu? _actions;
     private ContextMenuOutsideClick? _outsideClick;
-    private HwndSource? _menuHost;
+    private readonly DesktopMenuForeground _menuForeground = new();
     private readonly DispatcherTimer _pointerCheck;
     private readonly Dictionary<string, CaseLaunchState> _launchStates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DispatcherTimer> _feedbackTimers = new(StringComparer.Ordinal);
@@ -42,12 +42,14 @@ public partial class ShelfView : UserControl
     private ScrollBar? _interactiveScrollbar;
     private readonly HashSet<FrameworkElement> _interactiveVisuals = [];
     private int? _unfilteredVisibleCount;
+    private string? _artworkDirectory;
     private static readonly DependencyPropertyDescriptor ViewportTemplateDescriptor =
         DependencyPropertyDescriptor.FromProperty(Control.TemplateProperty, typeof(ScrollViewer));
 
     public ShelfView()
     {
         InitializeComponent();
+        AmbientLightingInitialize();
         UpdateGeometry();
         SizeChanged += InteractiveVisual_SizeChanged;
         ShelfRow.SizeChanged += InteractiveVisual_SizeChanged;
@@ -74,7 +76,7 @@ public partial class ShelfView : UserControl
         // Reconcile only while a pointer interaction is active; idle shelves do not poll.
         _pointerCheck = new(DispatcherPriority.Input, Dispatcher) { Interval = TimeSpan.FromMilliseconds(50) };
         _pointerCheck.Tick += (_, _) => ReconcilePointer();
-        Unloaded += (_, _) => { _pointerCheck.Stop(); ClearLaunchFeedback(false); if (_actions is not null) _actions.IsOpen = false; DisposeMenuHost(); };
+        Unloaded += (_, _) => { _pointerCheck.Stop(); ClearLaunchFeedback(false); if (_actions is not null) _actions.IsOpen = false; _menuForeground.Dispose(); };
     }
 
     public event EventHandler? ClearFiltersRequested;
@@ -93,6 +95,9 @@ public partial class ShelfView : UserControl
     public bool CanReorderGames { get; set; } = true;
     public bool IsFilterActive { get; set; }
     internal bool IsSuspended { get; private set; }
+    internal bool HasLaunchFeedback => _launchStates.Count > 0;
+    /// <summary>Raised when the last launch feedback on this view is gone.</summary>
+    internal event EventHandler? LaunchFeedbackEnded;
     internal bool IsPointerTracking => _pointerCheck.IsEnabled;
     internal bool IsWatchingOutsideClicks => _outsideClick?.IsActive == true;
     internal event EventHandler? InteractiveBoundsInvalidated;
@@ -175,15 +180,17 @@ public partial class ShelfView : UserControl
     private void ClearLaunchFeedbackFor(string gameId)
     {
         CancelFeedbackTimer(gameId);
-        _launchStates.Remove(gameId);
+        var ended = _launchStates.Remove(gameId) && _launchStates.Count == 0;
         if (_pinnedLaunchId == gameId)
             _pinnedLaunchId = _launchStates.FirstOrDefault(pair => pair.Value == CaseLaunchState.Launching).Key
                 ?? _launchStates.Keys.FirstOrDefault();
         if (_presentations.TryGetValue(gameId, out var item)) item.LaunchState = CaseLaunchState.None;
+        if (ended) LaunchFeedbackEnded?.Invoke(this, EventArgs.Empty);
     }
 
     private void PruneLaunchFeedback(IReadOnlyList<GameEntry> games)
     {
+        var hadFeedback = HasLaunchFeedback;
         var present = games.Select(game => game.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var id in _launchStates.Keys.ToArray())
         {
@@ -194,10 +201,12 @@ public partial class ShelfView : UserControl
         if (_pinnedLaunchId is null || !_launchStates.ContainsKey(_pinnedLaunchId))
             _pinnedLaunchId = _launchStates.FirstOrDefault(pair => pair.Value == CaseLaunchState.Launching).Key
                 ?? _launchStates.Keys.FirstOrDefault();
+        if (hadFeedback && !HasLaunchFeedback) LaunchFeedbackEnded?.Invoke(this, EventArgs.Empty);
     }
 
     private void ClearLaunchFeedback(bool reconcile = true)
     {
+        var hadFeedback = HasLaunchFeedback;
         foreach (var timer in _feedbackTimers.Values) timer.Stop();
         _feedbackTimers.Clear();
         _launchStates.Clear();
@@ -205,6 +214,7 @@ public partial class ShelfView : UserControl
         foreach (var item in _presentations.Values) item.LaunchState = CaseLaunchState.None;
         _lastPointer = null;
         if (reconcile) ReconcilePointer();
+        if (hadFeedback) LaunchFeedbackEnded?.Invoke(this, EventArgs.Empty);
     }
 
     private static void ItemScale_Changed(DependencyObject sender, DependencyPropertyChangedEventArgs e)
@@ -252,13 +262,14 @@ public partial class ShelfView : UserControl
     {
         if (IsSuspended == suspended) return;
         IsSuspended = suspended;
+        if (suspended) SuspendAmbientLighting(); else SyncAmbientLighting();
         InvalidateInteractiveBounds();
         IsHitTestVisible = !suspended;
         if (!suspended) { Menu?.SetSuspended(false); return; }
         ClearLaunchFeedback(false);
         _pointerCheck.Stop();
         if (_actions is not null) _actions.IsOpen = false;
-        DisposeMenuHost();
+        _menuForeground.Dispose();
         if (IsMouseCaptureWithin) Mouse.Capture(null);
         if (IsKeyboardFocusWithin) Keyboard.ClearFocus();
         _activeCase = _focusedCase = _mouseFocusedCase = _actionCase = null;
@@ -393,6 +404,45 @@ public partial class ShelfView : UserControl
         return null;
     }
 
+    /// <summary>
+    /// <see cref="SetGames"/>, except that a view already showing exactly these games keeps its cases, with
+    /// their focus, hover, popup and launch feedback, and only re-syncs artwork.
+    /// </summary>
+    internal void ShowGames(IReadOnlyList<GameEntry> games, string? artworkDirectory,
+        IReadOnlyDictionary<string, CachedGameArtwork>? cachedArtwork, bool force = false)
+    {
+        if (force || Cases.ItemsSource is not GameCasePresentation[] shown || _artworkDirectory != artworkDirectory
+            || !shown.Select(item => item.Game).SequenceEqual(games))
+        {
+            SetGames(games, artworkDirectory, cachedArtwork);
+            return;
+        }
+        PruneLaunchFeedback(games);
+        foreach (var item in shown) item.UpdateArtwork(cachedArtwork?.GetValueOrDefault(item.Game.Id));
+        ResyncAmbientLightingArtwork();
+    }
+
+    /// <summary>Raised when an action menu closes.</summary>
+    internal event EventHandler? ActionsClosed;
+    /// <summary>Stands in for a real popup, which background checks must not open.</summary>
+    internal bool? ActionsOpenForTesting { get; set; }
+    internal bool IsActionsOpen => ActionsOpenForTesting ?? _actions?.IsOpen == true;
+    private void OnActionsClosed() => ActionsClosed?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>Drops the cases and their images; the next <see cref="ShowGames"/> builds them again.</summary>
+    internal void ReleaseGames()
+    {
+        InvalidateInteractiveVisuals();
+        ClearLaunchFeedback(false);
+        if (_actions is not null) _actions.IsOpen = false;
+        _pointerCheck.Stop();
+        _activeCase = _focusedCase = _mouseFocusedCase = _actionCase = null;
+        ClearAmbientLight(animate: false);
+        _lastPointer = null;
+        Cases.ItemsSource = null;
+        _presentations.Clear();
+    }
+
     public void SetGames(IReadOnlyList<GameEntry> games, string? artworkDirectory = null,
         IReadOnlyDictionary<string, CachedGameArtwork>? cachedArtwork = null)
     {
@@ -405,6 +455,7 @@ public partial class ShelfView : UserControl
         Activate(null);
         _focusedCase = null;
         _mouseFocusedCase = null;
+        _artworkDirectory = artworkDirectory;
         Cases.ItemsSource = games.Select(game => new GameCasePresentation(game, artworkDirectory,
             cachedArtwork?.GetValueOrDefault(game.Id))
         { LaunchState = _launchStates.GetValueOrDefault(game.Id, CaseLaunchState.None) }).ToArray();
@@ -419,6 +470,7 @@ public partial class ShelfView : UserControl
         Dispatcher.VerifyAccess();
         foreach (var (id, artwork) in changes)
             if (_presentations.TryGetValue(id, out var item)) item.UpdateArtwork(artwork);
+        ResyncAmbientLightingArtwork();
     }
 
     private void Shelf_PreviewMouseMove(object sender, MouseEventArgs e)
@@ -578,6 +630,7 @@ public partial class ShelfView : UserControl
         _activeCase?.SetExpanded(false);
         _activeCase = gameCase;
         _activeCase?.SetExpanded(true);
+        SyncAmbientLighting();
     }
 
     private void Case_Click(object sender, RoutedEventArgs e)
@@ -629,7 +682,8 @@ public partial class ShelfView : UserControl
         menu.Closed += (_, _) =>
         {
             if (ReferenceEquals(gameCase.ContextMenu, menu)) gameCase.ContextMenu = null;
-            ReleaseDesktopMenuForeground(menuHost, deferDispose: true);
+            _menuForeground.Release(menuHost, deferDispose: true);
+            OnActionsClosed();
             if (!ReferenceEquals(_actions, menu)) return;
             _outsideClick?.Dispose();
             _outsideClick = null;
@@ -640,12 +694,12 @@ public partial class ShelfView : UserControl
             _pointerCheck.Start();
             ReconcilePointer();
         };
-        menuHost = PrepareDesktopMenuForeground(gameCase);
+        menuHost = _menuForeground.Open(this, gameCase);
         if (menuHost?.RootVisual is UIElement anchor) menu.PlacementTarget = anchor;
         _actions = menu;
         gameCase.ContextMenu = menu;
         menu.IsOpen = true;
-        if (!menu.IsOpen) ReleaseDesktopMenuForeground(menuHost, deferDispose: false);
+        if (!menu.IsOpen) _menuForeground.Release(menuHost, deferDispose: false);
         _pointerCheck.Stop(); // Popup lifetime, rather than polling, pins its owner.
 
         void Request(GameAction action) => GameActionRequested?.Invoke(this, new(game, action));
@@ -655,57 +709,6 @@ public partial class ShelfView : UserControl
             item.Click += (_, _) => invoke();
             menu.Items.Add(item);
         }
-    }
-
-    private HwndSource? PrepareDesktopMenuForeground(GameCase gameCase)
-    {
-        DisposeMenuHost();
-        if (PresentationSource.FromVisual(this) is not HwndSource shelfSource
-            || (DesktopNative.GetStyle(shelfSource.Handle) & DesktopNative.WsChild) == 0)
-            return null;
-
-        // Anchor the popup to our own top-level input queue instead of Explorer’s child.
-        var origin = gameCase.PointToScreen(new Point());
-        var host = new HwndSource(new HwndSourceParameters("Game Shelf menu host")
-        {
-            WindowStyle = unchecked((int)DesktopNative.WsPopup) | 0x10000000, // WS_VISIBLE
-            ExtendedWindowStyle = DesktopNative.WsExToolWindow,
-            Width = 1, Height = 1, PositionX = (int)origin.X, PositionY = (int)origin.Y,
-            UsesPerPixelOpacity = true
-        });
-        host.RootVisual = new Border();
-        _menuHost = host;
-        DesktopNative.SetForegroundWindow(host.Handle);
-        return host;
-    }
-
-    private void ReleaseDesktopMenuForeground(HwndSource? host, bool deferDispose)
-    {
-        if (host is null) return;
-        if (!host.IsDisposed) DesktopNative.PostMessage(host.Handle, 0, 0, 0);
-        if (!deferDispose)
-        {
-            if (ReferenceEquals(_menuHost, host)) _menuHost = null;
-            if (!host.IsDisposed) host.Dispose();
-            return;
-        }
-
-        // Wait until MenuItem's InvokeClickAfterRender (Input priority) runs before destroying
-        // the foreground owner, so opened dialogs inherit foreground rights.
-        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
-        {
-            if (ReferenceEquals(_menuHost, host)) _menuHost = null;
-            if (!host.IsDisposed) host.Dispose();
-        });
-    }
-
-    private void DisposeMenuHost()
-    {
-        var host = _menuHost;
-        _menuHost = null;
-        if (host is null || host.IsDisposed) return;
-        DesktopNative.PostMessage(host.Handle, 0, 0, 0);
-        host.Dispose();
     }
 
     private static GameCase? FindCase(DependencyObject? element)

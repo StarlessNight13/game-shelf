@@ -529,6 +529,8 @@ public interface IDockVisibilityAnimationDefinition
     string Description { get; }
     /// <summary>Nominal appearance duration at 100% speed.</summary>
     TimeSpan NominalDuration { get; }
+    /// <summary>Nominal disappearance duration at 100% speed.</summary>
+    TimeSpan NominalDisappearDuration { get; }
     /// <summary>True when the effect varies per icon (stagger/delay/individual motion).</summary>
     bool UsesStagger { get; }
     /// <summary>True when the effect drives tray-only scale, opacity, clip or soft effect.</summary>

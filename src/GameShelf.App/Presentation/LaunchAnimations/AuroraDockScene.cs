@@ -64,6 +64,7 @@ public sealed class DockAuroraScene : IDockAuroraScene
     private TimeSpan _activeFade;
     private bool _fading;
     private bool _active;
+    private bool _transitionSettled;
     private bool _disposed;
 
     private sealed class MeltedIcon
@@ -102,6 +103,12 @@ public sealed class DockAuroraScene : IDockAuroraScene
     /// <summary>Raised when the scene becomes active/inactive so hosts can suppress/restore input.</summary>
     internal event Action<bool>? ActiveStateChanged;
 
+    /// <summary>True once the Dock has finished dissolving and nothing changes until the restore.</summary>
+    internal bool IsHolding => _active && !_fading && _transitionSettled;
+
+    /// <summary>Raised when melted icons/scene are put back (restore fade start or immediate restore).</summary>
+    internal event Action? VisualsRestoring;
+
     internal IReadOnlyList<DockLaunchRgba>? LastPaletteForTesting { get; private set; }
     internal string? LastGameTintHexForTesting { get; private set; }
     internal double? LastNonSelectedMeltScaleXForTesting { get; private set; }
@@ -111,6 +118,7 @@ public sealed class DockAuroraScene : IDockAuroraScene
     {
         if (_active == active) return;
         _active = active;
+        _transitionSettled = false;
         // The dock is visually dissolved while Aurora runs, so it must not receive input
         // either. Restoring the captured value preserves suspension/preview semantics
         // (a suspended DockView or the always-invisible preview scene stays invisible).
@@ -147,6 +155,9 @@ public sealed class DockAuroraScene : IDockAuroraScene
         TransitionStartCount++;
         ApplySceneTransform();
         StartTransition(request, effective);
+        // The margin covers the clocks starting on the next composed frame.
+        Schedule(request.TransitionDelay + request.TransitionDuration + TimeSpan.FromMilliseconds(150),
+            () => _transitionSettled = _active && !_fading);
         StartAmbient(request, effective);
         return handle;
     }
@@ -346,6 +357,7 @@ public sealed class DockAuroraScene : IDockAuroraScene
             _fadingAmbient = ambient;
             ambient.CompleteFade(fade, () => { });
         }
+        VisualsRestoring?.Invoke();
         _fadeTimer?.Stop();
         _fadeTimer = new DispatcherTimer(DispatcherPriority.Normal, _scene.Dispatcher)
         {
@@ -377,6 +389,7 @@ public sealed class DockAuroraScene : IDockAuroraScene
         var fadingAmbient = _fadingAmbient;
         _fadingAmbient = null;
         fadingAmbient?.Dispose();
+        VisualsRestoring?.Invoke();
         var callbacks = _handles.Select(handle => handle.CompletionCallback).Where(callback => callback is not null).ToArray();
         _handles.Clear();
         foreach (var callback in callbacks) callback!.Invoke();
@@ -406,6 +419,7 @@ public sealed class DockAuroraScene : IDockAuroraScene
             _ambient = null;
             ambient?.Cancel();
             ambient?.Dispose();
+            VisualsRestoring?.Invoke();
             return;
         }
         if (!_fading && _handles.All(other => other.IsCompletionRequested))
@@ -443,6 +457,7 @@ public sealed class DockAuroraScene : IDockAuroraScene
         _fadeTimer = null;
         StopScheduledTimers();
         _fading = false;
+        var wasActive = _active;
         SetSceneActive(false);
         _fadingAmbient?.Dispose();
         _fadingAmbient = null;
@@ -454,6 +469,7 @@ public sealed class DockAuroraScene : IDockAuroraScene
         _ambient = null;
         ambient?.Cancel();
         ambient?.Dispose();
+        if (wasActive) VisualsRestoring?.Invoke();
     }
 
     public void Dispose()

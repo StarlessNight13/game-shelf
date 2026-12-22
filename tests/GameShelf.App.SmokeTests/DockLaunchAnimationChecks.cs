@@ -41,6 +41,7 @@ internal static class DockLaunchAnimationChecks
         Require(ids.All(id => dock.RealizedGameIds.Contains(id)), "Launch-animation fixture must realize every icon.");
 
         CheckKindStyleMatrix(dock, ids);
+        CheckAnchorModesAdaptation(dock, ids);
         CheckFiniteClockObservation(dock, ids[0]);
         CheckRapidReplacement(dock, ids);
         CheckTerminalStates(dock, ids);
@@ -55,6 +56,7 @@ internal static class DockLaunchAnimationChecks
         CheckAuroraStrandedRequested(dock, ids);
         CheckAuroraSuspensionAndUnloadCleanup(dock, ids);
         CheckStartStopSanity(dock, ids[0]);
+        CheckAuroraHoldReleasesFrameLoop(dock, ids);
 
         InvokeDockLifecycle(dock, "DockView_Unloaded");
         dock.SetGames([]);
@@ -71,6 +73,7 @@ internal static class DockLaunchAnimationChecks
         {
             dock.TrayStyle = style;
             dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = kind };
+            dock.SettleLiquidForTesting();
             Layout(dock);
             var baseline = Capture(dock, ids);
             var button = IconFor(dock, ids[0]);
@@ -105,17 +108,139 @@ internal static class DockLaunchAnimationChecks
         }
     }
 
+    private static void CheckAnchorModesAdaptation(DockView dock, string[] ids)
+    {
+        var previousAnchor = dock.AnchorMode;
+        try
+        {
+            foreach (var anchor in new[] { DockAnchorMode.EdgeConnected, DockAnchorMode.Floating })
+            {
+                dock.AnchorMode = anchor;
+                Layout(dock);
+                var stage = $"{anchor}";
+                var restTopY = dock.CurrentRenderSnapshot!.Contour.TopContour.Min(p => p.Y);
+                var restSize = dock.PreferredWindowSize;
+                var restBounds = dock.GetInteractiveBounds().FirstOrDefault();
+
+                // Liquid Surge (SpringBounce) lifts the crest above resting contour without shrinking artwork or altering layout bounds.
+                dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.SpringBounce };
+                dock.ShowLaunchFeedback(ids[1], CaseLaunchState.Launching);
+                Layout(dock);
+                var surgeSnap = dock.CurrentRenderSnapshot
+                    ?? throw new InvalidOperationException($"{stage}: missing snapshot during SpringBounce.");
+                var surgeMinTopY = surgeSnap.Contour.TopContour.Min(p => p.Y);
+                Require(surgeMinTopY < restTopY - 1.0,
+                    $"{stage}: SpringBounce must surge the Liquid Bleed crest upward (rest={restTopY:F2}, surge={surgeMinTopY:F2}).");
+                Require(surgeSnap.Items.All(item => item.Effect.ScaleX >= 1.0 - 1e-6 && item.Effect.ScaleY >= 1.0 - 1e-6),
+                    $"{stage}: SpringBounce must never shrink artwork below 1.0.");
+                Require(dock.PreferredWindowSize == restSize && dock.GetInteractiveBounds().FirstOrDefault() == restBounds,
+                    $"{stage}: SpringBounce contour surge must not shift preferred size or activation bounds.");
+                dock.ShowLaunchFeedback(ids[1], CaseLaunchState.None);
+                Layout(dock);
+
+                // Liquid Ripple renders 2 live-clipped shockwave Grid containers (zero unclipped Ellipse) and never shrinks artwork.
+                dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.Ripple };
+                dock.ShowLaunchFeedback(ids[1], CaseLaunchState.Launching);
+                Layout(dock);
+                var (_, rippleBack, rippleFront) = Parts(IconFor(dock, ids[1]));
+                Require(rippleBack.Children.Count == 2 && rippleFront.Children.Count == 0
+                        && !Descendants<System.Windows.Shapes.Ellipse>(rippleBack).Any(),
+                    $"{stage}: Ripple must use 2 live-clipped Grid shockwave containers with zero legacy Ellipse rings.");
+                var rippleGrid0 = rippleBack.Children[0] as Grid
+                    ?? throw new InvalidOperationException($"{stage}: Ripple child 0 must be a Grid.");
+                var rippleGrid1 = rippleBack.Children[1] as Grid
+                    ?? throw new InvalidOperationException($"{stage}: Ripple child 1 must be a Grid.");
+                Require(rippleGrid0.Clip is not null && rippleGrid1.Clip is not null,
+                    $"{stage}: Ripple Grid containers must be clipped to the cover silhouette.");
+                var rippleClipBefore = rippleGrid0.Clip;
+                dock.LaunchAnimationHost.RefreshVisualMetrics();
+                Require(rippleGrid0.Clip is not null && !ReferenceEquals(rippleGrid0.Clip, rippleClipBefore)
+                        && rippleGrid1.Clip is not null,
+                    $"{stage}: Ripple RefreshVisualMetrics must refresh live silhouette clips.");
+                Require(dock.CurrentRenderSnapshot!.Items.All(item => item.Effect.ScaleX >= 1.0 - 1e-6 && item.Effect.ScaleY >= 1.0 - 1e-6),
+                    $"{stage}: Ripple must never shrink artwork below 1.0.");
+                dock.ShowLaunchFeedback(ids[1], CaseLaunchState.None);
+
+                // EnergyCharge uses a live-clipped Grid containing outer glow + bright inner core Paths.
+                dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.EnergyCharge };
+                dock.ShowLaunchFeedback(ids[1], CaseLaunchState.Launching);
+                Layout(dock);
+                var (_, _, energyFront) = Parts(IconFor(dock, ids[1]));
+                Require(energyFront.Children.Count == 1,
+                    $"{stage}: EnergyCharge overlay must contain exactly 1 container.");
+                var energyGrid = energyFront.Children[0] as Grid
+                    ?? throw new InvalidOperationException($"{stage}: EnergyCharge overlay must use a live-clipped Grid.");
+                Require(energyGrid.Clip is not null && energyGrid.Children.Count == 2
+                        && energyGrid.Children[1] is System.Windows.Shapes.Path,
+                    $"{stage}: EnergyCharge Grid must hold outer glow and bright core Paths with a live clip.");
+                var energyOuter = energyGrid.Children[0] as System.Windows.Shapes.Path
+                    ?? throw new InvalidOperationException($"{stage}: EnergyCharge child 0 must be the outer glow Path.");
+                var energyDataBefore = energyOuter.Data;
+                dock.LaunchAnimationHost.RefreshVisualMetrics();
+                Require(energyOuter.Data is not null && !ReferenceEquals(energyOuter.Data, energyDataBefore),
+                    $"{stage}: EnergyCharge RefreshVisualMetrics must refresh live silhouette geometry.");
+                dock.ShowLaunchFeedback(ids[1], CaseLaunchState.None);
+
+                // Spotlight uses a live-clipped Grid container with sheen + dual perimeter Paths, elevates crest, and dims neighbors.
+                dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.Spotlight };
+                dock.ShowLaunchFeedback(ids[1], CaseLaunchState.Launching);
+                Layout(dock);
+                var (_, spotBack, _) = Parts(IconFor(dock, ids[1]));
+                Require(spotBack.Children.Count == 1,
+                    $"{stage}: Spotlight overlay must contain exactly 1 container.");
+                var spotGrid = spotBack.Children[0] as Grid
+                    ?? throw new InvalidOperationException($"{stage}: Spotlight overlay must use a live-clipped Grid.");
+                Require(spotGrid.Clip is not null && spotGrid.Children.Count == 3
+                        && spotGrid.Children[2] is System.Windows.Shapes.Path,
+                    $"{stage}: Spotlight Grid must hold sheen and dual perimeter Paths with a live clip.");
+                var spotOuter = spotGrid.Children[1] as System.Windows.Shapes.Path
+                    ?? throw new InvalidOperationException($"{stage}: Spotlight child 1 must be the outer perimeter Path.");
+                var spotSnap = dock.CurrentRenderSnapshot
+                    ?? throw new InvalidOperationException($"{stage}: missing snapshot during Spotlight.");
+                Require(spotSnap.Items.Where(item => item.Id != ids[1]).All(item => item.Effect.DimFactor < 0.9),
+                    $"{stage}: Spotlight must dim non-launched items via RenderSnapshot.Effect.DimFactor.");
+                Require(spotSnap.Contour.TopContour.Min(p => p.Y) < restTopY - 0.5,
+                    $"{stage}: Spotlight must elevate the launched cover's liquid crest.");
+                var spotDataBefore = spotOuter.Data;
+                dock.LaunchAnimationHost.RefreshVisualMetrics();
+                Require(spotOuter.Data is not null && !ReferenceEquals(spotOuter.Data, spotDataBefore),
+                    $"{stage}: Spotlight RefreshVisualMetrics must refresh live silhouette geometry.");
+                dock.ShowLaunchFeedback(ids[1], CaseLaunchState.None);
+
+                // Shimmer clips to a live-refreshed static silhouette container without transforming the clip directly.
+                dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.Shimmer };
+                dock.ShowLaunchFeedback(ids[1], CaseLaunchState.Launching);
+                Layout(dock);
+                var (_, _, shimmerFront) = Parts(IconFor(dock, ids[1]));
+                Require(shimmerFront.Children.Count == 1,
+                    $"{stage}: Shimmer overlay must contain exactly 1 container.");
+                var shimmerGrid = shimmerFront.Children[0] as Grid
+                    ?? throw new InvalidOperationException($"{stage}: Shimmer must use a static clipped Grid container.");
+                Require(shimmerGrid.Clip is not null,
+                    $"{stage}: Shimmer Grid container must carry a live silhouette clip.");
+                var shimmerClipBefore = shimmerGrid.Clip;
+                dock.LaunchAnimationHost.RefreshVisualMetrics();
+                Require(shimmerGrid.Clip is not null && !ReferenceEquals(shimmerGrid.Clip, shimmerClipBefore),
+                    $"{stage}: Shimmer RefreshVisualMetrics must refresh its live silhouette clip.");
+                dock.ShowLaunchFeedback(ids[1], CaseLaunchState.None);
+
+                AssertClean(dock, ids, $"{stage} anchor adaptation");
+            }
+        }
+        finally
+        {
+            dock.AnchorMode = previousAnchor;
+            Layout(dock);
+        }
+    }
+
     private static (int Back, int Front) ExpectedOverlays(DockLaunchAnimationKind kind) => kind switch
     {
         DockLaunchAnimationKind.Ripple => (2, 0),
-        DockLaunchAnimationKind.LiftAndGlow => (1, 0),
         DockLaunchAnimationKind.EnergyCharge => (0, 1),
-        DockLaunchAnimationKind.Ignition => (0, 6),
         DockLaunchAnimationKind.Spotlight => (1, 0),
-        DockLaunchAnimationKind.GhostTrail => (3, 0),
-        DockLaunchAnimationKind.ProgressOrbit => (1, 1),
         DockLaunchAnimationKind.Shimmer => (0, 1),
-        _ => (0, 0), // SpringBounce/Pulse/ElasticPop animate the content transform only; None is a no-op.
+        _ => (0, 0), // SpringBounce drives the liquid crest/content transform; None is a no-op; Aurora is scene-level.
     };
 
     // Finite storyboard clocks advance only while the host renders; a detached tree may
@@ -123,9 +248,9 @@ internal static class DockLaunchAnimationChecks
     private static void CheckFiniteClockObservation(DockView dock, string id)
     {
         dock.LaunchAnimation = new DockLaunchAnimationSpec
-            { Kind = DockLaunchAnimationKind.Pulse, Speed = UserSettings.MaximumDockLaunchAnimationSpeed };
+            { Kind = DockLaunchAnimationKind.SpringBounce, Speed = UserSettings.MaximumDockLaunchAnimationSpeed };
         dock.ShowLaunchFeedback(id, CaseLaunchState.Launching);
-        Require(dock.LaunchAnimationHost.IsActive(id), "Pulse fixture must start before the clock observation.");
+        Require(dock.LaunchAnimationHost.IsActive(id), "Liquid Surge fixture must start before the clock observation.");
         var frame = new DispatcherFrame();
         var timer = new DispatcherTimer(DispatcherPriority.Background, dock.Dispatcher)
             { Interval = TimeSpan.FromMilliseconds(1500) };
@@ -135,10 +260,10 @@ internal static class DockLaunchAnimationChecks
         timer.Stop();
         var completedNaturally = !dock.LaunchAnimationHost.IsActive(id);
         Console.WriteLine(completedNaturally
-            ? "OBSERVE: finite Pulse animation completed and cleaned up detached during a bounded dispatcher pump."
-            : "OBSERVE: finite Pulse animation did not complete detached (no rendering pass); cleanup verified via cancel instead.");
+            ? "OBSERVE: finite Liquid Surge animation completed and cleaned up detached during a bounded dispatcher pump."
+            : "OBSERVE: finite Liquid Surge animation did not complete detached (no rendering pass); cleanup verified via cancel instead.");
         dock.ShowLaunchFeedback(id, CaseLaunchState.None);
-        AssertClean(dock, [id], "Pulse after clock observation");
+        AssertClean(dock, [id], "Liquid Surge after clock observation");
     }
 
     // ---- 2. Rapid re-launch / kind replacement on one key, overlapping launches. ----
@@ -146,11 +271,11 @@ internal static class DockLaunchAnimationChecks
     private static void CheckRapidReplacement(DockView dock, string[] ids)
     {
         var host = dock.LaunchAnimationHost;
-        dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.Pulse };
+        dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.SpringBounce };
         dock.ShowLaunchFeedback(ids[0], CaseLaunchState.Launching);
         dock.ShowLaunchFeedback(ids[0], CaseLaunchState.Launching); // Immediate same-key re-launch: no restart, no leak.
-        Require(host.ActiveCount == 1 && host.ActiveKind(ids[0]) == DockLaunchAnimationKind.Pulse,
-            "Immediate same-key re-launch must keep a single Pulse session.");
+        Require(host.ActiveCount == 1 && host.ActiveKind(ids[0]) == DockLaunchAnimationKind.SpringBounce,
+            "Immediate same-key re-launch must keep a single Liquid Surge session.");
 
         // Direct host Play replaces the running kind on the same key and disposes the old session.
         Require(host.Play(ids[0], new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.Ripple }, CaseLaunchState.Launching),
@@ -184,7 +309,7 @@ internal static class DockLaunchAnimationChecks
             CaseLaunchState.Suppressed, CaseLaunchState.Requested
         };
         // Loading-dependent kinds stop immediately on every terminal state, per game only.
-        foreach (var kind in new[] { DockLaunchAnimationKind.EnergyCharge, DockLaunchAnimationKind.ProgressOrbit })
+        foreach (var kind in new[] { DockLaunchAnimationKind.EnergyCharge })
         foreach (var terminal in terminals)
         {
             dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = kind };
@@ -204,13 +329,13 @@ internal static class DockLaunchAnimationChecks
 
         // Finite kinds may settle or already be cleaned after a terminal state; either way
         // no loading kind may linger, and None must restore the clean state.
-        dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.Pulse };
+        dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.SpringBounce };
         dock.ShowLaunchFeedback(ids[0], CaseLaunchState.Launching);
         dock.ShowLaunchFeedback(ids[0], CaseLaunchState.Failed);
-        Require(!host.IsActive(ids[0]) || host.ActiveKind(ids[0]) == DockLaunchAnimationKind.Pulse,
+        Require(!host.IsActive(ids[0]) || host.ActiveKind(ids[0]) == DockLaunchAnimationKind.SpringBounce,
             "A finite kind after a terminal state must be the same kind settling or fully cleaned.");
         dock.ShowLaunchFeedback(ids[0], CaseLaunchState.None);
-        AssertClean(dock, [ids[0]], "Pulse after Failed + None");
+        AssertClean(dock, [ids[0]], "Liquid Surge after Failed + None");
 
         // Reduced motion: suppresses playback but feedback state is still recorded, and
         // turning it back off resumes only games still recorded as Launching.
@@ -274,11 +399,11 @@ internal static class DockLaunchAnimationChecks
     {
         var host = dock.LaunchAnimationHost;
         dock.TrayStyle = DockStyle.Separate;
-        dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.ProgressOrbit };
+        dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.EnergyCharge };
         Layout(dock);
         var separateSize = dock.PreferredWindowSize;
         dock.ShowLaunchFeedback(ids[0], CaseLaunchState.Launching);
-        Require(host.ActiveKind(ids[0]) == DockLaunchAnimationKind.ProgressOrbit, "Style-toggle fixture must start ProgressOrbit.");
+        Require(host.ActiveKind(ids[0]) == DockLaunchAnimationKind.EnergyCharge, "Style-toggle fixture must start EnergyCharge.");
 
         Size? connectedSize = null;
         for (var i = 0; i < 3; i++)
@@ -286,13 +411,13 @@ internal static class DockLaunchAnimationChecks
             dock.TrayStyle = DockStyle.Connected;
             Layout(dock);
             connectedSize ??= dock.PreferredWindowSize;
-            Require(host.ActiveKind(ids[0]) == DockLaunchAnimationKind.ProgressOrbit
+            Require(host.ActiveKind(ids[0]) == DockLaunchAnimationKind.EnergyCharge
                     && dock.RenderedFaces.Count == ids.Length
                     && dock.PreferredWindowSize == connectedSize.Value,
                 "Rapid Connected toggles during animation must keep the session and stable style geometry.");
             dock.TrayStyle = DockStyle.Separate;
             Layout(dock);
-            Require(host.ActiveKind(ids[0]) == DockLaunchAnimationKind.ProgressOrbit
+            Require(host.ActiveKind(ids[0]) == DockLaunchAnimationKind.EnergyCharge
                     && dock.RenderedFaces.Count == ids.Length
                     && dock.PreferredWindowSize == separateSize,
                 "Rapid Separate toggles during animation must keep the session and stable style geometry.");
@@ -406,6 +531,7 @@ internal static class DockLaunchAnimationChecks
                 AuroraBrightness = 1.2, AuroraGlowHeight = 96,
                 AuroraMorphIntensity = 1.3, Speed = 1.25
             };
+            dock.SettleLiquidForTesting();
             Layout(dock);
             var baseline = Capture(dock, ids);
             dock.ShowLaunchFeedback(ids[0], CaseLaunchState.Launching);
@@ -501,13 +627,96 @@ internal static class DockLaunchAnimationChecks
                 "Shared Aurora fade completion must clear every waiting game and session.");
             AssertClean(dock, ids, "after overlapping Aurora completion");
             dock.AuroraPresenter = null;
-            dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.Pulse };
+            dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.SpringBounce };
         }
         finally
         {
             DockAuroraScene.LiquidMorphCapabilityOverrideForTesting = previousOverride;
             dock.AuroraPresenter = null;
-            dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.Pulse };
+            dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.SpringBounce };
+        }
+    }
+
+    // The launch wait after the Aurora transition draws nothing, so it must not hold the frame loop.
+    private static void CheckAuroraHoldReleasesFrameLoop(DockView dock, string[] ids)
+    {
+        var host = dock.LaunchAnimationHost;
+        var scene = dock.AuroraScene;
+
+        void Frame()
+        {
+            Thread.Sleep(2);
+            typeof(DockView).GetMethod("CompositionTarget_Rendering", PrivateInstance)!
+                .Invoke(dock, [dock, EventArgs.Empty]);
+        }
+
+        // Frames advance the simulation by real time, so surface ripples take many of them.
+        void FramesUntilReleased(string message)
+        {
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
+            while (dock.IsFrameLoopActive && DateTime.UtcNow < deadline) Frame();
+            Require(!dock.IsFrameLoopActive && dock.LiquidSimulation.IsSettled, message);
+        }
+
+        void Hold()
+        {
+            dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.AuroraDissolve, Speed = 2 };
+            dock.ShowLaunchFeedback(ids[0], CaseLaunchState.Launching);
+            Require(dock.IsFrameSubscribed && !scene.IsHolding, "The Aurora transition must keep frames running.");
+            var step = typeof(DockLaunchAnimationHost).GetMethod("OnRendering", PrivateInstance)!;
+            for (var i = 0; i < 400; i++) step.Invoke(host, [null, EventArgs.Empty]);
+            var wait = new DispatcherFrame();
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+            var poll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
+            poll.Tick += (_, _) => { if (scene.IsHolding || DateTime.UtcNow > deadline) wait.Continue = false; };
+            poll.Start();
+            Dispatcher.PushFrame(wait);
+            poll.Stop();
+            Require(scene.IsHolding, "The Aurora transition must settle into a hold.");
+            FramesUntilReleased("A held Aurora launch must release the frame loop.");
+            Require(scene.IsHolding && host.IsActive(ids[0]) && dock.IsAuroraInputBlocked,
+                "The frame loop must be released while the Aurora launch is still waiting.");
+        }
+
+        try
+        {
+            SetPrivateField(dock, "_loaded", true); // Allow the frame loop on the detached fixture.
+            dock.ApplyLaunchReducedMotion(false);
+            dock.SettleLiquidForTesting();
+
+            Hold();
+            Require(dock.CompleteAuroraLaunch(ids[0]) && dock.IsFrameSubscribed,
+                "The restore fade must restart frames.");
+            scene.ForceFinishFadeForTesting();
+            FramesUntilReleased("A finished Aurora launch must end frame-free.");
+            Require(host.ActiveCount == 0, "A finished Aurora launch must leave no session.");
+
+            Hold();
+            dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.SpringBounce };
+            dock.ShowLaunchFeedback(ids[1], CaseLaunchState.Launching);
+            Require(dock.IsFrameSubscribed, "Another launch during an Aurora hold must restart frames.");
+            // Settle its surface ripple so only the running session can be keeping the loop.
+            dock.SettleLiquidForTesting();
+            Frame();
+            Require(dock.LiquidSimulation.IsSettled && host.IsActive(ids[1]) && dock.IsFrameSubscribed,
+                "A non-Aurora launch must keep frames during an Aurora hold.");
+            dock.ShowLaunchFeedback(ids[1], CaseLaunchState.None);
+            FramesUntilReleased("The hold must release frames again once the other launch ends.");
+            Require(scene.IsHolding && host.IsActive(ids[0]), "The Aurora launch must still be holding.");
+            dock.ShowLaunchFeedback(ids[0], CaseLaunchState.Failed);
+            Require(!dock.IsAuroraInputBlocked && dock.IsFrameSubscribed,
+                "An immediate restore must request a frame.");
+            FramesUntilReleased("The restored Dock must end frame-free.");
+            dock.ShowLaunchFeedback(ids[0], CaseLaunchState.None);
+            AssertClean(dock, ids, "after Aurora hold frame checks");
+        }
+        finally
+        {
+            dock.ShowLaunchFeedback(ids[0], CaseLaunchState.None);
+            dock.ShowLaunchFeedback(ids[1], CaseLaunchState.None);
+            SetPrivateField(dock, "_loaded", false);
+            typeof(DockView).GetMethod("StopLiquidFrames", PrivateInstance)!.Invoke(dock, []);
+            dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.SpringBounce };
         }
     }
 
@@ -613,7 +822,7 @@ internal static class DockLaunchAnimationChecks
         {
             DockAuroraScene.LiquidMorphCapabilityOverrideForTesting = previousOverride;
             dock.AuroraPresenter = null;
-            dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.Pulse };
+            dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.SpringBounce };
         }
     }
 
@@ -675,7 +884,7 @@ internal static class DockLaunchAnimationChecks
         {
             DockAuroraScene.LiquidMorphCapabilityOverrideForTesting = previousOverride;
             dock.AuroraPresenter = null;
-            dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.Pulse };
+            dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.SpringBounce };
         }
     }
 
@@ -747,7 +956,7 @@ internal static class DockLaunchAnimationChecks
         {
             DockAuroraScene.LiquidMorphCapabilityOverrideForTesting = previousOverride;
             dock.AuroraPresenter = null;
-            dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.Pulse };
+            dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.SpringBounce };
         }
     }
 
@@ -827,7 +1036,7 @@ internal static class DockLaunchAnimationChecks
         {
             DockAuroraScene.LiquidMorphCapabilityOverrideForTesting = previousOverride;
             dock.AuroraPresenter = null;
-            dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.Pulse };
+            dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.SpringBounce };
         }
     }
 
@@ -895,7 +1104,7 @@ internal static class DockLaunchAnimationChecks
         {
             DockAuroraScene.LiquidMorphCapabilityOverrideForTesting = previousOverride;
             dock.AuroraPresenter = null;
-            dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.Pulse };
+            dock.LaunchAnimation = new DockLaunchAnimationSpec { Kind = DockLaunchAnimationKind.SpringBounce };
         }
     }
 
@@ -961,8 +1170,8 @@ internal static class DockLaunchAnimationChecks
         Require(host.ActiveCount == 0, "Start/stop cycles must return to zero active animations.");
         AssertClean(dock, [id], "after start/stop sanity");
         Require(stopwatch.Elapsed < TimeSpan.FromSeconds(20),
-            $"120 start/stop cycles took {stopwatch.Elapsed}; expected a generous-bound finish well under 20s.");
-        Console.WriteLine($"OBSERVE: 120 Dock launch-animation start/stop cycles completed in {stopwatch.ElapsedMilliseconds} ms with counts back at baseline.");
+            $"80 start/stop cycles took {stopwatch.Elapsed}; expected a generous-bound finish well under 20s.");
+        Console.WriteLine($"OBSERVE: 80 Dock launch-animation start/stop cycles completed in {stopwatch.ElapsedMilliseconds} ms with counts back at baseline.");
     }
 
     // ---- Helpers. ----
@@ -982,7 +1191,7 @@ internal static class DockLaunchAnimationChecks
         // The activation surface (first bound) is stable; a title bound may appear while launching.
         Require(now.Preferred == baseline.Preferred && now.Faces.SequenceEqual(baseline.Faces)
                 && now.Activation == baseline.Activation && now.Positions.SequenceEqual(baseline.Positions),
-            $"{stage}: starting the animation changed preferred size, rendered faces, activation bounds or icon positions.");
+            $"{stage}: starting the animation changed preferred size ({baseline.Preferred} -> {now.Preferred}), rendered faces (eq={now.Faces.SequenceEqual(baseline.Faces)}), activation bounds ({baseline.Activation} -> {now.Activation}) or icon positions (eq={now.Positions.SequenceEqual(baseline.Positions)}).");
     }
 
     private static void AssertClean(DockView dock, IEnumerable<string> ids, string stage)

@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using GameShelf.App.Controls;
 using GameShelf.App.Presentation;
 
 namespace GameShelf.App.Settings;
@@ -14,6 +15,7 @@ internal partial class BoardColorPicker : Window
     public BoardColorPicker(string title, Color color)
     {
         InitializeComponent();
+        WindowTitleBarChrome.Attach(this);
         Title = $"Choose {title.ToLowerInvariant()}";
         ShowColor(color, updateHex: true);
         foreach (var channel in new[] { Red, Green, Blue, Alpha })

@@ -9,6 +9,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Media.Animation;
@@ -33,6 +34,7 @@ internal static partial class Program
         CheckPerformanceBuild();
         var background = args.Contains("--background", StringComparer.Ordinal);
         var dockOnly = args.Contains("--dock-only", StringComparer.Ordinal);
+        var launchAnimationsOnly = args.Contains("--launch-animations-only", StringComparer.Ordinal);
         var artworkOnly = args.Contains("--artwork-only", StringComparer.Ordinal);
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
         if (!background)
@@ -49,12 +51,15 @@ internal static partial class Program
                 return MeasureAnimationLayout(args);
         }
 #endif
+        if (args.Contains("--shelf-refresh-only", StringComparer.Ordinal)) return RunShelfRefreshContracts();
         if (dockOnly) return RunDockBackgroundContracts();
+        if (launchAnimationsOnly) return RunLaunchAnimationsBackgroundContracts();
         if (artworkOnly) return RunArtworkBackgroundContracts();
         {
-            try { CheckBoardContracts(); }
+            try { CheckBoardContracts(); CheckShelfCaseReuse(); }
             catch (Exception exception) { Console.Error.WriteLine(exception); return 1; }
         }
+        if (RunShelfRefreshProcess() != 0) return 1;
         if (background) return RunBackgroundContracts();
         var result = 1;
         using var app = new IsolatedLifecycleApplication();
@@ -697,6 +702,7 @@ internal static partial class Program
         Require(IsShownOn(shelf, clear) && ShowsCount("0 of 30 games")
             && shelf.PreferredWidth == fullWidth, "The zero-match shelf lost its clear action, count or stable width.");
         var narrowSize = new Size(400, shelf.Height);
+        using var source = CreateHiddenBoardSource(shelf, narrowSize);
         ArrangeDetached(shelf, narrowSize);
         var clearBounds = clear.TransformToAncestor(shelf).TransformBounds(new Rect(clear.RenderSize));
         Require(clearBounds.Left >= 0 && clearBounds.Right <= narrowSize.Width
@@ -729,6 +735,7 @@ internal static partial class Program
         var preview = new BoardShelfPreview();
         preview.UpdatePreview(new UserSettings { BoardHeight = 52, ShelfItemScale = 0.75 });
         var size = new Size(800, 500);
+        using var source = CreateHiddenBoardSource(preview, size);
         ArrangeDetached(preview, size);
         var shelf = Descendants<ShelfView>(preview).Single();
         Require(shelf.Menu is { Height: 52 } && shelf.ItemScale == 0.75 && !shelf.IsHitTestVisible,
@@ -745,9 +752,10 @@ internal static partial class Program
         Require(actions == 0, "The settings preview emitted a game invocation.");
         LayoutState(BoardShelfPreviewState.Menu);
         var menuAction = Descendants<Button>(preview).Single(button => Equals(button.Content, "Refresh library"));
-        Require(IsShownOn(preview, menuAction) && !menuAction.IsHitTestVisible
-            && Descendants<Popup>(preview).All(popup => !popup.IsOpen) && shelf.Menu?.IsOpen == false,
-            "Menu preview did not show inert inline controls with every popup closed.");
+        Require(IsShownOn(preview, menuAction), "Menu preview did not show its inline menu.");
+        Require(!menuAction.IsHitTestVisible, "The preview's inline menu must stay inert.");
+        Require(Descendants<Popup>(preview).All(popup => !popup.IsOpen) && shelf.Menu?.IsOpen == false,
+            "The inline menu preview must keep every popup closed.");
         LayoutState(BoardShelfPreviewState.Idle);
         Require(!IsShownOn(preview, menuAction), "Leaving Menu state retained the inline menu.");
 
@@ -762,6 +770,21 @@ internal static partial class Program
         }
     }
 
+    private static HwndSource CreateHiddenBoardSource(FrameworkElement root, Size size)
+    {
+        // InputHitTest and the preview's Loaded callback require a presentation source.
+        var source = new HwndSource(new HwndSourceParameters("Game Shelf smoke board fixture")
+        {
+            WindowStyle = unchecked((int)0x80000000), // WS_POPUP, without WS_VISIBLE.
+            ExtendedWindowStyle = 0x08000000, // WS_EX_NOACTIVATE.
+            Width = (int)Math.Ceiling(size.Width),
+            Height = (int)Math.Ceiling(size.Height),
+            PositionX = -32000, PositionY = -32000
+        });
+        source.RootVisual = root;
+        return source;
+    }
+
     private static void ArrangeDetached(FrameworkElement root, Size size)
     {
         root.Measure(size);
@@ -774,10 +797,10 @@ internal static partial class Program
 
     private static bool IsShownOn(FrameworkElement root, UIElement element)
     {
-        for (DependencyObject? ancestor = element; ancestor is UIElement visual; ancestor = VisualTreeHelper.GetParent(visual))
+        for (DependencyObject? ancestor = element; ancestor is not null; ancestor = VisualTreeHelper.GetParent(ancestor))
         {
-            if (visual.Visibility != Visibility.Visible) return false;
-            if (ReferenceEquals(visual, root)) return true;
+            if (ancestor is UIElement { Visibility: not Visibility.Visible }) return false;
+            if (ReferenceEquals(ancestor, root)) return true;
         }
         return false;
     }

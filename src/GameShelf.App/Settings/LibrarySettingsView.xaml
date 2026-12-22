@@ -1,0 +1,231 @@
+<UserControl x:Class="GameShelf.App.Settings.LibrarySettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False">
+  <UserControl.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="SettingsStyles.xaml"/></ResourceDictionary.MergedDictionaries>
+      <BooleanToVisibilityConverter x:Key="Show"/>
+
+      <!-- The window styles bare buttons and checkboxes; pin the ones here to their own look. -->
+      <Style x:Key="PageButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Padding" Value="12,6"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+      </Style>
+      <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource SubtleIconButton}">
+        <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+      </Style>
+
+      <Style x:Key="TabItem" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="Margin" Value="0,0,20,0"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource SettingsFocusVisual}"/>
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+          <Grid Background="Transparent">
+            <ContentPresenter Margin="2,4,2,9" HorizontalAlignment="Center"/>
+            <Border x:Name="Underline" Height="3" CornerRadius="1.5" VerticalAlignment="Bottom" Visibility="Hidden"
+                    Background="{DynamicResource AccentFillColorDefaultBrush}"/>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/></Trigger>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Underline" Property="Visibility" Value="Visible"/>
+              <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+              <Setter Property="FontWeight" Value="SemiBold"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+      </Style>
+
+      <DataTemplate x:Key="SourceTemplate">
+        <StackPanel>
+          <Border Style="{StaticResource GroupDivider}" Visibility="{Binding ShowDivider, Converter={StaticResource Show}}"/>
+          <Grid Margin="16,10" MinHeight="32">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock Text="{Binding Glyph}" Style="{StaticResource GlyphText}" FontSize="20" Width="20" Margin="0,0,16,0" VerticalAlignment="Top" Padding="0,6,0,0"/>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+              <TextBlock Text="{Binding Name}" Style="{StaticResource BodyText}"/>
+              <Grid Margin="0,2,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <TextBlock x:Name="StatusMark" Text="{Binding StatusGlyph}" Style="{StaticResource GlyphText}" FontSize="12" Margin="0,2,6,0"
+                           VerticalAlignment="Top" Foreground="{StaticResource StatusCautionBrush}" ToolTip="{Binding SeverityName}"
+                           AutomationProperties.Name="{Binding SeverityName}" Visibility="{Binding HasProblem, Converter={StaticResource Show}}"/>
+                <TextBlock Grid.Column="1" Text="{Binding Status}" Style="{StaticResource CaptionText}"/>
+              </Grid>
+              <ItemsControl ItemsSource="{Binding More}" Focusable="False" Visibility="{Binding Expanded, Converter={StaticResource Show}}">
+                <ItemsControl.ItemTemplate><DataTemplate>
+                  <TextBlock Text="{Binding}" Style="{StaticResource CaptionText}" Margin="0,6,0,0"/>
+                </DataTemplate></ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <ToggleButton IsChecked="{Binding Expanded, Mode=TwoWay}" Visibility="{Binding HasMore, Converter={StaticResource Show}}"
+                            HorizontalAlignment="Left" Margin="0,4,0,0" Cursor="Hand" FocusVisualStyle="{StaticResource SettingsFocusVisual}">
+                <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
+                  <TextBlock Text="{Binding MoreLabel}" FontSize="12" TextDecorations="Underline" Background="Transparent"
+                             Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                </ControlTemplate></ToggleButton.Template>
+              </ToggleButton>
+            </StackPanel>
+            <Button Grid.Column="2" Content="Add game…" Style="{StaticResource PageButton}" Margin="16,0,0,0" VerticalAlignment="Center"
+                    IsEnabled="{Binding CanAdd}" Click="Add_Click" Visibility="{Binding IsManual, Converter={StaticResource Show}}"/>
+          </Grid>
+        </StackPanel>
+        <DataTemplate.Triggers>
+          <DataTrigger Binding="{Binding Severity}" Value="Error">
+            <Setter TargetName="StatusMark" Property="Foreground" Value="{StaticResource StatusCriticalBrush}"/>
+          </DataTrigger>
+        </DataTemplate.Triggers>
+      </DataTemplate>
+
+      <DataTemplate x:Key="GameTemplate">
+        <Grid Background="Transparent" ToolTipService.InitialShowDelay="600">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <StackPanel x:Name="Text" VerticalAlignment="Center" ToolTip="{Binding ToolTip}">
+            <TextBlock Text="{Binding Title}" FontSize="14" TextTrimming="CharacterEllipsis"/>
+            <TextBlock Text="{Binding Detail}" Style="{StaticResource CaptionText}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+            <StackPanel x:Name="MoveButtons" Orientation="Horizontal" Visibility="Hidden">
+              <Button Style="{StaticResource IconButton}" Content="&#xE70E;" FontSize="12" Tag="Up" Click="Row_Click" IsTabStop="False"
+                      IsEnabled="{Binding CanMove}" ToolTip="{Binding MoveUpToolTip}" AutomationProperties.Name="Move up"/>
+              <Button Style="{StaticResource IconButton}" Content="&#xE70D;" FontSize="12" Tag="Down" Click="Row_Click" IsTabStop="False"
+                      IsEnabled="{Binding CanMove}" ToolTip="{Binding MoveDownToolTip}" AutomationProperties.Name="Move down"/>
+            </StackPanel>
+            <Button Style="{StaticResource IconButton}" Content="{Binding EyeGlyph}" Tag="Visibility" Click="Row_Click" IsTabStop="False"
+                    ToolTip="{Binding EyeToolTip}" AutomationProperties.Name="{Binding EyeName}"/>
+            <Button Style="{StaticResource IconButton}" FontFamily="{DynamicResource {x:Static SystemFonts.MenuFontFamilyKey}}"
+                    Tag="More" Click="Row_Click" IsTabStop="False" ToolTip="More actions" AutomationProperties.Name="More actions">
+              <TextBlock Text="&#xE712;" FontFamily="{StaticResource GlyphFontFamily}"/>
+            </Button>
+          </StackPanel>
+        </Grid>
+        <DataTemplate.Triggers>
+          <DataTrigger Binding="{Binding Visible}" Value="False"><Setter TargetName="Text" Property="Opacity" Value="0.5"/></DataTrigger>
+          <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+            <Setter TargetName="MoveButtons" Property="Visibility" Value="Visible"/>
+          </DataTrigger>
+          <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+            <Setter TargetName="MoveButtons" Property="Visibility" Value="Visible"/>
+          </DataTrigger>
+          <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+            <Setter TargetName="MoveButtons" Property="Visibility" Value="Visible"/>
+          </DataTrigger>
+        </DataTemplate.Triggers>
+      </DataTemplate>
+
+      <Style x:Key="GameItem" TargetType="ListBoxItem" BasedOn="{StaticResource CompactListItem}">
+        <Setter Property="Padding" Value="12,4,6,4"/>
+        <Setter Property="MinHeight" Value="48"/>
+        <Setter Property="Margin" Value="0,1,10,1"/>
+        <Setter Property="AutomationProperties.Name" Value="{Binding AutomationName}"/>
+        <Setter Property="AutomationProperties.AutomationId" Value="{Binding Id}"/>
+        <!-- Replaced when it opens; present so the context-menu key and right-click raise ContextMenuOpening. -->
+        <Setter Property="ContextMenu"><Setter.Value><ContextMenu/></Setter.Value></Setter>
+      </Style>
+    </ResourceDictionary>
+  </UserControl.Resources>
+
+  <Grid Margin="12">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <TextBlock Text="Library &amp; sources" Style="{StaticResource PageHeading}" Margin="0,0,0,12"/>
+    <Grid Grid.Row="1" Margin="0,0,0,12">
+      <Border Height="1" VerticalAlignment="Bottom" Background="{DynamicResource DividerStrokeColorDefaultBrush}"/>
+      <StackPanel Orientation="Horizontal">
+        <RadioButton x:Name="SourcesTab" Content="Sources" GroupName="LibraryTabs" Style="{StaticResource TabItem}" IsChecked="True" Checked="Tab_Checked"/>
+        <RadioButton x:Name="GamesTab" Content="Games" GroupName="LibraryTabs" Style="{StaticResource TabItem}" Checked="Tab_Checked"/>
+      </StackPanel>
+    </Grid>
+
+    <ScrollViewer x:Name="SourcesPanel" Grid.Row="2" Margin="0,0,-12,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+      <StackPanel Margin="0,0,12,0">
+        <Grid Margin="0,0,0,8" MinHeight="32">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <TextBlock Text="Game libraries" Style="{StaticResource SectionHeading}" Margin="0" VerticalAlignment="Center"/>
+          <StackPanel Grid.Column="1" Orientation="Horizontal">
+            <StackPanel x:Name="Busy" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,8,0">
+              <ProgressBar x:Name="BusyBar" Width="72" VerticalAlignment="Center" AutomationProperties.Name="Reading game libraries"/>
+              <TextBlock Text="Scanning…" Style="{StaticResource CaptionText}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+            </StackPanel>
+            <Button x:Name="Refresh" Content="Refresh" Style="{StaticResource PageButton}" Click="Refresh_Click" AutomationProperties.Name="Refresh game libraries"/>
+            <Button x:Name="CancelScan" Content="Cancel" Style="{StaticResource PageButton}" Click="CancelScan_Click" Visibility="Collapsed" AutomationProperties.Name="Cancel library scan"/>
+          </StackPanel>
+        </Grid>
+        <Border Style="{StaticResource SettingsGroup}">
+          <StackPanel>
+            <Grid Margin="16,10" MinHeight="32">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock Text="&#xE8F1;" Style="{StaticResource GlyphText}" FontSize="20" Width="20" Margin="0,0,16,0"/>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock Text="Show installed games" Style="{StaticResource BodyText}"/>
+                <TextBlock x:Name="InstalledHint" Style="{StaticResource CaptionText}" Margin="0,2,0,0"/>
+              </StackPanel>
+              <CheckBox x:Name="Installed" Grid.Column="2" Style="{StaticResource ToggleSwitch}" Margin="16,0,0,0" HorizontalAlignment="Right"
+                        Checked="Installed_Changed" Unchecked="Installed_Changed" AutomationProperties.Name="Show installed games"/>
+            </Grid>
+            <ItemsControl x:Name="SourceList" Focusable="False" ItemTemplate="{StaticResource SourceTemplate}"/>
+          </StackPanel>
+        </Border>
+        <TextBlock x:Name="SourcesNote" Style="{StaticResource CaptionText}" Margin="0,8,0,0" Visibility="Collapsed"/>
+        <Button x:Name="ResetLibraryOptions" Content="Reset source options" Style="{StaticResource SubtleButton}" Click="Reset_Click"
+                HorizontalAlignment="Left" Margin="-11,8,0,0" AutomationProperties.Name="Reset source options to defaults"
+                ToolTip="Turns installed games off and restores the default sort. Order and visibility are kept."/>
+      </StackPanel>
+    </ScrollViewer>
+
+    <Grid x:Name="GamesPanel" Grid.Row="2" Visibility="Collapsed">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <Grid>
+          <TextBox x:Name="Search" MinHeight="32" VerticalContentAlignment="Center" TextChanged="Search_Changed" PreviewKeyDown="Search_KeyDown"
+                   AutomationProperties.Name="Search games"/>
+          <TextBlock x:Name="SearchHint" Text="Search games" Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                     Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+        </Grid>
+        <Button x:Name="AddGameButton" Grid.Column="1" Content="Add game…" Style="{StaticResource PageButton}" Margin="8,0,0,0" Click="Add_Click"/>
+      </Grid>
+      <Grid Grid.Row="1" Margin="0,8">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <WrapPanel VerticalAlignment="Center">
+          <TextBlock x:Name="Count" Style="{StaticResource CaptionText}" VerticalAlignment="Center" Margin="0,0,8,0" AutomationProperties.LiveSetting="Polite"/>
+          <ToggleButton x:Name="HiddenOnly" Content="Hidden only" FontSize="12" Padding="8,3" MinHeight="24" Margin="0,2,0,0" VerticalAlignment="Center"
+                        Checked="Filter_Changed" Unchecked="Filter_Changed" AutomationProperties.Name="Show only hidden games"/>
+        </WrapPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal">
+          <TextBlock Text="Sort by" Style="{StaticResource CaptionText}" VerticalAlignment="Center" Margin="8,0"/>
+          <ComboBox x:Name="SortBy" Width="208" MinHeight="32" SelectionChanged="Sort_Changed" AutomationProperties.Name="Sort by"
+                    ToolTip="Usage sorting arranges the shelf; this list keeps your manual order.">
+            <ComboBoxItem Content="Manual order"/>
+            <ComboBoxItem Content="Most used, center out"/>
+            <ComboBoxItem Content="Most used, left to right"/>
+            <ComboBoxItem Content="Most used, right to left"/>
+          </ComboBox>
+        </StackPanel>
+      </Grid>
+      <Border Grid.Row="2" Style="{StaticResource SettingsGroup}">
+        <Grid Margin="4,3,0,3">
+          <ListBox x:Name="Games" Background="Transparent" BorderThickness="0" Padding="0" ItemContainerStyle="{StaticResource GameItem}"
+                   ItemTemplate="{StaticResource GameTemplate}" HorizontalContentAlignment="Stretch" AutomationProperties.Name="Case order and visibility"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
+                   VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
+                   PreviewKeyDown="Games_KeyDown" ContextMenuOpening="Games_ContextMenuOpening">
+            <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
+          </ListBox>
+          <StackPanel x:Name="EmptyState" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="16">
+            <TextBlock x:Name="EmptyGlyph" Style="{StaticResource GlyphText}" FontSize="32" Margin="0,0,0,8"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <TextBlock x:Name="EmptyTitle" Style="{StaticResource BodyText}" FontWeight="SemiBold" TextAlignment="Center"/>
+            <TextBlock x:Name="EmptyDetail" Style="{StaticResource CaptionText}" TextAlignment="Center" Margin="0,4,0,0"/>
+            <Button x:Name="EmptyAction" Style="{StaticResource PageButton}" HorizontalAlignment="Center" Margin="0,12,0,0" Click="EmptyAction_Click"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <TextBlock x:Name="Notice" Grid.Row="3" Style="{StaticResource CaptionText}" Margin="0,8,0,0" Visibility="Collapsed"
+               AutomationProperties.LiveSetting="Polite"/>
+  </Grid>
+</UserControl>

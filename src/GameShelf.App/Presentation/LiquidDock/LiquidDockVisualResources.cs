@@ -9,46 +9,23 @@ namespace GameShelf.App.Presentation.LiquidDock;
 /// Resolved frozen brush and pen bundle for one Liquid Dock render pass.
 /// Contains zero white glow, white rim, or specular overlay brushes for Liquid Bleed mode.
 /// </summary>
-internal readonly struct LiquidDockPalette
+internal readonly record struct LiquidDockPalette
 {
-    public required Brush CirclesBodyFill { get; init; }
-    public required Pen CirclesTopArcPen { get; init; }
-    public required Pen CirclesBottomArcPen { get; init; }
     public required Brush BleedBackdropFill { get; init; }
     public required Brush BleedVeilFill { get; init; }
     public required Brush BleedScrimFill { get; init; }
+    public required Brush BleedScrimExtensionFill { get; init; }
     public required Pen BleedDividerPen { get; init; }
     public required Brush ArtworkFallbackFill { get; init; }
-    public required Pen MedallionRunningRingPen { get; init; }
-    public required Pen MedallionFocusRingPen { get; init; }
     public required Brush TitleBrush { get; init; }
     public required Brush? TitleHighContrastBackdropBrush { get; init; }
     public required Brush TitleFocusBackdropBrush { get; init; }
     public required Pen TitleFocusBorderPen { get; init; }
     public required Color TitleColor { get; init; }
     public required Brush RunningPillFill { get; init; }
-    public required Brush ShadowBaseFill { get; init; }
     public required Brush RunningHaloInnerFill { get; init; }
     public required Brush RunningHaloOuterFill { get; init; }
     public required bool HighContrast { get; init; }
-
-    public Pen ResolveMedallionRingPen(bool isRunning, bool isFocused, double hoverProgress)
-    {
-        if (HighContrast)
-        {
-            if (isRunning || isFocused || hoverProgress > 0.3)
-                return MedallionRunningRingPen;
-            return CirclesTopArcPen;
-        }
-
-        if (isRunning)
-            return MedallionRunningRingPen;
-
-        if (isFocused)
-            return MedallionFocusRingPen;
-
-        return LiquidDockVisualResources.GetMedallionNeutralRingPen(hoverProgress);
-    }
 }
 
 /// <summary>
@@ -59,7 +36,6 @@ internal readonly struct LiquidDockPalette
 internal sealed class LiquidDockVisualResources
 {
     private const int MaxFormattedTextCacheEntries = 128;
-    private const int MedallionRingSteps = 16;
 
     private static readonly FontFamily TitleFontFamily = new("Inter, Segoe UI");
     private static readonly Typeface TitleTypeface = new(
@@ -73,7 +49,6 @@ internal sealed class LiquidDockVisualResources
     private static readonly Color TitleColorNormal = Color.FromRgb(0xF3, 0xF5, 0xFA);
     private static readonly Color RunningEmerald = Color.FromRgb(0x34, 0xD3, 0x99);
 
-    private static readonly SolidColorBrush ObsidianFill = FrozenSolid(Color.FromRgb(0x11, 0x13, 0x18));
     private static readonly SolidColorBrush BleedBackdrop = FrozenSolid(Color.FromRgb(0x0D, 0x0E, 0x13));
     private static readonly SolidColorBrush BleedVeil = FrozenSolid(Color.FromRgb(0x08, 0x0A, 0x0F));
     private static readonly SolidColorBrush ArtworkFallback = FrozenSolid(Color.FromRgb(0x14, 0x17, 0x20));
@@ -81,37 +56,17 @@ internal sealed class LiquidDockVisualResources
     private static readonly SolidColorBrush TitleFocusBackdropNormal = FrozenSolid(Color.FromArgb(0xC8, 0x09, 0x0A, 0x0D));
     private static readonly SolidColorBrush FocusAccentBrushNormal = FrozenSolid(Color.FromArgb(0xCC, 0xE1, 0x14, 0x21));
     private static readonly SolidColorBrush RunningPillNormal = FrozenSolid(RunningEmerald);
-    private static readonly SolidColorBrush ShadowBlack = FrozenSolid(Colors.Black);
 
     // Subtle concentric emerald halo (strictly #34D399, zero white, zero blur shader).
     private static readonly SolidColorBrush RunningHaloInner = FrozenSolid(Color.FromArgb(0x38, 0x34, 0xD3, 0x99));
     private static readonly SolidColorBrush RunningHaloOuter = FrozenSolid(Color.FromArgb(0x18, 0x34, 0xD3, 0x99));
 
     private static readonly LinearGradientBrush BleedScrimNormal = CreateBleedScrimBrush();
-
-    private static readonly Pen ArcStrokePenNormal = FrozenPen(
-        FrozenSolid(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)), // rgba(255, 255, 255, 0.12)
-        LiquidDockRenderMetrics.ArcStrokeThickness,
-        PenLineCap.Round);
-
-    private static readonly Pen ArcBottomStrokePenNormal = FrozenPen(
-        FrozenSolid(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)),
-        LiquidDockRenderMetrics.ArcStrokeThickness,
-        PenLineCap.Flat);
+    private static readonly SolidColorBrush BleedScrimExtensionNormal = FrozenSolid(Color.FromArgb(0xF2, 0x07, 0x08, 0x0B));
 
     private static readonly Pen BleedDividerPenNormal = FrozenPen(
         FrozenSolid(Color.FromArgb(0x8F, 0x06, 0x08, 0x0C)), // rgba(6, 8, 12, 0.56)
         LiquidDockRenderMetrics.DividerThickness,
-        PenLineCap.Flat);
-
-    private static readonly Pen MedallionRunningPenNormal = FrozenPen(
-        FrozenSolid(Color.FromArgb(0xEB, 0x34, 0xD3, 0x99)), // rgba(52, 211, 153, 0.92)
-        LiquidDockRenderMetrics.MedallionRunningRingThickness,
-        PenLineCap.Flat);
-
-    private static readonly Pen MedallionFocusPenNormal = FrozenPen(
-        FocusAccentBrushNormal,
-        LiquidDockRenderMetrics.MedallionRunningRingThickness,
         PenLineCap.Flat);
 
     private static readonly Pen TitleFocusBorderPenNormal = FrozenPen(
@@ -119,30 +74,22 @@ internal sealed class LiquidDockVisualResources
         1.0,
         PenLineCap.Round);
 
-    // Pre-frozen quantized ring pens interpolating smoothly from 0.18 idle to 0.42 hover alpha.
-    private static readonly Pen[] MedallionNeutralRingPens = CreateMedallionNeutralRingPens();
-    private static readonly SolidColorBrush?[] ShadowAlphaFills = new SolidColorBrush?[256];
     private static readonly SolidColorBrush?[] BleedVeilAlphaFills = new SolidColorBrush?[256];
 
     private static readonly LiquidDockPalette NormalPalette = new()
     {
-        CirclesBodyFill = ObsidianFill,
-        CirclesTopArcPen = ArcStrokePenNormal,
-        CirclesBottomArcPen = ArcBottomStrokePenNormal,
         BleedBackdropFill = BleedBackdrop,
         BleedVeilFill = BleedVeil,
         BleedScrimFill = BleedScrimNormal,
+        BleedScrimExtensionFill = BleedScrimExtensionNormal,
         BleedDividerPen = BleedDividerPenNormal,
         ArtworkFallbackFill = ArtworkFallback,
-        MedallionRunningRingPen = MedallionRunningPenNormal,
-        MedallionFocusRingPen = MedallionFocusPenNormal,
         TitleBrush = TitleBrushNormal,
         TitleHighContrastBackdropBrush = null,
         TitleFocusBackdropBrush = TitleFocusBackdropNormal,
         TitleFocusBorderPen = TitleFocusBorderPenNormal,
         TitleColor = TitleColorNormal,
         RunningPillFill = RunningPillNormal,
-        ShadowBaseFill = ShadowBlack,
         RunningHaloInnerFill = RunningHaloInner,
         RunningHaloOuterFill = RunningHaloOuter,
         HighContrast = false
@@ -178,30 +125,23 @@ internal sealed class LiquidDockVisualResources
         var windowBrush = FrozenSolid(window);
         var textBrush = FrozenSolid(text);
         var highlightBrush = FrozenSolid(highlight);
-        var textPen = FrozenPen(textBrush, 1.0, PenLineCap.Round);
         var textBottomPen = FrozenPen(textBrush, 1.0, PenLineCap.Flat);
-        var highlightPen = FrozenPen(highlightBrush, 2.0, PenLineCap.Flat);
         var titleFocusBorderPen = FrozenPen(highlightBrush, 1.0, PenLineCap.Round);
 
         var palette = new LiquidDockPalette
         {
-            CirclesBodyFill = windowBrush,
-            CirclesTopArcPen = textPen,
-            CirclesBottomArcPen = textBottomPen,
             BleedBackdropFill = windowBrush,
             BleedVeilFill = windowBrush,
             BleedScrimFill = windowBrush,
+            BleedScrimExtensionFill = windowBrush,
             BleedDividerPen = textBottomPen,
             ArtworkFallbackFill = windowBrush,
-            MedallionRunningRingPen = highlightPen,
-            MedallionFocusRingPen = highlightPen,
             TitleBrush = textBrush,
             TitleHighContrastBackdropBrush = windowBrush,
             TitleFocusBackdropBrush = windowBrush,
             TitleFocusBorderPen = titleFocusBorderPen,
             TitleColor = text,
             RunningPillFill = highlightBrush,
-            ShadowBaseFill = Brushes.Transparent,
             RunningHaloInnerFill = Brushes.Transparent,
             RunningHaloOuterFill = Brushes.Transparent,
             HighContrast = true
@@ -210,16 +150,6 @@ internal sealed class LiquidDockVisualResources
         _highContrastBundle = new HighContrastBundle(window, text, highlight, palette);
         return palette;
     }
-
-    public static Pen GetMedallionNeutralRingPen(double hoverProgress)
-    {
-        var t = double.IsFinite(hoverProgress) ? Math.Clamp(hoverProgress, 0.0, 1.0) : 0.0;
-        var index = (int)Math.Round(t * MedallionRingSteps);
-        return MedallionNeutralRingPens[Math.Clamp(index, 0, MedallionRingSteps)];
-    }
-
-    public static SolidColorBrush? GetShadowFill(double alpha) =>
-        GetQuantizedAlphaFill(ShadowAlphaFills, alpha, 0x00, 0x00, 0x00);
 
     public static SolidColorBrush? GetBleedVeilFill(double alpha) =>
         GetQuantizedAlphaFill(BleedVeilAlphaFills, alpha, 0x08, 0x0A, 0x0F);
@@ -419,22 +349,6 @@ internal sealed class LiquidDockVisualResources
         };
         brush.Freeze();
         return brush;
-    }
-
-    private static Pen[] CreateMedallionNeutralRingPens()
-    {
-        var pens = new Pen[MedallionRingSteps + 1];
-        for (var i = 0; i <= MedallionRingSteps; i++)
-        {
-            var t = (double)i / MedallionRingSteps;
-            var alpha = (byte)Math.Round((0.18 + (0.42 - 0.18) * t) * 255.0);
-            pens[i] = FrozenPen(
-                FrozenSolid(Color.FromArgb(alpha, 0xFF, 0xFF, 0xFF)),
-                LiquidDockRenderMetrics.MedallionIdleRingThickness,
-                PenLineCap.Flat);
-        }
-
-        return pens;
     }
 
     private static SolidColorBrush FrozenSolid(Color color)

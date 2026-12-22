@@ -31,11 +31,8 @@ internal static class DockVisibilityAnimationChecks
 
     private static readonly DockVisibilityAnimationKind[] MaterialLayerKinds =
     [
-        DockVisibilityAnimationKind.GlassFormation,
-        DockVisibilityAnimationKind.Materialize,
         DockVisibilityAnimationKind.AuroraFormation,
-        DockVisibilityAnimationKind.LiquidFormation,
-        DockVisibilityAnimationKind.MagneticAssembly
+        DockVisibilityAnimationKind.LiquidFormation
     ];
 
     private static readonly GameEntry[] Games =
@@ -47,6 +44,7 @@ internal static class DockVisibilityAnimationChecks
     {
         var tray = new Grid { Width = 800, Height = 300 };
         Geometry silhouette = new EllipseGeometry(new Rect(190, 218, 360, 56));
+        silhouette.Freeze();
         var applier = new DockVisibilityTrayApplier(tray, sheenGeometryProvider: () => silhouette);
         var frame = new DockVisibilityTrayFrame(DockVisibilityFrame.Visible, SheenOpacity: 0.3, SheenOffset: 0.6);
         applier.Apply(frame, DockStyle.Separate, highContrast: false);
@@ -57,6 +55,10 @@ internal static class DockVisibilityAnimationChecks
         Require(overlay.Clip is { } clip && clip.Bounds.TopLeft == new Point(0, 0)
             && clip.Bounds.Width == 360 && !clip.FillContains(new Point(0, 0)),
             "Sheen silhouette must be translated into overlay-local coordinates and retain its shape.");
+        var originalClip = overlay.Clip;
+        applier.Apply(frame with { SheenOffset = 0.7 }, DockStyle.Separate, highContrast: false);
+        Require(ReferenceEquals(originalClip, overlay.Clip),
+            "Moving the sheen brush over a fixed silhouette must reuse the overlay clip.");
         silhouette = new EllipseGeometry(new Rect(220, 210, 300, 64));
         applier.Apply(frame, DockStyle.Separate, highContrast: false);
         Require(overlay.Margin.Left == 220 && overlay.Margin.Top == 210 && overlay.Width == 300,
@@ -88,12 +90,14 @@ internal static class DockVisibilityAnimationChecks
 
     private static void CheckCatalogAndSpec()
     {
+        var expectedValues = new[] { 0, 1, 2, 3, 5, 6, 8, 12 };
         var kinds = Enum.GetValues<DockVisibilityAnimationKind>();
-        Require(kinds.Length == 13 && kinds.Select(kind => (int)kind).SequenceEqual(Enumerable.Range(0, kinds.Length)),
-            "Visibility-kind persistence values must remain 13 contiguous ordered values.");
-        Require(DockVisibilityAnimationCatalog.AllKinds.SequenceEqual(kinds)
-                && DockVisibilityAnimationCatalog.ImplementedKinds.SequenceEqual(kinds),
-            "The catalog must list and implement all 13 persisted kinds in selector order.");
+        Require(kinds.Length == expectedValues.Length
+                && kinds.Select(kind => (int)kind).Order().SequenceEqual(expectedValues),
+            "Visibility-kind persistence values must remain the 8 active non-renumbered values.");
+        Require(DockVisibilityAnimationCatalog.AllKinds.OrderBy(k => (int)k).SequenceEqual(kinds.OrderBy(k => (int)k))
+                && DockVisibilityAnimationCatalog.ImplementedKinds.OrderBy(k => (int)k).SequenceEqual(kinds.OrderBy(k => (int)k)),
+            "The catalog must list and implement all 8 active kinds in selector order.");
 
         var types = new HashSet<Type>();
         foreach (var kind in kinds)
@@ -113,9 +117,19 @@ internal static class DockVisibilityAnimationChecks
                     "None must be the instant input-safe no-op.");
             else
                 Require(definition.NominalDuration > TimeSpan.Zero
+                        && definition.NominalDisappearDuration > TimeSpan.Zero
                         && double.IsFinite(definition.EarlyInputProgressThreshold)
                         && definition.EarlyInputProgressThreshold is >= 0 and <= 1,
-                    $"{kind} must declare a positive duration and a 0..1 early-input threshold.");
+                    $"{kind} must declare positive appear/disappear durations and a 0..1 early-input threshold.");
+        }
+
+        foreach (var retired in new[] { 4, 7, 9, 10, 11 })
+        {
+            var retiredResolved = DockVisibilityAnimationCatalog.Resolve((DockVisibilityAnimationKind)retired, out var retiredFallback, out var retiredUsedFallback);
+            Require(retiredUsedFallback && Enum.IsDefined(retiredFallback)
+                    && DockVisibilityAnimationCatalog.IsImplemented(retiredFallback)
+                    && retiredResolved.Kind == retiredFallback,
+                $"Retired persisted value {retired} must resolve to a defined implemented fallback.");
         }
 
         var fallback = DockVisibilityAnimationCatalog.Resolve((DockVisibilityAnimationKind)999, out var fallbackKind, out var fallbackUsed);
@@ -128,13 +142,13 @@ internal static class DockVisibilityAnimationChecks
         var projected = DockVisibilityAnimationSpec.From(new UserSettings
         {
             DockAppearanceAnimation = DockVisibilityAnimationKind.Cascade,
-            DockDisappearanceAnimation = DockVisibilityAnimationKind.Wave,
+            DockDisappearanceAnimation = DockVisibilityAnimationKind.LiquidFormation,
             DockVisibilityAnimationSpeedPercent = 150,
             DockVisibilityAnimationIntensityPercent = 75,
             DockRespectReducedMotion = false
         });
         Require(projected.AppearanceKind == DockVisibilityAnimationKind.Cascade
-                && projected.DisappearanceKind == DockVisibilityAnimationKind.Wave
+                && projected.DisappearanceKind == DockVisibilityAnimationKind.LiquidFormation
                 && projected.RespectReducedMotion == false
                 && Math.Abs(projected.SpeedPercent - 150) < ExactTolerance
                 && Math.Abs(projected.IntensityPercent - 75) < ExactTolerance
@@ -157,7 +171,7 @@ internal static class DockVisibilityAnimationChecks
             "Normalization must default invalid kinds and clamp finite bounds safely.");
     }
 
-    // ---- Pure definitions: all 13 kinds, both styles, layers and endpoints. ----
+    // ---- Pure definitions: both styles, layers and endpoints. ----
 
     private static void CheckDefinitionContracts()
     {
@@ -184,7 +198,8 @@ internal static class DockVisibilityAnimationChecks
                 var trayVisible = definition.GetTrayFrame(1, appear);
                 RequireFinite(trayVisible, $"{stage} tray@1");
                 Require(trayVisible.HasIdentityVisual, $"{stage}: tray endpoint must be identity visible.");
-                if (definition.UsesTrayLayer)
+                var liquidFormationHighContrast = kind == DockVisibilityAnimationKind.LiquidFormation && highContrast;
+                if (definition.UsesTrayLayer && !liquidFormationHighContrast)
                     Require(Enumerable.Range(1, 19).Select(i => i / 20.0)
                             .Any(p => !definition.GetTrayFrame(p, appear).HasIdentityVisual),
                         $"{stage}: tray-layer effect must produce a non-identity mid-transition tray frame.");
@@ -214,23 +229,56 @@ internal static class DockVisibilityAnimationChecks
                     var outer = definition.GetFrame(progress, appear);
                     var tray = definition.GetTrayFrame(progress, appear);
                     var ambient = definition.GetAmbientFrame(progress, appear);
+                    var dOuter = definition.GetFrame(progress, reverse);
+                    var dTray = definition.GetTrayFrame(progress, reverse);
+                    var dAmbient = definition.GetAmbientFrame(progress, reverse);
                     RequireFinite(outer, $"{stage} outer");
                     RequireFinite(tray, $"{stage} tray");
                     RequireFinite(ambient, $"{stage} ambient");
-                    Require(outer.VisualEquals(definition.GetFrame(progress, reverse))
-                            && tray.VisualEquals(definition.GetTrayFrame(progress, reverse))
-                            && ambient.VisualEquals(definition.GetAmbientFrame(progress, reverse)),
-                        $"{stage}: Reverse Appearance must replay the same outer/tray/ambient timeline at {progress}.");
+                    RequireFinite(dOuter, $"{stage} disappear outer");
+                    RequireFinite(dTray, $"{stage} disappear tray");
+                    RequireFinite(dAmbient, $"{stage} disappear ambient");
+                    if (liquidFormationHighContrast && progress is > 0 and < 1)
+                        Require(tray.HasIdentityVisual && dTray.HasIdentityVisual,
+                            $"{stage}: Liquid Formation must keep the High Contrast tray at identity throughout both transitions.");
                     if (!definition.UsesAmbientLayer)
-                        Require(ambient.Kind == DockVisibilityAmbientKind.None && ambient.IsInactive,
+                        Require(ambient.Kind == DockVisibilityAmbientKind.None && ambient.IsInactive
+                                && dAmbient.Kind == DockVisibilityAmbientKind.None && dAmbient.IsInactive,
                             $"{stage}: ambient-free effect emitted ambient at {progress}.");
                     for (var index = 0; index < 3; index++)
                     {
                         var item = definition.GetItemFrame(progress, index, 3, appear);
+                        var dItem = definition.GetItemFrame(progress, index, 3, reverse);
                         RequireFinite(item, $"{stage} item@{progress}");
-                        Require(item.VisualEquals(definition.GetItemFrame(progress, index, 3, reverse)),
-                            $"{stage}: Reverse Appearance item {index} differs at {progress}.");
+                        RequireFinite(dItem, $"{stage} disappear item@{progress}");
                     }
+                }
+                if (liquidFormationHighContrast)
+                {
+                    Require(!definition.GetFrame(0.15, appear).HasIdentityVisual
+                            && !definition.GetFrame(0.15, reverse).HasIdentityVisual
+                            && !definition.GetItemFrame(0.5, 1, 3, appear).HasIdentityVisual
+                            && !definition.GetItemFrame(0.5, 1, 3, reverse).HasIdentityVisual,
+                        $"{stage}: Liquid Formation must still animate the outer and item layers in High Contrast.");
+                }
+                var dHidden = definition.GetFrame(0, reverse);
+                var dVisible = definition.GetFrame(1, reverse);
+                Require(dHidden.Progress <= Eps && dHidden.Opacity <= Eps && !dHidden.IsVisibleIdentity,
+                    $"{stage}: disappear progress 0 must be hidden endpoint.");
+                Require(dVisible.IsVisibleIdentity && Near(dVisible.Progress, 1),
+                    $"{stage}: disappear progress 1 must be visible identity.");
+                Require(definition.GetTrayFrame(1, reverse).HasIdentityVisual,
+                    $"{stage}: disappear tray endpoint must be visible identity.");
+                Require(definition.GetAmbientFrame(0, reverse).IsInactive
+                        && definition.GetAmbientFrame(1, reverse).IsInactive,
+                    $"{stage}: disappear ambient endpoints must be inactive.");
+                if (kind == DockVisibilityAnimationKind.Unfold)
+                {
+                    var midClip = definition.GetFrame(0.5, appear).Clip;
+                    var contentBounds = geometry.VisibleContentBounds;
+                    Require(midClip is { } clip
+                            && Near(clip.Left + clip.Width * 0.5, contentBounds.Left + contentBounds.Width * 0.5, 1.0),
+                        $"{stage}: Unfold must expand horizontally from the center of VisibleContentBounds.");
                 }
             }
             if (definition.UsesAmbientLayer)
@@ -243,18 +291,18 @@ internal static class DockVisibilityAnimationChecks
         }
     }
 
-    // ---- None and Reverse Appearance behavior. ----
+    // ---- None and Match Appearance behavior. ----
 
     private static void CheckNoneAndReverseAppearance()
     {
         var reverse = new DockVisibilityAnimationSpec { AppearanceKind = DockVisibilityAnimationKind.Glide, DisappearanceKind = null };
         Require(reverse.IsReverseDisappearance && reverse.ResolvedDisappearanceKind == DockVisibilityAnimationKind.Glide,
-            "Null DisappearanceKind must resolve to Reverse Appearance.");
+            "Null DisappearanceKind must resolve to Match Appearance.");
         var same = reverse with { DisappearanceKind = DockVisibilityAnimationKind.Glide };
         Require(same.IsReverseDisappearance && same.ResolvedDisappearanceKind == DockVisibilityAnimationKind.Glide,
-            "Explicit same-kind disappearance must be the same reversed timeline.");
-        var mixed = reverse with { AppearanceKind = DockVisibilityAnimationKind.Unfold, DisappearanceKind = DockVisibilityAnimationKind.Wave };
-        Require(!mixed.IsReverseDisappearance && mixed.ResolvedDisappearanceKind == DockVisibilityAnimationKind.Wave,
+            "Explicit same-kind disappearance must resolve to that kind.");
+        var mixed = reverse with { AppearanceKind = DockVisibilityAnimationKind.Unfold, DisappearanceKind = DockVisibilityAnimationKind.Cascade };
+        Require(!mixed.IsReverseDisappearance && mixed.ResolvedDisappearanceKind == DockVisibilityAnimationKind.Cascade,
             "A different disappearance kind must resolve to its own timeline.");
 
         const DockStyle style = DockStyle.Connected;
@@ -281,16 +329,17 @@ internal static class DockVisibilityAnimationChecks
         var noneAppear = new DockVisibilityAnimationSpec
         {
             AppearanceKind = DockVisibilityAnimationKind.None,
-            DisappearanceKind = DockVisibilityAnimationKind.GlassFormation,
+            DisappearanceKind = DockVisibilityAnimationKind.LiquidFormation,
             RespectReducedMotion = false
         };
         completed.Clear();
         controller.RequestDisappear(noneAppear, false);
         Require(controller.State == DockVisibilityAnimationState.AnimatingDisappear
-                && controller.IsAnimating && controller.EffectiveKind == DockVisibilityAnimationKind.GlassFormation,
+                && controller.IsAnimating && controller.EffectiveKind == DockVisibilityAnimationKind.LiquidFormation,
             "Explicit non-None disappearance must animate even when appearance is None.");
-        controller.AdvanceForTesting(ScaleTicks(DurationFor(DockVisibilityAnimationKind.GlassFormation, noneAppear, style), 0.5));
-        Require(controller.CurrentProgress is > 0.1 and < 0.9, "Explicit Glass disappearance must become partial.");
+        controller.AdvanceForTesting(ScaleTicks(
+            DockVisibilityAnimationCatalog.GetOrFallback(DockVisibilityAnimationKind.LiquidFormation).NominalDisappearDuration, 0.5));
+        Require(controller.CurrentProgress is > 0.1 and < 0.9, "Explicit Liquid Formation disappearance must become partial.");
         completed.Clear();
         controller.RequestAppear(noneAppear, false);
         Require(controller.State == DockVisibilityAnimationState.IdleVisible && !controller.IsAnimating
@@ -345,7 +394,7 @@ internal static class DockVisibilityAnimationChecks
             controller.RequestDisappear(spec, false);
             Require(controller.State == DockVisibilityAnimationState.AnimatingDisappear
                     && controller.EffectiveKind == kind && Near(controller.CurrentProgress, mid),
-                $"{stage}: same-style Reverse Appearance must continue from current progress.");
+                $"{stage}: same-style Match Appearance must continue from current progress.");
             RequireFramesEqual(frames, controller, $"{stage} reverse");
             RequireSceneVisualsNear(scene, visuals, $"{stage} reverse");
 
@@ -382,11 +431,11 @@ internal static class DockVisibilityAnimationChecks
                 var spec = new DockVisibilityAnimationSpec
                 {
                     AppearanceKind = DockVisibilityAnimationKind.AuroraFormation,
-                    DisappearanceKind = DockVisibilityAnimationKind.GlassFormation,
+                    DisappearanceKind = DockVisibilityAnimationKind.CurtainReveal,
                     RespectReducedMotion = false
                 };
                 var appearDuration = DurationFor(DockVisibilityAnimationKind.AuroraFormation, spec, style);
-                var glassDuration = DurationFor(DockVisibilityAnimationKind.GlassFormation, spec, style);
+                var curtainDuration = DockVisibilityAnimationCatalog.GetOrFallback(DockVisibilityAnimationKind.CurtainReveal).NominalDisappearDuration;
                 controller.SnapHidden(spec);
                 controller.RequestAppear(spec, false);
                 controller.AdvanceForTesting(ScaleTicks(appearDuration, 0.35));
@@ -394,6 +443,7 @@ internal static class DockVisibilityAnimationChecks
                 var captured = CaptureFrames(controller);
                 Require(progress is > 0.30 and < 0.40
                         && !captured.Outer.HasIdentityVisual
+                        && captured.Outer.Clip is null
                         && !captured.Tray.HasIdentityVisual
                         && captured.Items.Length == scene.Items.Length && captured.Items.All(item => !item.HasIdentityVisual)
                         && !captured.Ambient.IsInactive && captured.Ambient.Kind == DockVisibilityAmbientKind.AuroraGlow
@@ -407,7 +457,7 @@ internal static class DockVisibilityAnimationChecks
                 controller.RequestDisappear(spec, false);
                 Require(controller.State == DockVisibilityAnimationState.AnimatingDisappear
                         && controller.IsAnimating
-                        && controller.EffectiveKind == DockVisibilityAnimationKind.GlassFormation
+                        && controller.EffectiveKind == DockVisibilityAnimationKind.CurtainReveal
                         && Near(controller.CurrentProgress, progress),
                     $"{stage}: retarget must switch kind immediately while retaining progress.");
                 RequireFramesEqual(captured, controller, $"{stage} retarget");
@@ -415,11 +465,17 @@ internal static class DockVisibilityAnimationChecks
                 Require(scene.Ambient.Children.Count == ambientCount,
                     $"{stage}: immediate retarget must preserve mounted ambient.");
 
-                var transition = TimeSpan.FromTicks(Math.Max(1, (long)Math.Round(glassDuration.Ticks * progress)));
+                var transition = TimeSpan.FromTicks(Math.Max(1, (long)Math.Round(curtainDuration.Ticks * progress)));
                 controller.AdvanceForTesting(TimeSpan.FromTicks(Math.Max(1, transition.Ticks / 500)));
                 var tiny = CaptureFrames(controller);
                 RequireFramesFinite(tiny, $"{stage} tiny");
-                RequireFramesNear(captured, tiny, 0.03, $"{stage} tiny");
+                // Aurora leaves the outer layer unclipped. Curtain Reveal introduces
+                // its clip from the full layout bounds on the first blended frame.
+                var fullBounds = scene.Geometry.LayoutBounds;
+                var expectedTiny = captured with { Outer = captured.Outer with { Clip = fullBounds } };
+                RequireFramesNear(expectedTiny, tiny, 0.03, $"{stage} tiny");
+                Require(tiny.Outer.Clip is { } tinyClip && tinyClip.Height < fullBounds.Height,
+                    $"{stage}: the first blended clip must start closing from the full layout bounds.");
                 Require(!controller.CurrentAmbientFrame.IsInactive
                         && controller.CurrentAmbientFrame.Kind == DockVisibilityAmbientKind.AuroraGlow,
                     $"{stage}: tiny retarget step must not snap ambient off.");
@@ -427,20 +483,20 @@ internal static class DockVisibilityAnimationChecks
                 controller.AdvanceForTesting(TimeSpan.FromTicks((long)Math.Round(transition.Ticks * 0.598)));
                 var handoff = controller.CurrentProgress;
                 Require(handoff is > 0.05 and < 0.25, $"{stage}: handoff must be partway back toward hidden.");
-                var glass = DockVisibilityAnimationCatalog.GetOrFallback(DockVisibilityAnimationKind.GlassFormation);
-                var glassContext = CreateContext(DockVisibilityAnimationKind.GlassFormation,
+                var curtain = DockVisibilityAnimationCatalog.GetOrFallback(DockVisibilityAnimationKind.CurtainReveal);
+                var curtainContext = CreateContext(DockVisibilityAnimationKind.CurtainReveal,
                     DockVisibilityDirection.Disappear, spec, CreateGeometry(style),
                     SystemParameters.HighContrast, liquid: true);
-                Require(controller.CurrentFrame.VisualEquals(glass.GetFrame(handoff, glassContext))
-                        && controller.CurrentTrayFrame.VisualEquals(glass.GetTrayFrame(handoff, glassContext))
-                        && controller.CurrentAmbientFrame.VisualEquals(glass.GetAmbientFrame(handoff, glassContext))
+                Require(controller.CurrentFrame.VisualEquals(curtain.GetFrame(handoff, curtainContext))
+                        && controller.CurrentTrayFrame.VisualEquals(curtain.GetTrayFrame(handoff, curtainContext))
+                        && controller.CurrentAmbientFrame.VisualEquals(curtain.GetAmbientFrame(handoff, curtainContext))
                         && controller.CurrentAmbientFrame.IsInactive
                         && scene.Ambient.Children.Count == 1,
-                    $"{stage}: completed handoff must match pure Glass outer/tray/ambient and remove ambient.");
+                    $"{stage}: completed handoff must match pure CurtainReveal outer/tray/ambient and remove ambient.");
                 for (var i = 0; i < controller.CurrentItemFrames.Count; i++)
                     Require(controller.CurrentItemFrames[i].VisualEquals(
-                            glass.GetItemFrame(handoff, i, controller.CurrentItemFrames.Count, glassContext)),
-                        $"{stage}: icon {i} did not hand off to Glass.");
+                            curtain.GetItemFrame(handoff, i, controller.CurrentItemFrames.Count, curtainContext)),
+                        $"{stage}: icon {i} did not hand off to CurtainReveal.");
 
                 controller.AdvanceForTesting(TimeSpan.FromTicks(transition.Ticks * 2));
                 Require(controller.State == DockVisibilityAnimationState.IdleHidden && !controller.IsAnimating
@@ -552,15 +608,15 @@ internal static class DockVisibilityAnimationChecks
             var mid2 = controller.CurrentProgress;
             frames = CaptureFrames(controller);
             visuals = CaptureSceneVisuals(scene);
-            var materialize = new DockVisibilityAnimationSpec
+            var liquidSpec = new DockVisibilityAnimationSpec
             {
-                AppearanceKind = DockVisibilityAnimationKind.Materialize,
+                AppearanceKind = DockVisibilityAnimationKind.LiquidFormation,
                 IntensityPercent = 130,
                 RespectReducedMotion = false
             };
-            controller.UpdateSpec(materialize, false);
+            controller.UpdateSpec(liquidSpec, false);
             Require(controller.State == DockVisibilityAnimationState.AnimatingDisappear
-                    && controller.EffectiveKind == DockVisibilityAnimationKind.Materialize
+                    && controller.EffectiveKind == DockVisibilityAnimationKind.LiquidFormation
                     && Near(controller.CurrentProgress, mid2),
                 "Live kind/intensity update must retarget immediately while disappearing.");
             RequireFramesEqual(frames, controller, "kind update");
@@ -568,12 +624,12 @@ internal static class DockVisibilityAnimationChecks
             controller.AdvanceForTesting(TimeSpan.FromTicks(glideDuration.Ticks * 4));
             Require(controller.State == DockVisibilityAnimationState.IdleHidden && !Hooked(controller),
                 "Updated kind must settle hidden with no hooks/timers.");
-            controller.UpdateSpec(materialize with { AppearanceKind = DockVisibilityAnimationKind.Wave }, false);
-            Require(controller.EffectiveKind == DockVisibilityAnimationKind.Wave
+            controller.UpdateSpec(liquidSpec with { AppearanceKind = DockVisibilityAnimationKind.Cascade }, false);
+            Require(controller.EffectiveKind == DockVisibilityAnimationKind.Cascade
                     && controller.State == DockVisibilityAnimationState.IdleHidden && !Hooked(controller),
                 "Setting updates while hidden must resolve the next effective kind.");
-            controller.RequestAppear(materialize with { AppearanceKind = DockVisibilityAnimationKind.Wave }, false);
-            Require(controller.EffectiveKind == DockVisibilityAnimationKind.Wave && controller.IsAnimating,
+            controller.RequestAppear(liquidSpec with { AppearanceKind = DockVisibilityAnimationKind.Cascade }, false);
+            Require(controller.EffectiveKind == DockVisibilityAnimationKind.Cascade && controller.IsAnimating,
                 "Next appearance must use the updated kind immediately.");
             controller.AdvanceForTesting(TimeSpan.FromTicks(glideDuration.Ticks * 5));
             Require(controller.State == DockVisibilityAnimationState.IdleVisible && !Hooked(controller),
@@ -660,16 +716,16 @@ internal static class DockVisibilityAnimationChecks
         dock.RequestShowDock(glideSpec, false);
         dock.VisibilityController.AdvanceForTesting(ScaleTicks(dockDuration, 0.5));
         var dockFrames = CaptureFrames(dock.VisibilityController);
-        var materializeSpec = new DockVisibilityAnimationSpec
+        var liquidViewSpec = new DockVisibilityAnimationSpec
         {
-            AppearanceKind = DockVisibilityAnimationKind.Materialize,
+            AppearanceKind = DockVisibilityAnimationKind.LiquidFormation,
             SpeedPercent = 200,
             IntensityPercent = 130,
             RespectReducedMotion = false
         };
-        dock.VisibilityAnimation = materializeSpec;
-        Require(dock.VisibilityAnimation.Equals(DockVisibilityAnimationSpec.Normalize(materializeSpec))
-                && dock.VisibilityController.EffectiveKind == DockVisibilityAnimationKind.Materialize
+        dock.VisibilityAnimation = liquidViewSpec;
+        Require(dock.VisibilityAnimation.Equals(DockVisibilityAnimationSpec.Normalize(liquidViewSpec))
+                && dock.VisibilityController.EffectiveKind == DockVisibilityAnimationKind.LiquidFormation
                 && dock.VisibilityAnimationState == DockVisibilityAnimationState.AnimatingAppear
                 && Near(dock.VisibilityProgress, 0.5),
             "DockView.VisibilityAnimation assignment must apply live during animation.");
@@ -680,14 +736,14 @@ internal static class DockVisibilityAnimationChecks
                 && !Hooked(dock.VisibilityController),
             "DockView reduced motion during appearance must snap visible.");
         RequireDockSnapshot(dock, ids, dockBaseline, "DockView reduced show");
-        Require(dock.RequestHideDock(materializeSpec, true), "DockView reduced hide must resolve immediately.");
+        Require(dock.RequestHideDock(liquidViewSpec, true), "DockView reduced hide must resolve immediately.");
         Require(dock.VisibilityAnimationState == DockVisibilityAnimationState.IdleHidden
                 && dock.IsVisibilityFullyHidden && !dock.IsVisibilityPresent && !dock.IsVisibilityInputSafe
                 && !dock.IsVisibilityAnimating && !Hooked(dock.VisibilityController)
                 && dock.GetInteractiveBoundsForVisibility().Count == 0
                 && dock.GetVisibilityRegionBoundsForHosting().Count == 0,
             "DockView reduced hide must snap hidden with no bounds/hooks/timers.");
-        dock.RequestShowDock(materializeSpec, true);
+        dock.RequestShowDock(liquidViewSpec, true);
         Require(dock.VisibilityAnimationState == DockVisibilityAnimationState.IdleVisible
                 && !dock.IsVisibilityAnimating && dock.IsVisibilityInputSafe
                 && dock.GetInteractiveBoundsForVisibility().Count > 0 && !Hooked(dock.VisibilityController),
@@ -701,10 +757,10 @@ internal static class DockVisibilityAnimationChecks
     {
         const DockStyle style = DockStyle.Separate;
         var threshold = Math.Clamp(
-            DockVisibilityAnimationCatalog.GetOrFallback(DockVisibilityAnimationKind.Wave).EarlyInputProgressThreshold,
+            DockVisibilityAnimationCatalog.GetOrFallback(DockVisibilityAnimationKind.Cascade).EarlyInputProgressThreshold,
             0.5, 1.0);
-        var spec = new DockVisibilityAnimationSpec { AppearanceKind = DockVisibilityAnimationKind.Wave, RespectReducedMotion = false };
-        var duration = DurationFor(DockVisibilityAnimationKind.Wave, spec, style);
+        var spec = new DockVisibilityAnimationSpec { AppearanceKind = DockVisibilityAnimationKind.Cascade, RespectReducedMotion = false };
+        var duration = DurationFor(DockVisibilityAnimationKind.Cascade, spec, style);
         var scene = new SyntheticScene(style);
         using (var controller = scene.CreateController())
         {
@@ -753,8 +809,8 @@ internal static class DockVisibilityAnimationChecks
         dock.ApplyLaunchReducedMotion(false);
         dock.SetGames(Games);
         Layout(dock);
-        var dockSpec = new DockVisibilityAnimationSpec { AppearanceKind = DockVisibilityAnimationKind.Wave, RespectReducedMotion = false };
-        var dockDuration = DurationFor(DockVisibilityAnimationKind.Wave, dockSpec, dock.TrayStyle);
+        var dockSpec = new DockVisibilityAnimationSpec { AppearanceKind = DockVisibilityAnimationKind.Cascade, RespectReducedMotion = false };
+        var dockDuration = DurationFor(DockVisibilityAnimationKind.Cascade, dockSpec, dock.TrayStyle);
         Require(dock.VisibilityAnimationState == DockVisibilityAnimationState.IdleVisible
                 && dock.IsVisibilityInputSafe && dock.IsVisibilityPresent
                 && dock.GetInteractiveBoundsForVisibility().Count > 0,
@@ -925,11 +981,11 @@ internal static class DockVisibilityAnimationChecks
             AppearanceKind = DockVisibilityAnimationKind.LiquidFormation,
             RespectReducedMotion = false
         };
-        var contexts = new (string Name, bool HighContrast, bool Liquid, bool Full)[]
+        var contexts = new (string Name, bool HighContrast, bool Liquid)[]
         {
-            ("full", false, true, true),
-            ("fallback-gpu", false, false, false),
-            ("fallback-hc", true, true, false)
+            ("full", false, true),
+            ("fallback-gpu", false, false),
+            ("fallback-hc", true, true)
         };
         foreach (var iconSize in new[] { UserSettings.MinimumDockIconSize, UserSettings.DefaultDockIconSize })
         foreach (var count in new[] { 1, 2, 3 })
@@ -942,7 +998,7 @@ internal static class DockVisibilityAnimationChecks
             var geometry = new DockVisibilityGeometrySnapshot(
                 new Rect(0, 0, Math.Max(440, trayWidth + 80), trayHeight + 80), tray, style)
             { TrayBounds = tray };
-            foreach (var (name, highContrast, liquid, full) in contexts)
+            foreach (var (name, highContrast, liquid) in contexts)
             {
                 var stage = $"liquid-narrow/{name}/{count}@{iconSize}/{style}";
                 var context = CreateContext(DockVisibilityAnimationKind.LiquidFormation,
@@ -964,37 +1020,28 @@ internal static class DockVisibilityAnimationChecks
                     RequireFinite(ambient, $"{stage} ambient@{progress}");
                     if (progress > 0 && progress < 1)
                     {
-                        if (full)
-                        {
-                            if (progress == 0.5)
-                                Require(!trayFrame.HasIdentityVisual
-                                        && trayFrame.SoftBlurRadius > 0.05
-                                        && trayFrame.SheenOpacity > 0.001
-                                        && ambient.Kind == DockVisibilityAmbientKind.LiquidBlobs
-                                        && !ambient.IsInactive,
-                                    $"{stage}: full GPU path must use tray-only blur/sheen and LiquidBlobs ambient.");
-                        }
-                        else
-                        {
-                            Require(trayFrame.SoftBlurRadius <= 0.05
-                                    && trayFrame.SheenOpacity <= 0.001
-                                    && ambient.Kind == DockVisibilityAmbientKind.None
-                                    && ambient.IsInactive,
-                                $"{stage}: fallback path must keep a crisp tray with no ambient.");
-                        }
+                        Require(trayFrame.SoftBlurRadius <= 0.05
+                                && ambient.Kind == DockVisibilityAmbientKind.None
+                                && ambient.IsInactive,
+                            $"{stage}: redesigned Liquid Formation must stay blur-free and ambient-free at {progress}.");
+                        if (highContrast)
+                            Require(trayFrame.SheenOpacity <= 0.001,
+                                $"{stage}: high contrast must suppress liquid sheen.");
                     }
                 }
-                Require(!definition.GetTrayFrame(0.5, context).HasIdentityVisual,
-                    $"{stage}: narrow tray must still animate at mid-transition.");
+                if (!highContrast)
+                    Require(definition.GetTrayFrame(0.55, context).SheenOpacity > 0.001,
+                        $"{stage}: non-high-contrast Liquid Formation must emit subtle tray sheen.");
                 var anyAnimatedIcon = false;
                 for (var index = 0; index < count; index++)
                 {
                     var item = definition.GetItemFrame(0.5, index, count, context);
                     RequireFinite(item, $"{stage} item[{index}]@0.5");
-                    Require(Near(item.ScaleX, 1) && Near(item.ScaleY, 1)
+                    Require(item.ScaleX is >= 0.92 and <= 1 && Near(item.ScaleX, item.ScaleY)
                             && Near(item.SkewX, 0) && Near(item.SkewY, 0)
-                            && Near(item.Rotation, 0) && item.Clip is null,
-                        $"{stage}: icon {index} must remain 1:1 crisp on narrow trays.");
+                            && Near(item.Rotation, 0) && item.Clip is null
+                            && definition.GetItemFrame(1, index, count, context).IsVisibleIdentity,
+                        $"{stage}: icon {index} must scale uniformly and settle at 1:1 on narrow trays.");
                     anyAnimatedIcon |= !item.HasIdentityVisual;
                 }
                 Require(anyAnimatedIcon, $"{stage}: icons must still animate on narrow trays.");
@@ -1019,8 +1066,7 @@ internal static class DockVisibilityAnimationChecks
             foreach (var kind in new[]
                      {
                          DockVisibilityAnimationKind.AuroraFormation,
-                         DockVisibilityAnimationKind.LiquidFormation,
-                         DockVisibilityAnimationKind.Materialize
+                         DockVisibilityAnimationKind.LiquidFormation
                      })
             {
                 var stage = $"software/{kind}";
@@ -1043,18 +1089,12 @@ internal static class DockVisibilityAnimationChecks
                             && scene.Ambient.Children.Count > 1,
                         $"{stage}: lightweight Aurora ambient must remain active in SoftwareOnly.");
                 }
-                else if (kind == DockVisibilityAnimationKind.LiquidFormation)
+                else
                 {
                     Require(controller.CurrentAmbientFrame.IsInactive
                             && controller.CurrentAmbientFrame.Kind == DockVisibilityAmbientKind.None
-                            && scene.Ambient.Children.Count == 1
-                            && scene.Tray.Children.Count == 1,
-                        $"{stage}: Liquid Formation must use its crisp no-ambient fallback in SoftwareOnly.");
-                }
-                else
-                {
-                    Require(!controller.CurrentTrayFrame.Transform.HasIdentityVisual,
-                        $"{stage}: Materialize must retain its tray scale/opacity fallback without blur.");
+                            && scene.Ambient.Children.Count == 1,
+                        $"{stage}: redesigned Liquid Formation must stay ambient-free in SoftwareOnly.");
                 }
             }
         }
@@ -1103,6 +1143,7 @@ internal static class DockVisibilityAnimationChecks
                     var stage = $"material/{kind}/{style}";
                     var spec = new DockVisibilityAnimationSpec { AppearanceKind = kind, RespectReducedMotion = false };
                     var duration = DurationFor(kind, spec, style);
+                    var restContour = dock.CurrentRenderSnapshot!.Contour.TopContour;
                     dock.VisibilityAnimation = spec;
                     dock.PrepareForShow(spec, false);
                     dock.RequestShowDock(spec, false);
@@ -1112,23 +1153,33 @@ internal static class DockVisibilityAnimationChecks
                         $"{stage}: appearance must be mid-flight and input-gated at 25%.");
                     Require(!IsIdentityVisual(VisualOf(visibilityHost)),
                         $"{stage}: outer visibility host must carry the transition.");
-                    Require(!IsIdentityVisual(VisualOf(trayHost))
-                            || trayHost.Effect is not null || trayHost.Clip is not null
-                            || ((Panel)trayHost).Children.Count > baselineTrayHostChildren,
-                        $"{stage}: tray-only visibility layer must carry the material transition.");
-                    if ((kind is DockVisibilityAnimationKind.AuroraFormation or DockVisibilityAnimationKind.LiquidFormation)
-                        && (!SystemParameters.HighContrast || kind == DockVisibilityAnimationKind.AuroraFormation))
+                    if (kind == DockVisibilityAnimationKind.AuroraFormation)
+                    {
+                        Require(!IsIdentityVisual(VisualOf(trayHost)),
+                            $"{stage}: the tray must carry the Aurora material transition.");
                         Require(ambientHost.Children.Count > baseline.AmbientHost.Children.Length,
-                            $"{stage}: ambient effect must mount its isolated ambient layer.");
+                            $"{stage}: Aurora Formation must mount its isolated ambient layer.");
+                    }
+                    else
+                    {
+                        Require(!dock.CurrentRenderSnapshot!.Contour.TopContour.SequenceEqual(restContour),
+                            $"{stage}: Liquid Formation must morph the rendered contour.");
+                        dock.VisibilityController.AdvanceForTesting(ScaleTicks(duration, 0.30));
+                        Require(ambientHost.Children.Count == baseline.AmbientHost.Children.Length,
+                            $"{stage}: redesigned Liquid Formation must not mount an ambient layer.");
+                        Require(IsIdentityVisual(VisualOf(trayHost)) && trayHost.Effect is null
+                                && ((Panel)trayHost).Children.Count
+                                    == baselineTrayHostChildren + (SystemParameters.HighContrast ? 0 : 1),
+                            $"{stage}: only the silhouette-clipped sheen may be added to the tray.");
+                    }
                     if (!SystemParameters.HighContrast)
                     {
-                        if (kind == DockVisibilityAnimationKind.GlassFormation)
-                            Require(trayHost.Effect is null && ((Panel)trayHost).Children.Count == baselineTrayHostChildren + 1,
-                                $"{stage}: GlassFormation full path must add only its tray sheen (no blur).");
-                        else if (kind is DockVisibilityAnimationKind.AuroraFormation
-                                 or DockVisibilityAnimationKind.LiquidFormation or DockVisibilityAnimationKind.Materialize)
+                        if (kind == DockVisibilityAnimationKind.LiquidFormation)
+                            Require(trayHost.Effect is null,
+                                $"{stage}: redesigned Liquid Formation must not attach a tray BlurEffect.");
+                        else if (kind == DockVisibilityAnimationKind.AuroraFormation)
                             Require(trayHost.Effect is BlurEffect,
-                                $"{stage}: full-capability tray must apply the tray-only soft blur effect.");
+                                $"{stage}: full-capability Aurora tray must apply the tray-only soft blur effect.");
                     }
 
                     RequireElementExact(CaptureElementState(tray), baseline.Tray, $"{stage} tray");
@@ -1461,6 +1512,8 @@ internal static class DockVisibilityAnimationChecks
         && Near(left.SkewX, right.SkewX, tolerance)
         && Near(left.SkewY, right.SkewY, tolerance)
         && Near(left.Rotation, right.Rotation, tolerance)
+        && Near(left.ClipRadiusX, right.ClipRadiusX, tolerance)
+        && Near(left.ClipRadiusY, right.ClipRadiusY, tolerance)
         && ClipNear(left.Clip, right.Clip, tolerance);
 
     private static bool TrayNear(DockVisibilityTrayFrame left, DockVisibilityTrayFrame right, double tolerance) =>

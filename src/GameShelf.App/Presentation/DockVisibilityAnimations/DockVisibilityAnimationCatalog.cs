@@ -4,16 +4,14 @@ using GameShelf.Core.Settings;
 namespace GameShelf.App.Presentation.DockVisibilityAnimations;
 
 /// <summary>
-/// Ordered catalog/registry of Dock visibility-animation definitions. All persisted kinds
-/// appear in <see cref="AllKinds"/> in enum order; only kinds with a concrete definition are
-/// reported as implemented. Unimplemented kinds fall back safely to Glide at runtime and are
-/// reported as unavailable by the Settings preview instead of pretending to animate.
+/// Ordered catalog/registry of Dock visibility-animation definitions. Active persisted kinds
+/// appear in <see cref="AllKinds"/> in enum order. Retired or unknown persisted kinds fall
+/// back safely to Unfold (or Glide if Unfold is unavailable) and report fallback usage.
 ///
 /// Extension point for style implementations: add a concrete class deriving from
 /// <see cref="DockVisibilityAnimationDefinitionBase"/> (public or internal, parameterless
 /// constructor) in its own file under this namespace. The catalog discovers it from the
-/// application assembly on first use; implementers must not edit the catalog, controller or host.
-/// Explicit <see cref="Register"/> is also available for tests and dynamic overrides.
+/// application assembly on first use.
 /// </summary>
 public static class DockVisibilityAnimationCatalog
 {
@@ -22,39 +20,29 @@ public static class DockVisibilityAnimationCatalog
     private static readonly IReadOnlyDictionary<DockVisibilityAnimationKind, Metadata> MetadataByKind =
         new Dictionary<DockVisibilityAnimationKind, Metadata>
         {
-            [DockVisibilityAnimationKind.Unfold] = new("Unfold", "The dock reveals from its center with a clip and fade."),
-            [DockVisibilityAnimationKind.Glide] = new("Glide", "The dock slides up into place and fades in."),
-            [DockVisibilityAnimationKind.SpringRise] = new("Spring Rise", "The dock rises with a light spring settle."),
-            [DockVisibilityAnimationKind.Cascade] = new("Cascade", "Icons appear in a quick staggered sequence."),
-            [DockVisibilityAnimationKind.MagneticAssembly] = new("Magnetic Assembly", "Icons drift into place and settle together."),
-            [DockVisibilityAnimationKind.LiquidFormation] = new("Liquid Formation", "The dock forms with a soft fluid ease."),
-            [DockVisibilityAnimationKind.AuroraFormation] = new("Aurora Formation", "The dock appears with a soft aurora-style reveal."),
-            [DockVisibilityAnimationKind.Bloom] = new("Bloom", "The dock gently blooms into place."),
-            [DockVisibilityAnimationKind.CurtainReveal] = new("Curtain Reveal", "The dock reveals from center outward."),
-            [DockVisibilityAnimationKind.GlassFormation] = new("Glass Formation", "The dock fades in as a glass-like surface."),
-            [DockVisibilityAnimationKind.Materialize] = new("Materialize", "The dock materializes with a subtle scale and fade."),
-            [DockVisibilityAnimationKind.Wave] = new("Wave", "Icons rise in a small wave."),
+            [DockVisibilityAnimationKind.Unfold] = new("Unfold", "The dock unfolds outward from its center with a clean clip reveal and folds back in when hiding."),
+            [DockVisibilityAnimationKind.Glide] = new("Glide", "The dock slides smoothly up into place and tucks downward when hiding."),
+            [DockVisibilityAnimationKind.SpringRise] = new("Spring Rise", "The dock rises with a light spring settle and drops cleanly away when hiding."),
+            [DockVisibilityAnimationKind.Cascade] = new("Cascade", "Icons cascade into place and retract cohesively right to left when hiding."),
+            [DockVisibilityAnimationKind.LiquidFormation] = new("Liquid Formation", "The dock forms and retracts with natural surface-tension liquid movement."),
+            [DockVisibilityAnimationKind.AuroraFormation] = new("Aurora Formation", "Soft aurora light rises and converges into the dock, softening it back into light when hiding."),
+            [DockVisibilityAnimationKind.CurtainReveal] = new("Curtain Reveal", "The dock reveals upward from its bottom edge and lowers smoothly when hiding."),
             [DockVisibilityAnimationKind.None] = new("None", "No visibility animation.")
         };
 
     private static readonly object Sync = new();
     private static IReadOnlyDictionary<DockVisibilityAnimationKind, IDockVisibilityAnimationDefinition>? _definitions;
 
-    /// <summary>All persisted kinds in explicit enum/selector order.</summary>
+    /// <summary>All active kinds in explicit enum/selector order.</summary>
     public static readonly IReadOnlyList<DockVisibilityAnimationKind> AllKinds =
     [
         DockVisibilityAnimationKind.Unfold,
         DockVisibilityAnimationKind.Glide,
         DockVisibilityAnimationKind.SpringRise,
         DockVisibilityAnimationKind.Cascade,
-        DockVisibilityAnimationKind.MagneticAssembly,
         DockVisibilityAnimationKind.LiquidFormation,
         DockVisibilityAnimationKind.AuroraFormation,
-        DockVisibilityAnimationKind.Bloom,
         DockVisibilityAnimationKind.CurtainReveal,
-        DockVisibilityAnimationKind.GlassFormation,
-        DockVisibilityAnimationKind.Materialize,
-        DockVisibilityAnimationKind.Wave,
         DockVisibilityAnimationKind.None
     ];
 
@@ -105,8 +93,8 @@ public static class DockVisibilityAnimationCatalog
     }
 
     /// <summary>
-    /// Resolves the definition to play for a persisted kind. Unimplemented or invalid kinds fall
-    /// back to the implemented Glide definition and report <paramref name="usedFallback"/>.
+    /// Resolves the definition to play for a persisted kind. Retired, unimplemented or invalid
+    /// kinds fall back to Unfold (or Glide if unavailable) and report <paramref name="usedFallback"/>.
     /// </summary>
     public static IDockVisibilityAnimationDefinition Resolve(
         DockVisibilityAnimationKind kind,
@@ -122,9 +110,9 @@ public static class DockVisibilityAnimationCatalog
         }
 
         usedFallback = true;
-        if (!defined && TryGet(DockVisibilityAnimationSpec.Default.AppearanceKind, out definition))
+        if (TryGet(DockVisibilityAnimationKind.Unfold, out definition))
         {
-            effectiveKind = DockVisibilityAnimationSpec.Default.AppearanceKind;
+            effectiveKind = DockVisibilityAnimationKind.Unfold;
             return definition;
         }
         if (TryGet(DockVisibilityAnimationKind.Glide, out definition))
@@ -158,13 +146,11 @@ public static class DockVisibilityAnimationCatalog
             return definition.Description;
         return MetadataByKind.TryGetValue(kind, out var metadata)
             ? metadata.Description
-            : "This visibility animation is not implemented yet and falls back to Glide.";
+            : "This visibility animation is no longer available and falls back to Unfold.";
     }
 
     /// <summary>
     /// Explicitly registers or replaces a definition instance. Thread-safe via copy-on-write.
-    /// Intended for tests and for callers that construct definitions with non-default state;
-    /// normal styles in this assembly are discovered automatically without calling this.
     /// </summary>
     public static void Register(IDockVisibilityAnimationDefinition definition)
     {
@@ -220,11 +206,9 @@ public static class DockVisibilityAnimationCatalog
             }
             catch
             {
-                // A broken optional style must not take the catalog/live dock down; skip it.
                 continue;
             }
             if (!Enum.IsDefined(instance.Kind)) continue;
-            // Deterministic first registration wins; explicit Register can override afterwards.
             definitions.TryAdd(instance.Kind, instance);
         }
         return definitions;

@@ -7,6 +7,7 @@ public partial class FluentDialog : Window
     public FluentDialog(string title, string message, string confirm = "OK", bool cancellable = false)
     {
         InitializeComponent();
+        WindowTitleBarChrome.Attach(this);
         Title = Heading.Text = title;
         Message.Text = message;
         Confirm.Content = confirm;

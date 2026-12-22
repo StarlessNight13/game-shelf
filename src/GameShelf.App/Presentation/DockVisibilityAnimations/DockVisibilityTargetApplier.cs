@@ -138,6 +138,7 @@ internal sealed class DockVisibilityTrayApplier
     private Border? _sheenOverlay;
     private LinearGradientBrush? _sheenBrush;
     private TranslateTransform? _sheenTransform;
+    private Geometry? _appliedSheenGeometry;
     private DockVisibilityTrayFrame? _lastApplied;
     private bool _lastSheenSuppressed;
     private bool _lastAllowSoftBlur = true;
@@ -212,34 +213,11 @@ internal sealed class DockVisibilityTrayApplier
             if (_sheenOverlay is not null && _sheenTransform is not null)
             {
                 _sheenOverlay.Opacity = sheenOpacity;
-                _sheenOverlay.CornerRadius = cornerRadius;
-                if (_sheenGeometryProvider is not null)
-                {
-                    var geometry = _sheenGeometryProvider();
-                    var bounds = geometry?.Bounds ?? Rect.Empty;
-                    if (bounds.IsEmpty || !DockVisibilityMath.IsFiniteRect(bounds) || bounds.Width <= 0 || bounds.Height <= 0)
-                    {
-                        _sheenOverlay.Opacity = 0;
-                    }
-                    else
-                    {
-                        // The renderer occupies a full stage. Anchor brush coordinates to the
-                        // actual surface, then clip to its silhouette within that same stage.
-                        _sheenOverlay.HorizontalAlignment = HorizontalAlignment.Left;
-                        _sheenOverlay.VerticalAlignment = VerticalAlignment.Top;
-                        _sheenOverlay.Margin = new Thickness(bounds.X, bounds.Y, 0, 0);
-                        _sheenOverlay.Width = bounds.Width;
-                        _sheenOverlay.Height = bounds.Height;
-                        _sheenOverlay.CornerRadius = new CornerRadius(0);
-                        var clip = geometry!.Clone();
-                        clip.Transform = new TransformGroup { Children =
-                        {
-                            geometry.Transform.Clone(), new TranslateTransform(-bounds.X, -bounds.Y)
-                        }};
-                        clip.Freeze();
-                        _sheenOverlay.Clip = clip;
-                    }
-                }
+                if (_sheenGeometryProvider is null)
+                    _sheenOverlay.CornerRadius = cornerRadius;
+                else
+                    ApplySheenGeometry(_sheenOverlay, _sheenGeometryProvider());
+
                 var offset = DockVisibilityMath.FiniteOr(frame.SheenOffset, 0.5);
                 _sheenTransform.X = (offset - 0.5) * 2.0;
             }
@@ -386,6 +364,37 @@ internal sealed class DockVisibilityTrayApplier
         panel.Children.Add(_sheenOverlay);
     }
 
+    private void ApplySheenGeometry(Border overlay, Geometry? geometry)
+    {
+        if (geometry is { IsFrozen: true } && ReferenceEquals(_appliedSheenGeometry, geometry))
+            return;
+
+        _appliedSheenGeometry = null;
+        var bounds = geometry?.Bounds ?? Rect.Empty;
+        if (geometry is null || bounds.IsEmpty || !DockVisibilityMath.IsFiniteRect(bounds)
+            || bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            overlay.Opacity = 0;
+            return;
+        }
+
+        // Anchor the brush to the surface and clip within the same coordinate space.
+        overlay.HorizontalAlignment = HorizontalAlignment.Left;
+        overlay.VerticalAlignment = VerticalAlignment.Top;
+        overlay.Margin = new Thickness(bounds.X, bounds.Y, 0, 0);
+        overlay.Width = bounds.Width;
+        overlay.Height = bounds.Height;
+        overlay.CornerRadius = new CornerRadius(0);
+        var clip = geometry.Clone();
+        clip.Transform = new TransformGroup { Children =
+        {
+            geometry.Transform.Clone(), new TranslateTransform(-bounds.X, -bounds.Y)
+        }};
+        clip.Freeze();
+        overlay.Clip = clip;
+        _appliedSheenGeometry = geometry.IsFrozen ? geometry : null;
+    }
+
     private void RemoveSheenOverlay()
     {
         if (_sheenOverlay is not null && _target is Panel panel)
@@ -393,6 +402,7 @@ internal sealed class DockVisibilityTrayApplier
         _sheenOverlay = null;
         _sheenTransform = null;
         _sheenBrush = null;
+        _appliedSheenGeometry = null;
     }
 }
 

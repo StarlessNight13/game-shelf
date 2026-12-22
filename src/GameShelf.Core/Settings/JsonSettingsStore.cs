@@ -4,7 +4,10 @@ namespace GameShelf.Core.Settings;
 
 public sealed record SettingsLoadResult(UserSettings Settings, bool CanSave, string? Warning = null);
 
-/// <summary>One current-user writer; invalid/future data stays read-only until explicit reset.</summary>
+/// <summary>
+/// One current-user writer; invalid/future data stays read-only until explicit reset.
+/// File work (including the durable flush) runs on the thread pool, never on the caller's context.
+/// </summary>
 public sealed class JsonSettingsStore(string path)
 {
     public const int MaximumBytes = 1024 * 1024;
@@ -16,39 +19,41 @@ public sealed class JsonSettingsStore(string path)
 
     public async Task<SettingsLoadResult> LoadAsync(CancellationToken token = default)
     {
-        await _gate.WaitAsync(token);
+        await _gate.WaitAsync(token).ConfigureAwait(false);
+        try { return await Task.Run(() => LoadFilesAsync(token), CancellationToken.None).ConfigureAwait(false); }
+        finally { _gate.Release(); }
+    }
+
+    private async Task<SettingsLoadResult> LoadFilesAsync(CancellationToken token)
+    {
+        if (!File.Exists(FilePath) && !File.Exists(BackupPath))
+        { _canSave = true; return new(new(), true); }
         try
         {
-            if (!File.Exists(FilePath) && !File.Exists(BackupPath))
-            { _canSave = true; return new(new(), true); }
+            var settings = await ReadAsync(FilePath, token);
+            if (File.Exists(BackupPath))
+            {
+                try { await ReadAsync(BackupPath, token); }
+                catch (Exception backupError) when (IsStorageError(backupError))
+                {
+                    _canSave = false;
+                    return new(settings, false, "The settings backup is invalid, unavailable or from a newer version. Current preferences are in use; reset settings to enable edits and preserve both files.");
+                }
+            }
+            _canSave = true;
+            return new(settings, true);
+        }
+        catch (Exception exception) when (IsStorageError(exception))
+        {
+            _canSave = false;
             try
             {
-                var settings = await ReadAsync(FilePath, token);
-                if (File.Exists(BackupPath))
-                {
-                    try { await ReadAsync(BackupPath, token); }
-                    catch (Exception backupError) when (IsStorageError(backupError))
-                    {
-                        _canSave = false;
-                        return new(settings, false, "The settings backup is invalid, unavailable or from a newer version. Current preferences are in use; reset settings to enable edits and preserve both files.");
-                    }
-                }
-                _canSave = true;
-                return new(settings, true);
+                var backup = await ReadAsync(BackupPath, token);
+                return new(backup, false, "Settings could not be read. A validated backup is in use; reset settings to enable edits. The original file is preserved.");
             }
-            catch (Exception exception) when (IsStorageError(exception))
-            {
-                _canSave = false;
-                try
-                {
-                    var backup = await ReadAsync(BackupPath, token);
-                    return new(backup, false, "Settings could not be read. A validated backup is in use; reset settings to enable edits. The original file is preserved.");
-                }
-                catch (Exception backupError) when (IsStorageError(backupError))
-                { return new(new(), false, "Settings are invalid, unavailable or from a newer version. Defaults are in use; reset settings to enable edits. Existing files are preserved."); }
-            }
+            catch (Exception backupError) when (IsStorageError(backupError))
+            { return new(new(), false, "Settings are invalid, unavailable or from a newer version. Defaults are in use; reset settings to enable edits. Existing files are preserved."); }
         }
-        finally { _gate.Release(); }
     }
 
     public async Task SaveAsync(UserSettings settings, CancellationToken token = default)
@@ -56,32 +61,36 @@ public sealed class JsonSettingsStore(string path)
         settings.Validate();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(settings, Json);
         if (bytes.Length > MaximumBytes) throw new InvalidDataException("Settings are too large.");
-        await _gate.WaitAsync(token);
-        try
-        {
-            if (!_canSave) throw new InvalidDataException("Reset settings before editing preserved data.");
-            // Check the disk again before replacing it, including externally changed/future data.
-            if (File.Exists(FilePath)) await ReadAsync(FilePath, token);
-            if (File.Exists(BackupPath)) await ReadAsync(BackupPath, token);
-            await WriteAsync(bytes, token);
-        }
+        await _gate.WaitAsync(token).ConfigureAwait(false);
+        try { await Task.Run(() => ReplaceFilesAsync(bytes, token), CancellationToken.None).ConfigureAwait(false); }
         finally { _gate.Release(); }
+    }
+
+    private async Task ReplaceFilesAsync(byte[] bytes, CancellationToken token)
+    {
+        if (!_canSave) throw new InvalidDataException("Reset settings before editing preserved data.");
+        // Check the disk again before replacing it, including externally changed/future data.
+        if (File.Exists(FilePath)) await ReadAsync(FilePath, token);
+        if (File.Exists(BackupPath)) await ReadAsync(BackupPath, token);
+        await WriteAsync(bytes, token);
     }
 
     public async Task ResetAsync(CancellationToken token = default)
     {
-        await _gate.WaitAsync(token);
-        try
-        {
-            // Explicit reset archives both files rather than discarding unreadable data.
-            var suffix = ".preserved-" + Guid.NewGuid().ToString("N");
-            foreach (var file in new[] { FilePath, BackupPath })
-                if (File.Exists(file)) File.Move(file, file + suffix);
-            _canSave = false;
-            await WriteAsync(JsonSerializer.SerializeToUtf8Bytes(new UserSettings(), Json), token);
-            _canSave = true;
-        }
+        await _gate.WaitAsync(token).ConfigureAwait(false);
+        try { await Task.Run(() => ResetFilesAsync(token), CancellationToken.None).ConfigureAwait(false); }
         finally { _gate.Release(); }
+    }
+
+    private async Task ResetFilesAsync(CancellationToken token)
+    {
+        // Explicit reset archives both files rather than discarding unreadable data.
+        var suffix = ".preserved-" + Guid.NewGuid().ToString("N");
+        foreach (var file in new[] { FilePath, BackupPath })
+            if (File.Exists(file)) File.Move(file, file + suffix);
+        _canSave = false;
+        await WriteAsync(JsonSerializer.SerializeToUtf8Bytes(new UserSettings(), Json), token);
+        _canSave = true;
     }
 
     private async Task WriteAsync(byte[] bytes, CancellationToken token)
@@ -156,8 +165,26 @@ public sealed class JsonSettingsStore(string path)
             settings = settings with { DockBackground = migratedBackground };
         }
         // Version 0 is the same preference shape; version 1 formalizes bounds and backup behavior.
-        // Retired Action Bubble selections fall back without losing other preferences.
-        settings = settings with { Version = 1, Layout = (int)settings.Layout == 1 ? LayoutMode.Shelf : settings.Layout };
+        // Retired layout values (1 = Action Bubble, 3 = Carousel) and removed Dock launch/visibility
+        // animations fall back safely without losing other preferences.
+        var launchAnimation = UserSettings.IsRetiredDockLaunchAnimation((int)settings.DockLaunchAnimation)
+            ? DockLaunchAnimationKind.SpringBounce
+            : settings.DockLaunchAnimation;
+        var appearanceAnimation = UserSettings.IsRetiredDockVisibilityAnimation((int)settings.DockAppearanceAnimation)
+            ? DockVisibilityAnimationKind.Unfold
+            : settings.DockAppearanceAnimation;
+        var disappearanceAnimation = settings.DockDisappearanceAnimation is { } retiredDisappearance
+            && UserSettings.IsRetiredDockVisibilityAnimation((int)retiredDisappearance)
+            ? (DockVisibilityAnimationKind?)null
+            : settings.DockDisappearanceAnimation;
+        settings = settings with
+        {
+            Version = 1,
+            Layout = (int)settings.Layout is 1 or 3 ? LayoutMode.Shelf : settings.Layout,
+            DockLaunchAnimation = launchAnimation,
+            DockAppearanceAnimation = appearanceAnimation,
+            DockDisappearanceAnimation = disappearanceAnimation
+        };
         settings.Validate();
         return settings;
     }

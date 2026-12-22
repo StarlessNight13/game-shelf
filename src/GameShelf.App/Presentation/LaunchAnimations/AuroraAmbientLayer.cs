@@ -26,6 +26,8 @@ public sealed class AuroraAmbientLayer : Grid
     }
 
     private const int BaseLobeCount = 7;
+    // Cap for the endless drift/breathing loops only; emergence and fades stay at full rate.
+    private const int AmbientLoopFrameRate = 30;
     private readonly Canvas _field;
     private readonly Canvas _content;
     private readonly ScaleTransform _emergenceScale = new(1, 1);
@@ -257,6 +259,7 @@ public sealed class AuroraAmbientLayer : Grid
                 RepeatBehavior = RepeatBehavior.Forever,
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut }
             };
+            Timeline.SetDesiredFrameRate(opacity, AmbientLoopFrameRate);
             _content.BeginAnimation(OpacityProperty, opacity);
             _clocks.Add((_content, OpacityProperty));
             var scale = new DoubleAnimation(1, 1.035, duration)
@@ -265,6 +268,7 @@ public sealed class AuroraAmbientLayer : Grid
                 RepeatBehavior = RepeatBehavior.Forever,
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut }
             };
+            Timeline.SetDesiredFrameRate(scale, AmbientLoopFrameRate);
             _breatheScale.BeginAnimation(ScaleTransform.ScaleXProperty, scale);
             _breatheScale.BeginAnimation(ScaleTransform.ScaleYProperty, scale.Clone());
             _clocks.Add((_breatheScale, ScaleTransform.ScaleXProperty));
@@ -292,6 +296,8 @@ public sealed class AuroraAmbientLayer : Grid
                 BeginTime = TimeSpan.FromSeconds(lobe.Phase * seconds * 0.3),
                 EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
             };
+            Timeline.SetDesiredFrameRate(x, AmbientLoopFrameRate);
+            Timeline.SetDesiredFrameRate(y, AmbientLoopFrameRate);
             lobe.Drift.BeginAnimation(TranslateTransform.XProperty, x);
             lobe.Drift.BeginAnimation(TranslateTransform.YProperty, y);
             _clocks.Add((lobe.Drift, TranslateTransform.XProperty));

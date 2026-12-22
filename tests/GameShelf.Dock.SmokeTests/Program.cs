@@ -257,22 +257,16 @@ DockLaunchAnimationCatalog.ValidateComplete();
 checks++;
 var expectedMeta = new[]
 {
-    ("Spring Bounce", false, false, true, true, false, false),
-    ("Pulse", false, false, true, true, false, false),
-    ("Ripple", true, false, true, true, false, false),
-    ("Lift & Glow", true, false, true, true, false, false),
+    ("Liquid Surge", false, false, true, true, false, false),
+    ("Liquid Ripple", true, false, true, true, false, false),
     ("Energy Charge", true, true, true, true, false, false),
-    ("Ignition", true, false, true, true, false, false),
     ("Spotlight", true, false, true, true, false, false),
-    ("Ghost Trail", true, false, true, true, false, false),
-    ("Elastic Pop", false, false, true, true, false, false),
-    ("Progress Orbit", true, true, true, true, false, false),
     ("Shimmer", true, false, true, true, false, false),
     ("None", false, false, false, false, false, false),
     ("Aurora — Liquid Morph", false, true, true, false, true, true),
     ("Aurora — Dissolve", false, true, true, false, true, false)
 };
-Require(DockLaunchAnimationCatalog.All.Count == 14, "Catalog must cover all 14 kinds.");
+Require(DockLaunchAnimationCatalog.All.Count == 8, "Catalog must cover all 8 curated kinds.");
 for (var i = 0; i < expectedMeta.Length; i++)
 {
     var meta = DockLaunchAnimationCatalog.All[i];
@@ -300,7 +294,7 @@ var nanSpec = DockLaunchAnimationSpec.Normalize(new DockLaunchAnimationSpec { Sp
 Require(nanSpec.Speed == 1.0 && nanSpec.Intensity == 1.0, "Non-finite spec values must normalize to defaults.");
 Require((int)DockLaunchAnimationKind.SpringBounce == 0 && (int)DockLaunchAnimationKind.None == 11
     && (int)DockLaunchAnimationKind.AuroraLiquidMorph == 12 && (int)DockLaunchAnimationKind.AuroraDissolve == 13
-    && Enum.GetValues<DockLaunchAnimationKind>().Length == 14, "Launch animation enum values must stay stable 0..13.");
+    && Enum.GetValues<DockLaunchAnimationKind>().Length == 8, "Launch animation enum values must stay stable across the 8 curated entries.");
 foreach (var kind in Enum.GetValues<DockLaunchAnimationKind>())
 {
     var fromSettings = DockLaunchAnimationSpec.From(new UserSettings
@@ -356,12 +350,29 @@ foreach (var baseSize in new[] { 32.0, 40.0, 64.0 })
             "Lift must be absolutely capped at 10 base DIP.");
         Require(DockLaunchAnimationBounds.MagnifiedLiftDip(baseSize, intensity) <= 22.5 + 1e-9,
             "Magnified lift must never exceed 22.5 DIP.");
-        Require(DockLaunchAnimationBounds.ScaleExcess(0.10, intensity) <= DockLaunchAnimationBounds.MaximumScaleExcess
-            && DockLaunchAnimationBounds.RippleRadiusDip(baseSize, intensity) <= DockLaunchAnimationBounds.MaximumRippleRadiusDip
-            && DockLaunchAnimationBounds.ParticleTravelDip(baseSize, intensity) <= DockLaunchAnimationBounds.MaximumParticleTravelDip,
+        Require(DockLaunchAnimationBounds.ScaleExcess(0.10, intensity) <= DockLaunchAnimationBounds.MaximumScaleExcess,
             "Effect amplitudes must stay capped at max intensity.");
     }
 }
+foreach (var visualScale in new[] { 0.75, 1.0, 1.5 })
+{
+    foreach (var intensity in new[] { 0.5, 1.0, 1.5 })
+    {
+        var crest = DockLaunchAnimationBounds.LiquidCrestLiftDip(visualScale, intensity, 30.0);
+        Require(double.IsFinite(crest) && crest > 0
+            && crest <= DockLaunchAnimationBounds.MaximumLiquidCrestLiftDip * visualScale + 1e-9,
+            $"LiquidCrestLiftDip must stay positive, finite and capped ({visualScale}/{intensity}).");
+    }
+    Require(DockLaunchAnimationBounds.LiquidCrestLiftDip(visualScale, 1.5, 30.0)
+            > DockLaunchAnimationBounds.LiquidCrestLiftDip(visualScale, 0.5, 30.0),
+        $"Higher intensity must raise LiquidCrestLiftDip at scale {visualScale}.");
+    Require(DockLaunchAnimationBounds.LiquidCrestLiftDip(visualScale, 1.5, 200.0)
+            <= DockLaunchAnimationBounds.MaximumLiquidCrestLiftDip * visualScale + 1e-9,
+        $"LiquidCrestLiftDip must cap huge nominal requests at scale {visualScale}.");
+}
+Require(DockLaunchAnimationBounds.LiquidCrestLiftDip(double.NaN, 1.0, 30.0) == 30.0
+    && DockLaunchAnimationBounds.LiquidCrestLiftDip(1.0, double.NaN, -5.0) == 32.0,
+    "LiquidCrestLiftDip must sanitize non-finite/non-positive inputs.");
 Require(DockLaunchAnimationBounds.NormalizeBaseSize(double.NaN) == 40 && DockLaunchAnimationBounds.NormalizeBaseSize(10) == 32
     && DockLaunchAnimationBounds.NormalizeBaseSize(500) == 64, "Base sizes must normalize into 32..64 with a 40 fallback.");
 
@@ -390,8 +401,7 @@ Require(popFrames > 0 && popFrames < 600 && popOvershoot > 0.05 && popOvershoot 
 foreach (var terminal in new[] { CaseLaunchState.Requested, CaseLaunchState.Failed, CaseLaunchState.Demo, CaseLaunchState.Cancelled, CaseLaunchState.Suppressed })
 {
     Require(DockLaunchAnimationBounds.IsTerminal(terminal), $"{terminal} must be terminal.");
-    Require(DockLaunchAnimationBounds.ShouldStopImmediately(DockLaunchAnimationKind.EnergyCharge, terminal)
-        && DockLaunchAnimationBounds.ShouldStopImmediately(DockLaunchAnimationKind.ProgressOrbit, terminal),
+    Require(DockLaunchAnimationBounds.ShouldStopImmediately(DockLaunchAnimationKind.EnergyCharge, terminal),
         "Loading-dependent kinds must stop immediately on terminal states.");
     Require(!DockLaunchAnimationBounds.ShouldStopImmediately(DockLaunchAnimationKind.SpringBounce, terminal),
         "Finite kinds may settle on terminal states.");
@@ -420,84 +430,31 @@ foreach (var baseSize in new[] { 32.0, 40.0, 64.0 })
     foreach (var intensity in new[] { 0.5, 1.0, 1.5 })
     {
         var label = $"base {baseSize}, intensity {intensity}";
-        // Behind-layer halos: path diameter base+2; per-side extent incl. stroke must be <= 2 base DIP.
-        foreach (var (haloName, extent) in new[]
-        {
-            ("Ripple", DockLaunchAnimationBounds.CenteredExtentBeyondStageDip(baseSize,
-                DockLaunchAnimationBounds.RippleDiameterDip(baseSize, intensity), 2)),
-            ("Spotlight", DockLaunchAnimationBounds.CenteredExtentBeyondStageDip(baseSize,
-                DockLaunchAnimationBounds.SpotlightRingDiameterDip(baseSize, intensity), 2)),
-            ("ProgressOrbit", DockLaunchAnimationBounds.CenteredExtentBeyondStageDip(baseSize,
-                DockLaunchAnimationBounds.OrbitDiameterDip(baseSize, intensity), 1.5))
-        })
-        {
-            Require(extent <= DockLaunchAnimationBounds.MaximumExtentBeyondStageDip,
-                $"{haloName} behind-layer halo incl. stroke must extend <= 2 base DIP ({label}).");
-            Require(DockLaunchAnimationBounds.WithinWindowEnvelope(extent, extent, extent),
-                $"{haloName} behind-layer halo must fit the peak-magnification window envelope ({label}).");
-        }
-        Require(DockLaunchAnimationBounds.GlowWidthDip(baseSize, intensity) <= baseSize
-            && DockLaunchAnimationBounds.GlowHeightDip(DockLaunchAnimationBounds.GlowWidthDip(baseSize, intensity)) <= baseSize,
-            $"Glow must fit inside the stage horizontally ({label}).");
-        Require(DockLaunchAnimationBounds.WithinWindowEnvelope(
-                -1, DockLaunchAnimationBounds.GlowBottomBeyondStageDip, -1),
-            $"Glow bottom peek (2 base DIP) must fit the 8 DIP Connected padding at peak ({label}).");
         Require(DockLaunchAnimationBounds.WithinWindowEnvelope(0, 0, DockLaunchAnimationBounds.ShimmerExtentBeyondStageDip),
             $"Clipped shimmer must never escape the stage ({label}).");
-
-        var travel = DockLaunchAnimationBounds.ParticleTravelDip(baseSize, intensity);
-        Require(baseSize / 2 - 2 - travel >= 0 && baseSize / 2 - 2 + travel + 4 <= baseSize,
-            $"Ignition particles must stay on-stage horizontally ({label}).");
-        Require(travel <= baseSize, $"Ignition particles must stay on-stage vertically ({label}).");
 
         var lift = DockLaunchAnimationBounds.LiftDip(baseSize, intensity);
         var contentCases = new[]
         {
-            ("Pulse", DockLaunchAnimationBounds.ScaleExcess(0.10, intensity), 0.0),
-            ("LiftAndGlow", DockLaunchAnimationBounds.ScaleExcess(0.04, intensity), lift * 0.6),
-            ("Ignition", DockLaunchAnimationBounds.ScaleExcess(0.10, intensity), 0.0),
-            ("Spotlight", DockLaunchAnimationBounds.ScaleExcess(0.06, intensity), 0.0),
-            ("SpringBounce", 0.0, lift),
-            ("GhostTrail", 0.0, lift)
+            ("Spotlight", DockLaunchAnimationBounds.ScaleExcess(0.07, intensity), 0.0),
+            ("SpringBounce", 0.0, lift)
         };
         foreach (var (name, excess, caseLift) in contentCases)
             Require(DockLaunchAnimationBounds.ContentTopExtentMagnifiedDip(baseSize, excess, caseLift)
                     <= DockLaunchAnimationBounds.HeadroomDip,
                 $"{name} content top must stay within the 34 DIP headroom ({label}).");
-        var elasticPeakExcess = DockLaunchAnimationBounds.ScaleExcess(0.18, intensity) * popOvershoot;
-        Require(DockLaunchAnimationBounds.ContentTopExtentMagnifiedDip(baseSize, elasticPeakExcess, 0)
-                <= DockLaunchAnimationBounds.HeadroomDip,
-            $"ElasticPop overshoot must stay within the headroom ({label}).");
-
-        var ghostSize = DockLaunchAnimationBounds.GhostSizeDip(baseSize);
-        var ghostInset = (baseSize - ghostSize) / 2;
-        var ghostBottomBeyond = DockLaunchAnimationBounds.GhostStartOffsetDip(lift, 2) - ghostInset;
-        var ghostTopBeyond = DockLaunchAnimationBounds.LiftDip(baseSize, intensity) * 0.4 - ghostInset;
-        Require(DockLaunchAnimationBounds.WithinWindowEnvelope(ghostTopBeyond, ghostBottomBeyond, ghostSize / 2 - baseSize / 2),
-            $"Ghost trail extents must fit the window envelope ({label}).");
-        Require(DockLaunchAnimationBounds.WithinWindowEnvelope(0, ghostBottomBeyond, 0),
-            $"Ghost bottom must stay within the 8 DIP Connected padding at peak ({label}).");
     }
 }
 
 // Layer assignment (pure mirror of the WPF definitions' behind/front choices; the WPF layering
-// itself is Windows-only): Ripple/LiftAndGlow/Spotlight/GhostTrail behind-only, ProgressOrbit
-// ring behind + dot front, everything else front-only.
-foreach (var kind in new[]
-{
-    DockLaunchAnimationKind.Ripple, DockLaunchAnimationKind.LiftAndGlow,
-    DockLaunchAnimationKind.Spotlight, DockLaunchAnimationKind.GhostTrail
-})
+// itself is Windows-only): Ripple and Spotlight behind-only; Aurora scene-level; rest front-only.
+foreach (var kind in new[] { DockLaunchAnimationKind.Ripple, DockLaunchAnimationKind.Spotlight })
     Require(DockLaunchAnimationBounds.LayersForKind(kind).SetEquals([DockLaunchOverlayLayer.Behind]),
         $"{kind} must draw only in the behind layer.");
-Require(DockLaunchAnimationBounds.LayersForKind(DockLaunchAnimationKind.ProgressOrbit)
-        .SetEquals([DockLaunchOverlayLayer.Behind, DockLaunchOverlayLayer.Front]),
-    "ProgressOrbit must draw its ring behind and its orbiting dot in front.");
 foreach (var kind in new[]
 {
-    DockLaunchAnimationKind.SpringBounce, DockLaunchAnimationKind.Pulse, DockLaunchAnimationKind.EnergyCharge,
-    DockLaunchAnimationKind.Ignition, DockLaunchAnimationKind.ElasticPop, DockLaunchAnimationKind.Shimmer,
-    DockLaunchAnimationKind.None
+    DockLaunchAnimationKind.SpringBounce, DockLaunchAnimationKind.EnergyCharge,
+    DockLaunchAnimationKind.Shimmer, DockLaunchAnimationKind.None
 })
     Require(DockLaunchAnimationBounds.LayersForKind(kind).SetEquals([DockLaunchOverlayLayer.Front]),
         $"{kind} must draw only in the front layer (or not at all).");

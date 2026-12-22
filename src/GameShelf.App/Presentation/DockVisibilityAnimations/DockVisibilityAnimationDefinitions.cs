@@ -15,6 +15,7 @@ public abstract class DockVisibilityAnimationDefinitionBase : IDockVisibilityAni
     public abstract string DisplayName { get; }
     public virtual string Description => string.Empty;
     public abstract TimeSpan NominalDuration { get; }
+    public virtual TimeSpan NominalDisappearDuration => NominalDuration;
     public virtual bool UsesStagger => false;
     public virtual bool UsesTrayLayer => false;
     public virtual bool UsesAmbientLayer => false;
@@ -207,8 +208,9 @@ public sealed class GlideVisibilityAnimation : DockVisibilityAnimationDefinition
 {
     public override DockVisibilityAnimationKind Kind => DockVisibilityAnimationKind.Glide;
     public override string DisplayName => "Glide";
-    public override string Description => "The dock slides up into place and fades in.";
+    public override string Description => "The dock slides smoothly up into place and tucks downward when hiding.";
     public override TimeSpan NominalDuration => TimeSpan.FromMilliseconds(280);
+    public override TimeSpan NominalDisappearDuration => TimeSpan.FromMilliseconds(230);
     // At progress 0.90, EaseOutCubic(0.90) = 0.999 (< 0.2 DIP residual travel, well inside 8-DIP region padding),
     // opacity is 0.99, and no clip/tray/item/ambient overhang exists.
     public override double EarlyInputProgressThreshold => 0.90;
@@ -218,13 +220,24 @@ public sealed class GlideVisibilityAnimation : DockVisibilityAnimationDefinition
         ArgumentNullException.ThrowIfNull(context);
         var p = Clamp01(progress);
         if (p >= 1) return DockVisibilityFrame.Visible;
-        if (p <= 0) return new DockVisibilityFrame(0, 0, 1, 1, 0, SlideDistance(context), null);
+        var slide = SlideDistance(context);
+        if (p <= 0)
+            return new DockVisibilityFrame(0, 0, 1, 1, 0,
+                context.Direction == DockVisibilityDirection.Disappear ? slide * 0.85 : slide, null);
 
-        // Ease-out on normalized progress; sampled backward for disappearance this
-        // becomes the exact same visual timeline reversed (no double easing).
+        if (context.Direction == DockVisibilityDirection.Disappear)
+        {
+            // Intentional smooth downward tuck (no stalling then slamming).
+            var u = 1 - p;
+            var drop = EaseInCubic(u) * slide * 0.85;
+            var hideOpacity = 1 - SmoothStep(Remap01(u, 0.15, 0.95));
+            return new DockVisibilityFrame(p, Clamp01(hideOpacity), 1, 1, 0, drop, null);
+        }
+
+        // Appearance: smooth upward glide and fade in.
         var eased = EaseOutCubic(p);
         var opacity = EaseOutQuad(p);
-        var translateY = (1 - eased) * SlideDistance(context);
+        var translateY = (1 - eased) * slide;
         return new DockVisibilityFrame(p, Clamp01(opacity), 1, 1, 0, translateY, null);
     }
 

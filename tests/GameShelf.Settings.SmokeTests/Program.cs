@@ -4,10 +4,15 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using GameShelf.Core.Discovery;
+using GameShelf.App.Discovery;
+using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using GameShelf.App.Background;
+using GameShelf.App.Controls;
 using GameShelf.App.Hosting;
 using GameShelf.App.Presentation;
 using GameShelf.App.Presentation.DockVisibilityAnimations;
@@ -34,6 +39,7 @@ internal static class Program
             try
             {
                 await StorageAsync(root);
+                await DynamicAmbientLightingSettingsAsync(root);
                 ProjectionAndPlacement();
                 DockPreviewLayoutContracts();
                 DockLaunchAnimationPreviewContracts();
@@ -41,11 +47,13 @@ internal static class Program
                 DockPreviewPixelContracts();
                 LiquidDockSettingsPreviewContracts();
                 DockBackgroundSwatchContracts();
+                WindowTitleBarChromeContracts();
                 await FluentSettingsContractsAsync(root);
                 await SaveKeepsSettingsOpenAsync(root);
                 await CoordinatorAsync(root);
                 await DockSettingsAsync(root);
                 await BoardPreviewRoundTripAsync(root);
+                await LibraryPageContractsAsync(root);
                 NativeStartup(root);
                 Instance(root);
                 await TrayAsync(!background && args.Contains("--desktop"));
@@ -74,10 +82,140 @@ internal static class Program
     private static async Task FailsAsync<T>(Func<Task> action) where T : Exception
     { try { await action(); } catch (T) { return; } throw new InvalidOperationException("Expected " + typeof(T).Name); }
 
+    private static void WindowTitleBarChromeContracts()
+    {
+        const uint bodyDarkColorRef = 0x00202020u;
+        const int eInvalidArg = unchecked((int)0x80070057);
+
+        Check(WindowTitleBarChrome.ToColorRef(0x36, 0x3B, 0x44) == 0x00443B36u,
+            "Title bar COLORREF must use Win32 0x00BBGGRR byte order.");
+
+        var active = WindowTitleBarChrome.ResolvePalette(isActive: true, highContrast: false);
+        Check(active.UseDarkMode
+            && active.CaptionColor == WindowTitleBarChrome.ActiveCaptionColor
+            && active.CaptionColor != bodyDarkColorRef
+            && active.TextColor == WindowTitleBarChrome.ActiveTextColor,
+            "Active dark title bar must use a distinct caption shade and high-contrast text.");
+
+        var inactive = WindowTitleBarChrome.ResolvePalette(isActive: false, highContrast: false);
+        Check(inactive.UseDarkMode
+            && inactive.CaptionColor == WindowTitleBarChrome.InactiveCaptionColor
+            && inactive.CaptionColor != bodyDarkColorRef
+            && inactive.CaptionColor != active.CaptionColor
+            && inactive.TextColor == WindowTitleBarChrome.InactiveTextColor,
+            "Inactive dark title bar must stay distinct from both the body and the active caption.");
+
+        foreach (var isActive in new[] { true, false })
+        {
+            var hc = WindowTitleBarChrome.ResolvePalette(isActive, highContrast: true);
+            Check(!hc.UseDarkMode
+                && hc.CaptionColor == WindowTitleBarChrome.DwmwaColorDefault
+                && hc.TextColor == WindowTitleBarChrome.DwmwaColorDefault,
+                "High contrast must reset DWM title bar colors to system defaults.");
+        }
+
+        var calls = new List<(nint Handle, uint Attribute, uint Value)>();
+        int Record(nint handle, uint attribute, uint value)
+        {
+            calls.Add((handle, attribute, value));
+            return eInvalidArg;
+        }
+
+        WindowTitleBarChrome.ApplyToHandle(0, isActive: true, highContrast: false, Record);
+        Check(calls.Count == 0, "Zero HWND must not call DwmSetWindowAttribute.");
+
+        WindowTitleBarChrome.ApplyToHandle((nint)1234, isActive: true, highContrast: false, Record);
+        Check(calls.SequenceEqual([
+                ((nint)1234, WindowTitleBarChrome.DwmwaUseImmersiveDarkMode, 1u),
+                ((nint)1234, WindowTitleBarChrome.DwmwaCaptionColor, WindowTitleBarChrome.ActiveCaptionColor),
+                ((nint)1234, WindowTitleBarChrome.DwmwaTextColor, WindowTitleBarChrome.ActiveTextColor)
+            ]),
+            "Active dark handle update must apply dark mode, caption, and text colors even on E_INVALIDARG.");
+
+        calls.Clear();
+        WindowTitleBarChrome.ApplyToHandle((nint)1234, isActive: false, highContrast: false, Record);
+        Check(calls.SequenceEqual([
+                ((nint)1234, WindowTitleBarChrome.DwmwaUseImmersiveDarkMode, 1u),
+                ((nint)1234, WindowTitleBarChrome.DwmwaCaptionColor, WindowTitleBarChrome.InactiveCaptionColor),
+                ((nint)1234, WindowTitleBarChrome.DwmwaTextColor, WindowTitleBarChrome.InactiveTextColor)
+            ]),
+            "Inactive dark handle update must apply dark mode, inactive caption, and inactive text colors.");
+
+        calls.Clear();
+        WindowTitleBarChrome.ApplyToHandle((nint)1234, isActive: true, highContrast: true, Record);
+        Check(calls.SequenceEqual([
+                ((nint)1234, WindowTitleBarChrome.DwmwaCaptionColor, WindowTitleBarChrome.DwmwaColorDefault),
+                ((nint)1234, WindowTitleBarChrome.DwmwaTextColor, WindowTitleBarChrome.DwmwaColorDefault)
+            ]),
+            "High contrast handle update must skip dark mode and reset caption and text colors.");
+
+        var fixtureGame = new GameEntry("title-bar-fixture", "Fixture", "Demo", "#000000", IsDemo: true);
+        Window[] dialogs =
+        [
+            new FluentDialog("Fixture", "Message"),
+            new BoardColorPicker("Fixture", Color.FromRgb(0x36, 0x3B, 0x44)),
+            new MetadataWindow(new UserSettings(), fixtureGame, (_, _) => { })
+        ];
+        foreach (var dialog in dialogs)
+        {
+            Check(WindowTitleBarChrome.IsAttached(dialog)
+                && new WindowInteropHelper(dialog).Handle == 0,
+                $"{dialog.GetType().Name} must attach title bar chrome without allocating an HWND.");
+            WindowTitleBarChrome.Attach(dialog);
+            Check(WindowTitleBarChrome.IsAttached(dialog)
+                && new WindowInteropHelper(dialog).Handle == 0,
+                $"Double-attaching title bar chrome to {dialog.GetType().Name} must be idempotent.");
+            dialog.Close();
+            Check(!WindowTitleBarChrome.IsAttached(dialog)
+                && new WindowInteropHelper(dialog).Handle == 0,
+                $"Closing {dialog.GetType().Name} must detach title bar chrome without allocating an HWND.");
+        }
+    }
+
+    /// <summary>No store continuation (flush/replace/re-read) may return to the caller's UI context.</summary>
+    private static async Task StoreLeavesCallerContextAsync(string path)
+    {
+        var store = new JsonSettingsStore(path);
+        var caller = new CountingContext();
+        var previous = SynchronizationContext.Current;
+        Task work;
+        SynchronizationContext.SetSynchronizationContext(caller);
+        try { work = RunAsync(); }
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+        await work;
+        Check(caller.Posts == 0, "Settings file work resumed on the caller's context.");
+
+        // Started under the counting context; the test itself never captures it.
+        async Task RunAsync()
+        {
+            await store.LoadAsync().ConfigureAwait(false);
+            SynchronizationContext.SetSynchronizationContext(caller);
+            var save = store.SaveAsync(new());
+            SynchronizationContext.SetSynchronizationContext(null);
+            await save.ConfigureAwait(false);
+            SynchronizationContext.SetSynchronizationContext(caller);
+            var reset = store.ResetAsync();
+            SynchronizationContext.SetSynchronizationContext(null);
+            await reset.ConfigureAwait(false);
+        }
+    }
+
+    private sealed class CountingContext : SynchronizationContext
+    {
+        private int _posts;
+        public int Posts => Volatile.Read(ref _posts);
+        public override void Post(SendOrPostCallback callback, object? state)
+        {
+            Interlocked.Increment(ref _posts);
+            base.Post(callback, state);
+        }
+    }
+
     private static async Task StorageAsync(string root)
     {
         var path = Path.Combine(root, "storage", "settings.json");
         var store = new JsonSettingsStore(path);
+        await StoreLeavesCallerContextAsync(Path.Combine(root, "context", "settings.json"));
         var initial = await store.LoadAsync();
         Check(initial.CanSave && !initial.Settings.LaunchAtLogon && initial.Settings.DesktopMode
             && !initial.Settings.EnableShelfDragging, "Fresh settings must use the desktop widget with startup and dragging disabled.");
@@ -161,10 +299,56 @@ internal static class Program
         Check((await File.ReadAllTextAsync(backupOnlyStore.BackupPath)).Contains("99"), "Future backup was silently overwritten.");
     }
 
+    private static async Task DynamicAmbientLightingSettingsAsync(string root)
+    {
+        static void CheckAmbient(UserSettings settings, DynamicAmbientLightingValues expected, string message) =>
+            Check(DynamicAmbientLightingValues.From(settings) == expected, message);
+
+        // Old persisted settings omit the lighting properties entirely.
+        var path = Path.Combine(root, "ambient-legacy.json");
+        await File.WriteAllTextAsync(path, "{\"version\":1,\"bottomOffset\":35}");
+        var session = new SettingsSession(new JsonSettingsStore(path), new FixtureStartup());
+        await session.LoadAsync();
+        Check(session.Current.BottomOffset == 35, "Legacy ambient fixture lost its other saved values.");
+        CheckAmbient(session.Current, DynamicAmbientLightingValues.Default,
+            "Omitted Dynamic Ambient Lighting settings must load the disabled defaults.");
+        Check(!session.Current.DynamicAmbientLightingEnabled
+            && Near(session.Current.DynamicAmbientLightingIntensityPercent, UserSettings.DefaultDynamicAmbientLightingIntensityPercent)
+            && Near(session.Current.DynamicAmbientLightingRadiusDip, UserSettings.DefaultDynamicAmbientLightingRadiusDip)
+            && Near(session.Current.DynamicAmbientLightingTransitionSpeedPercent, UserSettings.DefaultDynamicAmbientLightingTransitionSpeedPercent),
+            "Omitted Dynamic Ambient Lighting properties must use the UserSettings defaults.");
+
+        var custom = new DynamicAmbientLightingValues(true, 125, 180, 150);
+        var modified = custom.ApplyTo(session.Current);
+        CheckAmbient(modified, custom, "Dynamic Ambient Lighting values must round-trip through the record helpers.");
+
+        // Preview exposes the draft in the session; rollback restores the loaded defaults.
+        session.BeginPreview();
+        session.Preview(modified);
+        CheckAmbient(session.Current, custom, "Preview must expose unsaved Dynamic Ambient Lighting values.");
+        session.RollbackPreview();
+        CheckAmbient(session.Current, DynamicAmbientLightingValues.Default,
+            "Rollback must restore the saved Dynamic Ambient Lighting values.");
+
+        // Saving the preview persists non-default values across a fresh store load.
+        session.BeginPreview();
+        session.Preview(modified);
+        await session.SavePreviewAsync(modified, updateStartup: false);
+        Check(!session.IsPreviewing, "Saving a preview must end the preview session.");
+        var persisted = (await new JsonSettingsStore(path).LoadAsync()).Settings;
+        CheckAmbient(persisted, custom, "Saved Dynamic Ambient Lighting values must survive reload.");
+        var raw = await File.ReadAllTextAsync(path);
+        Check(raw.Contains("\"dynamicAmbientLightingEnabled\": true")
+            && raw.Contains("\"dynamicAmbientLightingIntensityPercent\": 125")
+            && raw.Contains("\"dynamicAmbientLightingRadiusDip\": 180")
+            && raw.Contains("\"dynamicAmbientLightingTransitionSpeedPercent\": 150"),
+            "Saved Dynamic Ambient Lighting values must persist under their UserSettings property names.");
+    }
+
     private static void ProjectionAndPlacement()
     {
         GameEntry Entry(string id) => new(id, id, "fixture", "#000000");
-        var settings = new UserSettings { GameOrder = ["absent", "b", "a"], HiddenGames = ["a"] };
+        var settings = new UserSettings { UsageSortingEnabled = false, GameOrder = ["absent", "b", "a"], HiddenGames = ["a"] };
         Check(settings.Project([Entry("a"), Entry("c"), Entry("b"), Entry("d")]).Select(game => game.Id).SequenceEqual(["b", "c", "d"]), "Projection reordered new IDs or exposed hidden games.");
         Check(settings.Project([Entry("absent"), Entry("b")]).First().Id == "absent", "Returning IDs lost their order.");
         var original = Entry("b") with { LaunchTarget = "ignored legacy fixture", Installation = new("steam", "20", "fixture", InstallationState.Installed) };
@@ -392,20 +576,18 @@ internal static class Program
                 .Contains("screen edge", StringComparison.OrdinalIgnoreCase),
             "Glide must be described as sliding into place, matching the implemented effect.");
         Check(DockVisibilityAnimationSettingsHelper.EffectiveDescription(DockVisibilityAnimationKind.None, null)
-                .Contains("Reverse Appearance", StringComparison.Ordinal),
-            "Reverse Appearance must stay explicit in the effective description.");
-        Check(DockVisibilityAnimationSettingsHelper.DescribeSpeed(100) == "Normal (100%)"
-            && DockVisibilityAnimationSettingsHelper.DescribeSpeed(150) == "Fast (150%)"
-            && DockVisibilityAnimationSettingsHelper.DescribeSpeed(75) == "Slow (75%)"
-            && DockVisibilityAnimationSettingsHelper.DescribeIntensity(100) == "Medium (100%)"
-            && DockVisibilityAnimationSettingsHelper.DescribeIntensity(75) == "Gentle (75%)"
-            && DockVisibilityAnimationSettingsHelper.DescribeIntensity(125) == "Strong (125%)",
-            "Visibility speed/intensity labels must show Normal/Medium defaults and retain the numeric percent.");
+                .Contains("Match Appearance", StringComparison.Ordinal),
+            "Match Appearance must stay explicit in the effective description.");
+        var swatch = new HexColorBrushConverter();
+        Color? SwatchColor(string text) =>
+            (swatch.Convert(text, typeof(Brush), null, System.Globalization.CultureInfo.InvariantCulture) as SolidColorBrush)?.Color;
+        Check(SwatchColor(" #80FF4D6D ") == Color.FromRgb(0xFF, 0x4D, 0x6D) && SwatchColor("#FF4") == Colors.Transparent,
+            "Dock color swatches must show the saved opaque color and stay empty for incomplete text.");
         Check(!DockVisibilityAnimationSettingsHelper.Animates(DockVisibilityAnimationKind.None, null)
             && !DockVisibilityAnimationSettingsHelper.Animates(DockVisibilityAnimationKind.None, DockVisibilityAnimationKind.None)
             && DockVisibilityAnimationSettingsHelper.Animates(DockVisibilityAnimationKind.None, DockVisibilityAnimationKind.Glide)
             && DockVisibilityAnimationSettingsHelper.Animates(DockVisibilityAnimationKind.Unfold, null),
-            "Reverse Appearance resolving to None must count as no animation; only explicit kinds animate.");
+            "Match Appearance resolving to None must count as no animation; only explicit kinds animate.");
         // Selector choices, names and descriptions come from the shared visibility catalog.
         var appearanceSelector = new ComboBox();
         DockVisibilityAnimationSettingsHelper.PopulateAppearanceSelector(appearanceSelector);
@@ -432,7 +614,7 @@ internal static class Program
                 .SequenceEqual(DockVisibilityAnimationCatalog.AllKinds.Select(kind => kind.ToString()))
             && disappearanceChoices.Skip(1).Select(item => item.Content as string)
                 .SequenceEqual(DockVisibilityAnimationCatalog.AllKinds.Select(DockVisibilityAnimationCatalog.DisplayName)),
-            "Disappearance choices must lead with Reverse Appearance and derive the remaining names/order from the shared catalog.");
+            "Disappearance choices must lead with Match Appearance and derive the remaining names/order from the shared catalog.");
 
         // Isolated illustration: the same DockVisibilityAnimationController used by the live Dock
         // plays bounded previews without a dock window, launch or desktop interaction.
@@ -807,13 +989,13 @@ internal static class Program
             && preview.VisibilityTraySheenSuppressedForTesting == SystemParameters.HighContrast,
             "Separate preview tray must expose its rounded corner radius and suppress sheen only in high contrast.");
         var sheenPlaysBefore = preview.VisibilityPreviewPlayCount;
-        Check(preview.PlayVisibilityPreview(spec with { AppearanceKind = DockVisibilityAnimationKind.GlassFormation }, DockVisibilityDirection.Appear).Outcome == DockVisibilityPreviewOutcome.Played
+        Check(preview.PlayVisibilityPreview(spec with { AppearanceKind = DockVisibilityAnimationKind.LiquidFormation }, DockVisibilityDirection.Appear).Outcome == DockVisibilityPreviewOutcome.Played
             && preview.VisibilityPreviewPlayCount == sheenPlaysBefore + 1,
-            "Glass Formation preview must start before the tray sheen check.");
+            "Liquid Formation preview must start before the tray sheen check.");
         var sawSheenBorder = false;
         for (var step = 0; step < 40 && preview.IsVisibilityPreviewActive && !sawSheenBorder; step++)
         {
-            preview.AdvanceVisibilityPreviewForTesting(TimeSpan.FromMilliseconds(10));
+            preview.AdvanceVisibilityPreviewForTesting(TimeSpan.FromMilliseconds(20));
             var trayPanel = (Panel)preview.TrayVisibilityHostForTesting;
             var sheen = trayPanel.Children.OfType<Border>().FirstOrDefault();
             if (sheen is null) continue;
@@ -830,12 +1012,12 @@ internal static class Program
         preview.BackgroundSpec = previousBackgroundSpec with { Kind = DockBackgroundKind.Transparent };
         Check(preview.VisibilityTraySheenSuppressedForTesting,
             "Transparent preview tray must suppress visibility sheen.");
-        Check(preview.PlayVisibilityPreview(spec with { AppearanceKind = DockVisibilityAnimationKind.GlassFormation }, DockVisibilityDirection.Appear).Outcome == DockVisibilityPreviewOutcome.Played,
-            "Glass Formation preview must restart for the transparent-sheen check.");
+        Check(preview.PlayVisibilityPreview(spec with { AppearanceKind = DockVisibilityAnimationKind.LiquidFormation }, DockVisibilityDirection.Appear).Outcome == DockVisibilityPreviewOutcome.Played,
+            "Liquid Formation preview must restart for the transparent-sheen check.");
         var transparentSheenSeen = false;
         for (var step = 0; step < 50 && preview.IsVisibilityPreviewActive; step++)
         {
-            preview.AdvanceVisibilityPreviewForTesting(TimeSpan.FromMilliseconds(10));
+            preview.AdvanceVisibilityPreviewForTesting(TimeSpan.FromMilliseconds(20));
             var trayPanel = (Panel)preview.TrayVisibilityHostForTesting;
             if (trayPanel.Children.OfType<Border>().Any()) transparentSheenSeen = true;
         }
@@ -850,12 +1032,12 @@ internal static class Program
             "Connected preview tray must expose its squared-bottom corner radii.");
         if (!SystemParameters.HighContrast)
         {
-            Check(preview.PlayVisibilityPreview(spec with { AppearanceKind = DockVisibilityAnimationKind.GlassFormation }, DockVisibilityDirection.Appear).Outcome == DockVisibilityPreviewOutcome.Played,
-                "Glass Formation preview must restart for the Connected-sheen radius check.");
+            Check(preview.PlayVisibilityPreview(spec with { AppearanceKind = DockVisibilityAnimationKind.LiquidFormation }, DockVisibilityDirection.Appear).Outcome == DockVisibilityPreviewOutcome.Played,
+                "Liquid Formation preview must restart for the Connected-sheen radius check.");
             var sawConnectedSheen = false;
             for (var step = 0; step < 40 && preview.IsVisibilityPreviewActive && !sawConnectedSheen; step++)
             {
-                preview.AdvanceVisibilityPreviewForTesting(TimeSpan.FromMilliseconds(10));
+                preview.AdvanceVisibilityPreviewForTesting(TimeSpan.FromMilliseconds(20));
                 var trayPanel = (Panel)preview.TrayVisibilityHostForTesting;
                 var sheen = trayPanel.Children.OfType<Border>().FirstOrDefault();
                 if (sheen is null) continue;
@@ -986,16 +1168,14 @@ internal static class Program
 
         Check(preview.IsLiquidSurfaceVisibleForTesting
             && preview.PreviewSceneForTesting.Visibility == Visibility.Collapsed
-            && preview.CoverMode == DockCoverMode.LiquidBleed
             && preview.AnchorMode == DockAnchorMode.EdgeConnected,
-            "Enabling Liquid preview must show the liquid surface with default Edge-Connected / Liquid Bleed modes.");
+            "Enabling Liquid preview must show the liquid surface with default Edge-Connected anchor.");
 
         var initialSnap = preview.CurrentLiquidRenderSnapshotForTesting
             ?? throw new InvalidOperationException("Liquid preview must publish an initial render snapshot.");
         Check(initialSnap.Contour.TopContour.Count == 128
             && initialSnap.Contour.BottomContour.Count == 40
             && initialSnap.Items.Count == DockSettingsPreview.LiquidPreviewItemCount
-            && Math.Abs(initialSnap.BleedMix - 1.0) < 0.001
             && Math.Abs(initialSnap.EdgeMix - 1.0) < 0.001
             && Math.Abs(initialSnap.Contour.BottomY - initialSnap.Contour.StageHeight) < 0.001
             && initialSnap.Items.All(item => Math.Abs(item.BleedImageScale - 1.0) < 0.0001),
@@ -1005,22 +1185,20 @@ internal static class Program
         Check(originalArtworks.All(art => art is not null),
             "Liquid Settings preview must supply borrowed placeholder artwork for all items.");
 
-        // Smooth morph + crossfade to Circles / Floating without instant snap.
-        preview.SetLiquidModes(DockCoverMode.Circles, DockAnchorMode.Floating);
+        // Smooth morph to Floating without instant snap.
+        preview.SetLiquidAnchor(DockAnchorMode.Floating);
         var midRunning = false;
-        var sawIntermediateBleed = false;
         var sawIntermediateEdge = false;
         for (var step = 0; step < 12; step++)
         {
             midRunning = preview.AdvanceLiquidPreviewForTesting(TimeSpan.FromMilliseconds(16));
             var mid = preview.CurrentLiquidRenderSnapshotForTesting!;
-            if (mid.BleedMix is > 0.05 and < 0.95) sawIntermediateBleed = true;
             if (mid.EdgeMix is > 0.05 and < 0.95) sawIntermediateEdge = true;
         }
-        Check(midRunning && sawIntermediateBleed && sawIntermediateEdge,
-            "Switching Covers/Anchor must smoothly crossfade and morph through intermediate frames.");
+        Check(midRunning && sawIntermediateEdge,
+            "Switching Anchor must smoothly morph through intermediate frames.");
 
-        // Advance to settled Floating / Circles endpoint and verify scaled 26 DIP gap.
+        // Advance to settled Floating endpoint and verify 26 DIP gap (default non-responsive preview metrics).
         for (var step = 0; step < 240; step++)
         {
             if (!preview.AdvanceLiquidPreviewForTesting(TimeSpan.FromMilliseconds(16)))
@@ -1028,31 +1206,33 @@ internal static class Program
         }
         var settled = preview.CurrentLiquidRenderSnapshotForTesting!;
         Check(!preview.IsLiquidRenderingAttachedForTesting
-            && Math.Abs(settled.BleedMix - 0.0) < 0.01
             && Math.Abs(settled.EdgeMix - 0.0) < 0.01
             && Math.Abs((settled.Contour.StageHeight - settled.Contour.BottomY) - 26.0) < 0.05
             && settled.Items.Zip(originalArtworks, (item, art) => ReferenceEquals(item.Artwork, art)).All(same => same),
-            "Settled Floating / Circles preview must detach rendering, show the 26 DIP gap, and reuse artwork instances.");
+            "Settled Floating preview must detach rendering, show the 26 DIP gap, and reuse artwork instances.");
 
-        // Hover wave preview raises the focused item and exposes title/hover values.
+        // Hover wave preview raises top and lowers bottom symmetrically in Floating Liquid Bleed.
+        var restMinTop = settled.Contour.TopContour.Min(p => p.Y);
+        var restMaxBottom = settled.Contour.BottomContour.Max(p => p.Y);
         preview.SetLiquidHoverPreview(true, DockSettingsPreview.LiquidDefaultHoverIndex);
         for (var step = 0; step < 60; step++)
             preview.AdvanceLiquidPreviewForTesting(TimeSpan.FromMilliseconds(16));
         var hovered = preview.CurrentLiquidRenderSnapshotForTesting!;
         var hoveredItem = hovered.Items[DockSettingsPreview.LiquidDefaultHoverIndex];
-        Check(hoveredItem.HoverProgress > 0.5 && hoveredItem.TitleVisibility > 0.5 && hoveredItem.LocalWaveLift > 1.0,
-            "Liquid hover preview must lift the focused item and reveal its title.");
+        Check(hoveredItem.HoverProgress > 0.5 && hoveredItem.TitleVisibility > 0.5 && hoveredItem.LocalWaveLift > 1.0
+            && hovered.Contour.TopContour.Min(p => p.Y) < restMinTop - 1.0
+            && hovered.Contour.BottomContour.Max(p => p.Y) > restMaxBottom + 1.0,
+            "Floating Liquid Bleed hover preview must lift top, bulge bottom, and reveal the focused item's title.");
         preview.SetLiquidHoverPreview(false);
 
         // Reduced motion snaps immediately with zero active rendering subscription.
         preview.ReducedMotionOverrideForTesting = true;
-        preview.SetLiquidModes(DockCoverMode.LiquidBleed, DockAnchorMode.EdgeConnected);
+        preview.SetLiquidAnchor(DockAnchorMode.EdgeConnected);
         var snapped = preview.CurrentLiquidRenderSnapshotForTesting!;
         Check(!preview.IsLiquidRenderingAttachedForTesting
-            && Math.Abs(snapped.BleedMix - 1.0) < 0.001
             && Math.Abs(snapped.EdgeMix - 1.0) < 0.001
             && snapped.ReducedMotion,
-            "Reduced motion must snap liquid modes immediately with no rendering loop.");
+            "Reduced motion must snap liquid anchor immediately with no rendering loop.");
 
         // High Contrast propagates cleanly to renderer snapshot.
         preview.HighContrastOverrideForTesting = true;
@@ -1063,7 +1243,7 @@ internal static class Program
         // Single-loop coexistence with Visibility preview and Launch preview.
         preview.HighContrastOverrideForTesting = false;
         preview.ReducedMotionOverrideForTesting = false;
-        preview.SetLiquidModes(DockCoverMode.Circles, DockAnchorMode.EdgeConnected);
+        preview.SetLiquidAnchor(DockAnchorMode.EdgeConnected);
         Check(preview.PlayVisibilityPreview(new DockVisibilityAnimationSpec
             {
                 AppearanceKind = DockVisibilityAnimationKind.Glide,
@@ -1076,7 +1256,7 @@ internal static class Program
         Check(preview.IsLiquidSurfaceVisibleForTesting,
             "Cancelling a visibility preview must restore the liquid preview surface.");
 
-        // Offscreen pixel sanity across both anchors/covers and HC inside the Settings Viewbox.
+        // Offscreen pixel sanity across both anchors and HC inside the Settings Viewbox.
         var viewbox = new Viewbox
         {
             MaxHeight = 190,
@@ -1085,20 +1265,18 @@ internal static class Program
             Child = preview
         };
         var root = new Border { Width = 640, Height = 190, Padding = new Thickness(8), Child = viewbox };
-        foreach (var (cover, anchor, hc) in new[]
+        foreach (var (anchor, hc) in new[]
                  {
-                     (DockCoverMode.LiquidBleed, DockAnchorMode.EdgeConnected, false),
-                     (DockCoverMode.Circles, DockAnchorMode.EdgeConnected, false),
-                     (DockCoverMode.LiquidBleed, DockAnchorMode.Floating, false),
-                     (DockCoverMode.Circles, DockAnchorMode.Floating, false),
-                     (DockCoverMode.LiquidBleed, DockAnchorMode.EdgeConnected, true)
+                     (DockAnchorMode.EdgeConnected, false),
+                     (DockAnchorMode.Floating, false),
+                     (DockAnchorMode.EdgeConnected, true)
                  })
         {
             preview.HighContrastOverrideForTesting = hc;
-            preview.SetLiquidModes(cover, anchor, snap: true);
+            preview.SetLiquidAnchor(anchor, snap: true);
             var bmp = RenderDetachedPreview(root, 640, 190);
             Check(bmp.PixelWidth == 640 && bmp.PixelHeight == 190,
-                $"Offscreen liquid preview render failed for {cover}/{anchor}/hc={hc}.");
+                $"Offscreen liquid preview render failed for {anchor}/hc={hc}.");
         }
         preview.HandlePreviewUnloaded();
         Check(!preview.IsLiquidRenderingAttachedForTesting,
@@ -1111,6 +1289,30 @@ internal static class Program
         await session.LoadAsync();
         await session.SaveAsync(new UserSettings { Layout = LayoutMode.Dock });
         await CheckDockEditorAsync(session, session.Current);
+
+        var floatingSession = new SettingsSession(new JsonSettingsStore(Path.Combine(root, "fluent-dock-visible.json")), new FixtureStartup());
+        await floatingSession.LoadAsync();
+        await floatingSession.SaveAsync(new UserSettings
+        {
+            Layout = LayoutMode.Dock,
+            DockAnchorMode = DockAnchorMode.Floating,
+            DockWidthPercent = 75
+        });
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var editor = new SettingsWindow(floatingSession, [],
+            [new("fixture-monitor", new Rect(0, 0, 1920, 1080), new Rect(0, 0, 1920, 1040), true)],
+            () => Task.CompletedTask);
+        editor.Closed += (_, _) => closed.TrySetResult();
+        try
+        {
+            Check(((StackPanel)editor.FindName("DockCornerRadiusOptions")).Visibility == Visibility.Visible,
+                "Floating corner radius options must start visible when saved anchor is Floating.");
+            Check(((StackPanel)editor.FindName("DockHorizontalPositionOptions")).Visibility == Visibility.Visible,
+                "Dock horizontal position options must start visible when saved width is below 100%.");
+            Check(!((Button)editor.FindName("Save")).IsEnabled,
+                "Save must start disabled for a clean Floating narrow-width Dock draft.");
+        }
+        finally { editor.Close(); await closed.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
     }
 
     private static RenderTargetBitmap RenderDetachedPreview(FrameworkElement root, int width, int height)
@@ -1290,7 +1492,6 @@ internal static class Program
             DockBackgroundCustomTintOpacity = 0.44,
             DockBackgroundCustomLuminosity = 0.37,
             DockAnchorMode = DockAnchorMode.Floating,
-            DockCoverMode = DockCoverMode.Circles,
             DockShadow = true,
             DockShadowOpacity = 0.35,
             DockLaunchAnimation = DockLaunchAnimationKind.Ripple,
@@ -1314,7 +1515,6 @@ internal static class Program
             && reloaded.DockBackgroundCustomTintColor == "#A0B0C0" && Math.Abs(reloaded.DockBackgroundCustomTintOpacity - 0.44) < 0.0001
             && Math.Abs(reloaded.DockBackgroundCustomLuminosity - 0.37) < 0.0001
             && reloaded.DockAnchorMode == DockAnchorMode.Floating
-            && reloaded.DockCoverMode == DockCoverMode.Circles
             && reloaded.DockShadow && Math.Abs(reloaded.DockShadowOpacity - 0.35) < 0.0001
             && reloaded.DockLaunchAnimation == DockLaunchAnimationKind.Ripple
             && Math.Abs(reloaded.DockLaunchAnimationSpeed - 1.25) < 0.0001
@@ -1337,7 +1537,7 @@ internal static class Program
         var draft = session.Current with
         {
             DockStyle = DockStyle.Connected, DockIconSize = 64, DockHorizontalPosition = 1, DockBottomOffset = 200,
-            DockAnchorMode = DockAnchorMode.Floating, DockCoverMode = DockCoverMode.Circles,
+            DockAnchorMode = DockAnchorMode.Floating,
             DockBackground = DockBackgroundKind.MicaAlt, DockBackgroundCustomColor = "#334455",
             DockBackgroundCustomOpacity = 0.55, DockBackgroundCustomTintColor = "#667788",
             DockBackgroundCustomTintOpacity = 0.81, DockBackgroundCustomLuminosity = 0.25,
@@ -1358,7 +1558,6 @@ internal static class Program
             && session.Current.DockBackgroundCustomTintColor == "#667788" && Math.Abs(session.Current.DockBackgroundCustomTintOpacity - 0.81) < 0.0001
             && Math.Abs(session.Current.DockBackgroundCustomLuminosity - 0.25) < 0.0001
             && session.Current.DockAnchorMode == DockAnchorMode.Floating
-            && session.Current.DockCoverMode == DockCoverMode.Circles
             && !session.Current.DockShadow && Math.Abs(session.Current.DockShadowOpacity - 0.8) < 0.0001
             && session.Current.DockLaunchAnimation == DockLaunchAnimationKind.AuroraDissolve
             && Math.Abs(session.Current.DockLaunchAnimationSpeed - 0.75) < 0.0001
@@ -1385,7 +1584,6 @@ internal static class Program
             && session.Current.DockBackgroundCustomColor == "#203040" && session.Current.DockBackgroundCustomTintColor == "#A0B0C0"
             && Math.Abs(session.Current.DockBackgroundCustomLuminosity - 0.37) < 0.0001
             && session.Current.DockAnchorMode == DockAnchorMode.Floating
-            && session.Current.DockCoverMode == DockCoverMode.Circles
             && session.Current.DockShadow
             && Math.Abs(session.Current.DockShadowOpacity - 0.35) < 0.0001
             && session.Current.DockLaunchAnimation == DockLaunchAnimationKind.Ripple
@@ -1407,7 +1605,6 @@ internal static class Program
             && afterEditor.DockBottomOffset == original.DockBottomOffset
             && afterEditor.DockBackground == original.DockBackground
             && afterEditor.DockAnchorMode == original.DockAnchorMode
-            && afterEditor.DockCoverMode == original.DockCoverMode
             && afterEditor.DockBackgroundCustomColor == original.DockBackgroundCustomColor
             && Math.Abs(afterEditor.DockBackgroundCustomOpacity - original.DockBackgroundCustomOpacity) < 0.0001
             && afterEditor.DockBackgroundCustomTintColor == original.DockBackgroundCustomTintColor
@@ -1433,7 +1630,7 @@ internal static class Program
         var savedDraft = original with
         {
             DockIconSize = 56, DockHorizontalPosition = 0.75, DockBottomOffset = 24,
-            DockAnchorMode = DockAnchorMode.Floating, DockCoverMode = DockCoverMode.Circles,
+            DockAnchorMode = DockAnchorMode.Floating,
             DockBackground = DockBackgroundKind.Transparent, DockBackgroundCustomColor = "#445566",
             DockBackgroundCustomOpacity = 0.55, DockBackgroundCustomTintColor = "#778899",
             DockBackgroundCustomTintOpacity = 0.33, DockBackgroundCustomLuminosity = 0.9,
@@ -1450,7 +1647,7 @@ internal static class Program
         await session.SavePreviewAsync(savedDraft, updateStartup: false);
         var saved = (await new JsonSettingsStore(path).LoadAsync()).Settings;
         Check(saved.DockIconSize == 56 && saved.DockHorizontalPosition == 0.75 && saved.DockBottomOffset == 24
-            && saved.DockAnchorMode == DockAnchorMode.Floating && saved.DockCoverMode == DockCoverMode.Circles
+            && saved.DockAnchorMode == DockAnchorMode.Floating
             && saved.DockBackground == DockBackgroundKind.Transparent && saved.DockBackgroundCustomColor == "#445566"
             && Math.Abs(saved.DockBackgroundCustomOpacity - 0.55) < 0.0001 && saved.DockBackgroundCustomTintColor == "#778899"
             && Math.Abs(saved.DockBackgroundCustomTintOpacity - 0.33) < 0.0001 && Math.Abs(saved.DockBackgroundCustomLuminosity - 0.9) < 0.0001
@@ -1572,52 +1769,164 @@ internal static class Program
     {
         var runtimePreviews = 0;
         UserSettings? animationDraft = null;
+        UserSettings? idleDraft = null;
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var editor = new SettingsWindow(session, [],
             [new("fixture-monitor", new Rect(0, 0, 1920, 1080), new Rect(0, 0, 1920, 1040), true)],
             () => { runtimePreviews++; return Task.CompletedTask; },
-            previewAnimation: (draft, direction) => { animationDraft = draft; return "Live preview fixture"; });
+            previewAnimation: (draft, direction) => { animationDraft = draft; return "Live preview fixture"; },
+            previewIdleAnimation: draft => { idleDraft = draft; return "Idle preview fixture"; });
         editor.Closed += (_, _) => closed.TrySetResult();
         try
         {
+            Check(WindowTitleBarChrome.IsAttached(editor),
+                "Settings window must attach title bar chrome.");
             Check(editor.FindName("DockPreview") is null && editor.FindName("ShelfPreview") is null
                 && editor.FindName("DockLaunchAnimationReplay") is null
                 && editor.FindName("DockAppearancePreviewButton") is null
                 && editor.FindName("DockLiquidHoverPreview") is null,
                 "Settings must not contain embedded illustrations or illustration replay controls.");
             foreach (var name in new[] { "PreviewLaunchAnimation", "PreviewAppearanceAnimation", "PreviewDisappearanceAnimation" })
-                Check(editor.FindName(name) is Button { Content: "Preview animation" },
+                Check(editor.FindName(name) is Button { ToolTip: "Preview animation" } button
+                    && AutomationProperties.GetName(button).StartsWith("Preview ", StringComparison.Ordinal),
                     "Each animation selector must expose an explicit Preview animation button.");
+            Check(editor.WindowStartupLocation == WindowStartupLocation.CenterScreen,
+                "Settings window must open centered on screen rather than over the bottom-aligned owner.");
             Check(editor.Content is Grid { Margin: var margin } && margin == new Thickness(8),
                 "Settings content and footer must retain a compact 8-DIP outer inset.");
-            var covers = (RadioButton)editor.FindName("DockCoverModeCircles");
+            Check(editor.FindName("DockCoverModeCircles") is null
+                && editor.FindName("DockCoverModeLiquidBleed") is null,
+                "Removed Circles/Covers radio buttons must not exist in Dock settings.");
             var anchor = (RadioButton)editor.FindName("DockAnchorModeFloating");
-            Check(covers.ReadLocalValue(FrameworkElement.StyleProperty) == DependencyProperty.UnsetValue
-                && anchor.ReadLocalValue(FrameworkElement.StyleProperty) == DependencyProperty.UnsetValue,
+            var edgeAnchor = (RadioButton)editor.FindName("DockAnchorModeEdgeConnected");
+            var cornerRadiusOptions = (StackPanel)editor.FindName("DockCornerRadiusOptions");
+            var cornerRadiusSlider = (Slider)editor.FindName("DockCornerRadiusSlider");
+            var widthSlider = (Slider)editor.FindName("DockWidthSlider");
+            var horizontalOptions = (StackPanel)editor.FindName("DockHorizontalPositionOptions");
+            var horizontalSlider = (Slider)editor.FindName("DockHorizontalPositionSlider");
+            Check(anchor.ReadLocalValue(FrameworkElement.StyleProperty) == DependencyProperty.UnsetValue,
                 "Dock selectors must inherit the Fluent RadioButton style.");
-            covers.IsChecked = true;
+            Check(cornerRadiusOptions.Visibility == (saved.DockAnchorMode == DockAnchorMode.Floating ? Visibility.Visible : Visibility.Collapsed),
+                "Floating corner radius visibility must match the saved anchor mode.");
+            Check(horizontalOptions.Visibility == (saved.DockWidthPercent < 100 - 1e-6 ? Visibility.Visible : Visibility.Collapsed),
+                "Dock horizontal position visibility must match whether saved width is below 100%.");
+
             anchor.IsChecked = true;
-            var launch = (ComboBox)editor.FindName("DockLaunchAnimationSelector");
+            Check(cornerRadiusOptions.Visibility == Visibility.Visible,
+                "Floating anchor must show Floating corner radius options.");
+            cornerRadiusSlider.Value = 36;
+            edgeAnchor.IsChecked = true;
+            Check(cornerRadiusOptions.Visibility == Visibility.Collapsed,
+                "Edge-Connected anchor must hide Floating corner radius options.");
+            anchor.IsChecked = true;
+            Check(cornerRadiusOptions.Visibility == Visibility.Visible && Math.Abs(cornerRadiusSlider.Value - 36) < 1e-6,
+                "Switching back to Floating must show Floating corner radius and preserve its value.");
+
+            var widthReset = (Button)editor.FindName("ResetDockWidthSlider");
+            widthSlider.Value = 100;
+            Check(widthReset.Visibility == Visibility.Hidden, "A Dock slider at its default must not offer a reset.");
+            widthSlider.Value = 80;
+            Check(widthReset.Visibility == Visibility.Visible, "A changed Dock slider must offer its reset.");
+            Check(horizontalOptions.Visibility == Visibility.Visible,
+                "Dock width below 100% must show horizontal position options.");
+            horizontalSlider.Value = 0.25;
+            widthSlider.Value = 100;
+            Check(horizontalOptions.Visibility == Visibility.Collapsed,
+                "Dock width at 100% must hide horizontal position options.");
+            widthSlider.Value = 75;
+            Check(horizontalOptions.Visibility == Visibility.Visible && Math.Abs(horizontalSlider.Value - 0.25) < 1e-6,
+                "Lowering Dock width below 100% must show horizontal position and preserve its value.");
+
+            ((Button)editor.FindName("ResetDockPlacementOptions")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(Math.Abs(widthSlider.Value - 100) < 1e-6 && horizontalOptions.Visibility == Visibility.Collapsed,
+                "Resetting position and size must restore 100% width and hide horizontal position options.");
+            Check(widthReset.Visibility == Visibility.Hidden, "Resetting the section must also hide its slider resets.");
+            Check(edgeAnchor.IsChecked == true && cornerRadiusOptions.Visibility == Visibility.Collapsed,
+                "Resetting position and size must restore Edge-Connected and hide Floating corner radius options.");
+
+            cornerRadiusSlider.Value = saved.DockCornerRadius;
+            widthSlider.Value = saved.DockWidthPercent;
+            horizontalSlider.Value = saved.DockHorizontalPosition;
+            anchor.IsChecked = true;
+            var regularSelector = (ComboBox)editor.FindName("DockStyleSelector");
+            regularSelector.ApplyTemplate();
+            foreach (var name in new[] { "DockLaunchAnimationSelector", "DockAppearanceAnimationSelector",
+                "DockDisappearanceAnimationSelector", "DockIdleAnimationSelector" })
+            {
+                var selector = (ComboBox)editor.FindName(name);
+                selector.ApplyTemplate();
+                Check(selector.Template is { } template && ReferenceEquals(template, regularSelector.Template)
+                    && template.FindName("PART_Popup", selector) is Popup { Child: not null },
+                    $"{name} must use the same Fluent dropdown template as the other Settings selectors.");
+            }
+            var launch = (GameShelf.App.Controls.AnimationSelectorComboBox)editor.FindName("DockLaunchAnimationSelector");
+            var launchTags = launch.Items.OfType<ComboBoxItem>().Select(item => item.Tag as string).ToArray();
+            var expectedLaunchTags = DockLaunchAnimationCatalog.All.Select(m => m.Kind.ToString()).ToArray();
+            Check(launchTags.Length == 8 && launchTags.SequenceEqual(expectedLaunchTags),
+                "Launch animation selector must expose the 8 curated Liquid-native options in catalog order.");
+            foreach (var kind in Enum.GetValues<DockLaunchAnimationKind>())
+            {
+                Check(DockLaunchAnimationSettingsHelper.TrySelectByTag(launch, kind)
+                    && DockLaunchAnimationSettingsHelper.SelectedKind(launch, DockLaunchAnimationKind.None) == kind,
+                    $"Launch animation selector must round-trip non-contiguous kind {kind}.");
+            }
+            DockLaunchAnimationSettingsHelper.TrySelectByTag(launch, DockLaunchAnimationKind.None);
+            animationDraft = null;
             DockLaunchAnimationSettingsHelper.TrySelectByTag(launch, DockLaunchAnimationKind.Ripple);
+            Check(animationDraft?.DockLaunchAnimation == DockLaunchAnimationKind.Ripple,
+                "Selecting a launch animation must trigger an immediate live preview.");
+            // Mouse-wheel scrolling on a closed selector must never change its selected item.
+            var wheelArgs = new System.Windows.Input.MouseWheelEventArgs(
+                System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120)
+            {
+                RoutedEvent = UIElement.PreviewMouseWheelEvent,
+                Source = launch
+            };
+            launch.RaiseEvent(wheelArgs);
+            Check(DockLaunchAnimationSettingsHelper.SelectedKind(launch, DockLaunchAnimationKind.None) == DockLaunchAnimationKind.Ripple
+                && wheelArgs.Handled,
+                "Mouse-wheel scrolling on AnimationSelectorComboBox must not change selection.");
+            var idle = (GameShelf.App.Controls.AnimationSelectorComboBox)editor.FindName("DockIdleAnimationSelector");
+            var idleItems = idle.Items.OfType<ComboBoxItem>().Select(item => item.Tag as string).ToArray();
+            Check(idleItems.SequenceEqual(["None", "Liquid", "SurfaceSheen", "Ripples", "BreathingTide"]),
+                "Idle animation selector must expose every idle option in order.");
+            foreach (var kind in new[] { DockIdleAnimationKind.SurfaceSheen, DockIdleAnimationKind.Ripples, DockIdleAnimationKind.BreathingTide })
+            {
+                Check(DockIdleAnimationSettingsHelper.TrySelectByTag(idle, kind)
+                    && idleDraft?.DockIdleAnimation == kind
+                    && ((TextBlock)editor.FindName("DockIdleAnimationDescription")).Text == DockIdleAnimationSettingsHelper.DescriptionFor(kind),
+                    $"Selecting {kind} must update its description and trigger immediate preview.");
+            }
+            DockIdleAnimationSettingsHelper.TrySelectByTag(idle, DockIdleAnimationKind.Liquid);
+            Check(idleDraft?.DockIdleAnimation == DockIdleAnimationKind.Liquid
+                && ((TextBlock)editor.FindName("DockIdleAnimationDescription")).Text.Contains("liquid", StringComparison.OrdinalIgnoreCase),
+                "Selecting Liquid idle animation must update its description and trigger immediate preview.");
+            ((Button)editor.FindName("ResetIdleAnimationOptions")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(DockIdleAnimationSettingsHelper.SelectedKind(idle, DockIdleAnimationKind.Liquid) == DockIdleAnimationKind.None,
+                "Resetting idle animation must restore None.");
+            DockIdleAnimationSettingsHelper.TrySelectByTag(idle, DockIdleAnimationKind.Liquid);
             Check(((StackPanel)editor.FindName("DockLaunchAnimationColorOptions")).Visibility == Visibility.Visible,
                 "Launch effect options must still follow the selected animation without an illustration.");
             ((Button)editor.FindName("PreviewLaunchAnimation")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(animationDraft?.DockLaunchAnimation == DockLaunchAnimationKind.Ripple
-                && animationDraft.DockCoverMode == DockCoverMode.Circles
+                && animationDraft.DockAnchorMode == DockAnchorMode.Floating
                 && session.Current == saved && runtimePreviews == 0,
                 "Animation preview must forward the unsaved draft to the live Dock without saving or applying preferences.");
             var preview = (Button)editor.FindName("Apply");
             Check(Equals(preview.Content, "Preview"), "The runtime preview action must be labeled Preview.");
             preview.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(runtimePreviews == 1 && session.Current.DockCoverMode == DockCoverMode.Circles
+            Check(runtimePreviews == 1
                 && session.Current.DockAnchorMode == DockAnchorMode.Floating
                 && session.Current.DockLaunchAnimation == DockLaunchAnimationKind.Ripple
+                && session.Current.DockIdleAnimation == DockIdleAnimationKind.Liquid
                 && session.Current.DockStyle == saved.DockStyle
                 && session.Current.DockBackground == saved.DockBackground
                 && session.Current.DockBottomOffset == saved.DockBottomOffset,
                 "Preview must update runtime preferences while preserving legacy settings.");
         }
         finally { editor.Close(); await closed.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+        Check(!WindowTitleBarChrome.IsAttached(editor),
+            "Closing Settings must detach title bar chrome.");
         Check(session.Current == saved, "Closing Settings must restore the preferences from before Preview.");
     }
 
@@ -1836,8 +2145,15 @@ internal static class Program
         dialog.Closed += (_, _) => closed.TrySetResult();
         Check(handler.RequestCount == 0 && !Directory.Exists(Path.Combine(root, "updates-fixture")),
             "Opening settings performed an update request or created a staging directory.");
-        ((Button)dialog.FindName("CheckUpdates")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var check = (Button)dialog.FindName("CheckUpdates");
+        var cancel = (Button)dialog.FindName("CancelUpdate");
+        bool Shown(string name) => ((Button)dialog.FindName(name)).Visibility == Visibility.Visible;
+        Check(Shown("CheckUpdates") && !Shown("CancelUpdate") && !Shown("DownloadUpdate") && !Shown("InstallUpdate"),
+            "Updates must start by offering only the check.");
+        check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(Shown("CheckUpdates") && !check.IsEnabled && Shown("CancelUpdate") && cancel.IsEnabled,
+            "A running check must stay in place, disabled, beside its Cancel action.");
         Check(handler.RequestCount == 1, "The explicit update check did not issue exactly one request.");
         dialog.Close();
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -1912,7 +2228,11 @@ internal static class Program
             Check(Math.Abs(((Slider)editor.FindName("ItemSize")).Value - saved.ShelfItemScale * 100) < 0.0001
                 && ((Slider)editor.FindName("Bottom")).Value == saved.BottomOffset,
                 "The background editor did not load supported Shelf preferences.");
+            var sizeReset = (Button)editor.FindName("ResetItemSize");
+            ((Slider)editor.FindName("ItemSize")).Value = 100;
+            Check(sizeReset.Visibility == Visibility.Hidden, "Shelf item size at its default must not offer a reset.");
             ((Slider)editor.FindName("ItemSize")).Value = 80;
+            Check(sizeReset.Visibility == Visibility.Visible, "A changed Shelf item size must offer its reset.");
             ((Slider)editor.FindName("Bottom")).Value = 48;
             shelfMonitors.SelectedIndex = 2;
             Check(dockMonitors.SelectedIndex == 2, "The selected non-primary display must sync before Apply.");
@@ -1944,6 +2264,217 @@ internal static class Program
         CheckBoardSettings(session.Current, saved, "Closing the board editor did not restore the saved preferences.");
         Check(session.Current.MonitorDevice == saved.MonitorDevice && session.Current.Layout == saved.Layout,
             "Closing the background editor did not restore the saved display or layout.");
+    }
+
+    /// <summary>Library page behavior on a dialog that is never shown, with a temporary manual catalog.</summary>
+    private static async Task LibraryPageContractsAsync(string root)
+    {
+        var folder = Path.Combine(root, "library-page");
+        Directory.CreateDirectory(folder);
+        var manual = new ManualGameLibrarySource(Path.Combine(folder, "manual.json"));
+        var fixture = new FixtureLibrarySource(
+        [
+            new("steam:10", "Amber Orchard", "STEAM", "#335577", Installation: new("steam", "10", folder, InstallationState.Installed)),
+            new("steam:20", "Brass Tides", "STEAM", "#775533", Installation: new("steam", "20", folder, InstallationState.Installed)),
+            new("steam:30", "Cinder Vale", "STEAM", "#447744", Installation: new("steam", "30", folder, InstallationState.Installed))
+        ]);
+        using var library = new LibraryController(new GameLibraryCatalog([fixture, manual]), manual);
+        await library.RefreshAsync(true);
+        var path = Path.Combine(folder, "settings.json");
+        var session = new SettingsSession(new JsonSettingsStore(path), new FixtureStartup());
+        await session.LoadAsync();
+        await session.SaveAsync(session.Current with
+        {
+            InstalledLibrary = true, GameOrder = ["steam:20", "epic:gone", "steam:10"], HiddenGames = ["steam:10"],
+            UsageSortingEnabled = true, UsageSortDirection = UsageSortDirection.LeftToRight
+        }, updateStartup: false);
+
+        static async Task SettleAsync() => await Dispatcher.CurrentDispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+        static bool Dirty(SettingsWindow window) => ((Button)window.FindName("Save")).IsEnabled;
+        static async Task CloseAsync(SettingsWindow window)
+        {
+            var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.Closed += (_, _) => closed.TrySetResult();
+            window.Close();
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        (SettingsWindow, LibrarySettingsView) Open()
+        {
+            var window = new SettingsWindow(session, library.Snapshot.Games, [], () => Task.CompletedTask, library: library);
+            return (window, (LibrarySettingsView)window.FindName("LibraryView"));
+        }
+
+        var (dialog, view) = Open();
+        var sort = (ComboBox)view.FindName("SortBy");
+        var search = (TextBox)view.FindName("Search");
+        var hiddenOnly = (ToggleButton)view.FindName("HiddenOnly");
+        UserSettings Draft() => view.ApplyTo(session.Current);
+        LibraryGameRow Row(string id) => view.Rows.Single(row => row.Id == id);
+        string Order() => string.Join(",", view.Rows.Select(row => row.Id));
+        await SettleAsync();
+        Check(!Dirty(dialog), "Opening the library page dirtied the draft.");
+        Check(Order() == "steam:20,epic:gone,steam:10,steam:30", "Rows must follow the saved order with new games last.");
+
+        // Sorting: one selector, both directions, manual keeps the direction.
+        Check(sort.SelectedIndex == 2, "Saved usage sorting was not selected.");
+        foreach (var (index, direction) in new[]
+        {
+            (1, UsageSortDirection.CenterOut), (2, UsageSortDirection.LeftToRight), (3, UsageSortDirection.RightToLeft)
+        })
+        {
+            sort.SelectedIndex = index;
+            Check(Draft().UsageSortingEnabled && Draft().UsageSortDirection == direction, "Sort selector mapped to the wrong direction.");
+            sort.SelectedIndex = 0;
+            Check(!Draft().UsageSortingEnabled && Draft().UsageSortDirection == direction, "Manual order lost the usage direction.");
+        }
+        sort.SelectedIndex = 1;
+        Check(!view.Move(Row("steam:10"), -1) && !Row("steam:10").CanMove, "Usage sorting must disable moving.");
+        sort.SelectedIndex = 0;
+
+        // Moving and its limits.
+        Check(!view.Move(Row("steam:20"), -1) && !view.Move(Row("steam:30"), 1), "A move left the list.");
+        Check(view.Move(Row("steam:30"), -3) && Order() == "steam:30,steam:20,epic:gone,steam:10", "Move to top failed.");
+        Check(view.Move(Row("steam:30"), 1) && Order() == "steam:20,steam:30,epic:gone,steam:10"
+            && Draft().GameOrder.SequenceEqual(view.Rows.Select(row => row.Id)), "Move down did not reach the draft.");
+        search.Text = "brass";
+        Check(view.ShownRows.Single().Id == "steam:20" && !view.Move(Row("steam:20"), 1) && Row("steam:20").MoveBlocked is not null,
+            "A search must filter the list and disable moves.");
+        search.Text = "no such game";
+        Check(view.ShownRows.Count == 0 && ((FrameworkElement)view.FindName("EmptyState")).Visibility == Visibility.Visible,
+            "A search without results needs its empty state.");
+        search.Text = "";
+        hiddenOnly.IsChecked = true;
+        Check(view.ShownRows.Single().Id == "steam:10" && !view.Move(Row("steam:10"), -1), "The hidden filter must disable moves.");
+        hiddenOnly.IsChecked = false;
+
+        // Visibility round trip.
+        Row("steam:20").Visible = false;
+        Check(Draft().HiddenGames.Order().SequenceEqual(["steam:10", "steam:20"]), "Hiding did not reach the draft.");
+        Row("steam:10").Visible = true;
+        Check(Draft().HiddenGames.SequenceEqual(["steam:20"]), "Showing did not reach the draft.");
+
+        // Not-found rows.
+        var gone = Row("epic:gone");
+        Check(!gone.IsFound && gone.Title == "gone" && gone.Detail.Contains("Not found", StringComparison.Ordinal)
+            && gone.ToolTip.Contains("epic:gone", StringComparison.Ordinal), "A missing game lost its label or id.");
+        static string[] Headers(ContextMenu menu) => menu.Items.OfType<MenuItem>().Select(item => (string)item.Header).ToArray();
+        var goneMenu = view.BuildMenu(gone);
+        goneMenu.PlacementTarget = new Button { FontFamily = (FontFamily)view.FindResource("GlyphFontFamily") };
+        Check(goneMenu.Items.OfType<MenuItem>().All(item => item.FontFamily.Equals(SystemFonts.MenuFontFamily)),
+            "The game menu inherited its trigger's icon font.");
+        Check(Headers(goneMenu).Contains("Remove from list")
+            && !Headers(view.BuildMenu(Row("steam:20"))).Any(header => header.StartsWith("Remove", StringComparison.Ordinal))
+            && !view.BuildMenu(gone).Items.OfType<MenuItem>().First().IsEnabled, "Menu actions do not match the row.");
+        view.Forget(gone);
+        Check(!Draft().GameOrder.Contains("epic:gone") && !Draft().HiddenGames.Contains("epic:gone"), "Remove from list kept the id.");
+
+        // A library change keeps unsaved order, visibility and selection.
+        var games = (ListBox)view.FindName("Games");
+        games.SelectedItem = Row("steam:20");
+        var edited = Order();
+        fixture.Games.Add(new("steam:40", "Dune Lantern", "STEAM", "#556677", Installation: new("steam", "40", folder, InstallationState.Installed)));
+        fixture.Games.RemoveAll(game => game.Id == "steam:30");
+        await view.RefreshLibraryAsync();
+        Check(Order() == edited + ",steam:40" && !Row("steam:30").IsFound && Row("steam:30").Title == "Cinder Vale"
+            && !Row("steam:20").Visible && ReferenceEquals(games.SelectedItem, Row("steam:20")),
+            "Merging a refreshed library lost unsaved edits.");
+
+        // Adding uses a real executable header but never runs the file.
+        var executable = Path.Combine(folder, "Owned Fixture Game.exe");
+        File.Copy(Environment.ProcessPath!, executable);
+        var addedId = ManualGameLibrarySource.Identity(executable);
+        ((CheckBox)view.FindName("Installed")).IsChecked = false;
+        await view.AddAsync(executable);
+        Check(Row(addedId) is { IsFound: true, IsManual: true, Title: "Owned Fixture Game" } && view.Rows[^1].Id == addedId
+            && library.UsesInstalledLibrary && !Draft().InstalledLibrary, "Adding a game lost the draft library mode or did not show it in the list.");
+        Check(Headers(view.BuildMenu(Row(addedId))).Contains("Remove from library…"), "A manual game cannot be removed.");
+
+        // Game details stay in the draft until Save.
+        var detailsDialog = view.CreateDetailsDialog(Row(addedId))!;
+        ((TextBox)detailsDialog.FindName("GameTitle")).Text = "Renamed fixture";
+        ((TextBox)detailsDialog.FindName("Notes")).Text = "Draft note";
+        ((Button)detailsDialog.FindName("Save")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await SettleAsync();
+        Check(Row(addedId).Title == "Renamed fixture" && Draft().Metadata[addedId] == new GameMetadata("Renamed fixture", "Draft note")
+            && !session.Current.Metadata.ContainsKey(addedId) && Dirty(dialog), "Edited details must wait in the draft.");
+        detailsDialog.Close();
+        await CloseAsync(dialog);
+        var stored = (await new JsonSettingsStore(path).LoadAsync()).Settings;
+        Check(!stored.Metadata.ContainsKey(addedId) && !session.Current.Metadata.ContainsKey(addedId)
+            && stored.HiddenGames.SequenceEqual(["steam:10"]), "Cancel kept library edits.");
+
+        (dialog, view) = Open();
+        sort = (ComboBox)view.FindName("SortBy");
+        view.SetDetails(addedId, new GameMetadata("Kept title", "Kept note"), executable);
+        Row(addedId).Visible = false;
+        ((Button)dialog.FindName("Save")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        for (var wait = 0; dialog.IsSaving && wait < 500; wait++) await Task.Delay(10);
+        await SettleAsync();
+        stored = (await new JsonSettingsStore(path).LoadAsync()).Settings;
+        Check(stored.Metadata[addedId] == new GameMetadata("Kept title", "Kept note") && stored.ExecutableOverrides[addedId] == executable
+            && stored.HiddenGames.Contains(addedId) && !Dirty(dialog), "Save did not keep the library edits.");
+
+        // A change in the library alone must not dirty a clean draft.
+        fixture.Games.Add(new("steam:50", "Ember Quay", "STEAM", "#665544", Installation: new("steam", "50", folder, InstallationState.Installed)));
+        await view.RefreshLibraryAsync();
+        await SettleAsync();
+        Check(view.Rows[^1].Id == "steam:50" && !Dirty(dialog), "A refresh marked an unedited draft as changed.");
+
+        // Removal: confirmation, immediate catalog change and a cleaned draft.
+        view.ConfirmRemoval = _ => false;
+        await view.RemoveAsync(Row(addedId));
+        Check(library.Snapshot.Games.Any(game => game.Id == addedId) && view.Rows.Any(row => row.Id == addedId), "A declined removal removed the game.");
+        var catalogPath = Path.Combine(folder, "manual.json");
+        var catalog = await File.ReadAllTextAsync(catalogPath);
+        var errors = new List<string>();
+        view.ShowError = (_, message) => errors.Add(message);
+        view.ConfirmRemoval = _ => true;
+        await File.WriteAllTextAsync(catalogPath, "unreadable fixture");
+        await view.RemoveAsync(Row(addedId));
+        Check(errors.Count == 1 && view.Rows.Any(row => row.Id == addedId) && Draft().GameOrder.Contains(addedId)
+            && Draft().Metadata.ContainsKey(addedId), "A failed removal must leave the row and draft in place.");
+        await File.WriteAllTextAsync(catalogPath, catalog);
+        await view.RemoveAsync(Row(addedId));
+        var removed = Draft();
+        Check(view.Rows.All(row => row.Id != addedId) && library.Snapshot.Games.All(game => game.Id != addedId)
+            && !removed.GameOrder.Contains(addedId) && !removed.HiddenGames.Contains(addedId)
+            && !removed.Metadata.ContainsKey(addedId) && !removed.ExecutableOverrides.ContainsKey(addedId)
+            && File.Exists(executable), "Removal did not clean the draft, or touched the game's file.");
+
+        // Sources: one row per provider, and no message dropped.
+        fixture.Issues = [new("warn", "A manifest was skipped."), new("warn", "A manifest was skipped."),
+            new("broken", "A library folder is unreadable.", LibraryIssueSeverity.Error)];
+        await view.RefreshLibraryAsync();
+        var source = view.Sources.Single(row => row.Id == "steam");
+        Check(view.Sources.Select(row => row.Name).SequenceEqual(["Steam", "Epic Games", "Xbox", "Added by you"])
+            && source.Severity == LibraryIssueSeverity.Error && source.Status.Contains("A library folder is unreadable.", StringComparison.Ordinal)
+            && source.More.SequenceEqual(["A manifest was skipped. (2)"]), "Source status lost a message.");
+
+        // Reset restores source options only.
+        var order = Order();
+        ((Button)view.FindName("ResetLibraryOptions")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(!Draft().InstalledLibrary && Draft().UsageSortingEnabled && Draft().UsageSortDirection == UsageSortDirection.CenterOut
+            && Order() == order, "Reset source options changed the wrong values.");
+        await CloseAsync(dialog);
+
+        // Without a controller the list still edits, and source actions are off.
+        var plain = new SettingsWindow(session, [new("demo-01", "Owned fixture", "Demo", "#000000", IsDemo: true)], [], () => Task.CompletedTask);
+        var plainView = (LibrarySettingsView)plain.FindName("LibraryView");
+        Check(!((Button)plainView.FindName("Refresh")).IsEnabled && !((Button)plainView.FindName("AddGameButton")).IsEnabled
+            && plainView.Sources.All(row => !row.CanAdd) && plainView.Rows.Any(row => row.Id == "demo-01"),
+            "The page without a library must disable source actions and keep the list.");
+        await CloseAsync(plain);
+    }
+
+    private sealed class FixtureLibrarySource(IEnumerable<GameEntry> games) : IGameLibrarySource
+    {
+        public List<GameEntry> Games { get; } = games.ToList();
+        public IReadOnlyList<LibraryIssue> Issues { get; set; } = [];
+        public string SourceId => "steam";
+        public Task<IReadOnlyList<GameEntry>> ScanAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<GameEntry>>(Games.ToArray());
+        public Task<GameLibrarySourceResult> ScanWithDiagnosticsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new GameLibrarySourceResult(Games.ToArray(), Issues));
     }
 
     private static void CheckBoardSettings(UserSettings actual, UserSettings expected, string message)
@@ -2079,11 +2610,11 @@ internal static class Program
                 && dialog.FindName("StyleLibraryControls") is null && dialog.FindName("BoardWidgets") is null
                 && dialog.FindName("BoardImageCrop") is null && dialog.FindName("BoardPreview") is null,
                 "Removed legacy settings controls must not be offered.");
-            Check(((CheckBox)dialog.FindName("AutomaticArtwork")).IsChecked == true, "Automatic artwork must default to enabled.");
-            ((CheckBox)dialog.FindName("AutomaticArtwork")).IsChecked = false;
+            Check(((CheckBox)((FrameworkElement)dialog.FindName("ArtworkView")).FindName("AutomaticArtwork")).IsChecked == true, "Automatic artwork must default to enabled.");
+            ((CheckBox)((FrameworkElement)dialog.FindName("ArtworkView")).FindName("AutomaticArtwork")).IsChecked = false;
             Check(((RadioButton)dialog.FindName("LayoutShelf")).IsChecked == true, "Shelf must remain the default layout choice.");
-            Check(((RadioButton)dialog.FindName("LayoutDock")).IsEnabled && !((RadioButton)dialog.FindName("LayoutCarousel")).IsEnabled,
-                "Dock must be available while Carousel remains unavailable.");
+            Check(((RadioButton)dialog.FindName("LayoutDock")).IsEnabled && dialog.FindName("LayoutCarousel") is null,
+                "Dock must be available and the retired Carousel layout option must be absent.");
             Check(dialog.FindName("LayoutBubble") is null, "Retired layout must not be offered.");
             Check(((ListBoxItem)dialog.FindName("ShelfOptionsCategory")).Visibility == Visibility.Visible
                 && ((ListBoxItem)dialog.FindName("DockOptionsCategory")).Visibility == Visibility.Collapsed,

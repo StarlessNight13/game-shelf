@@ -59,6 +59,11 @@ internal static class DesktopNative
     [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] internal static extern int GetFrameBounds(nint window, uint attribute, out NativeRect bounds, int size);
     [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] internal static extern int GetCloaked(nint window, uint attribute, out int cloaked, int size);
     [DllImport("shell32.dll")] internal static extern int SHQueryUserNotificationState(out int state);
+    [DllImport("user32.dll")] internal static extern int GetWindowRgnBox(nint window, out NativeRect bounds);
+    [DllImport("wtsapi32.dll")] internal static extern bool WTSRegisterSessionNotification(nint window, uint flags);
+    [DllImport("wtsapi32.dll")] internal static extern bool WTSUnRegisterSessionNotification(nint window);
+    [DllImport("user32.dll")] internal static extern nint RegisterPowerSettingNotification(nint recipient, ref Guid setting, uint flags);
+    [DllImport("user32.dll")] internal static extern bool UnregisterPowerSettingNotification(nint registration);
     [DllImport("user32.dll")] internal static extern nint GetParent(nint window);
     [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint window, out uint process);
     [DllImport("user32.dll")] internal static extern nint GetWindowDpiAwarenessContext(nint window);

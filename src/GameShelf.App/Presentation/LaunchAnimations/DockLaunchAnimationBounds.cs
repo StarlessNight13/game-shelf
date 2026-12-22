@@ -23,9 +23,9 @@ public static class DockLaunchAnimationBounds
     public const double HeadroomDip = 34;
     /// <summary>Absolute cap for upward lift in base DIPs, whatever the size/intensity.</summary>
     public const double MaximumLiftDip = 10;
+    /// <summary>Absolute cap for Liquid Bleed crest surge displacement at scale 1.0.</summary>
+    public const double MaximumLiquidCrestLiftDip = 52.0;
     public const double MaximumScaleExcess = 0.18;
-    public const double MaximumRippleRadiusDip = 56;
-    public const double MaximumParticleTravelDip = 20;
     /// <summary>Connected-style bottom padding beyond the face bottom, in displayed DIPs.</summary>
     public const double ConnectedBottomPaddingDip = 8;
     /// <summary>Maximum overlay extent beyond any stage edge, in base DIPs.</summary>
@@ -43,6 +43,14 @@ public static class DockLaunchAnimationBounds
     /// <summary>Upward travel in base DIPs; capped at <see cref="MaximumLiftDip"/>.</summary>
     public static double LiftDip(double baseSize, double intensity) =>
         Math.Min(MaximumLiftDip, NormalizeBaseSize(baseSize) * 0.16 * NormalizedIntensity(intensity));
+
+    /// <summary>Scaled Liquid Bleed crest lift in stage DIPs, capped at <see cref="MaximumLiquidCrestLiftDip"/>.</summary>
+    public static double LiquidCrestLiftDip(double visualScale, double intensity, double nominalDip = 32.0)
+    {
+        var scale = double.IsFinite(visualScale) && visualScale > 0 ? Math.Clamp(visualScale, 0.5, 2.5) : 1.0;
+        var nominal = double.IsFinite(nominalDip) && nominalDip > 0 ? nominalDip : 32.0;
+        return Math.Min(MaximumLiquidCrestLiftDip * scale, nominal * scale * NormalizedIntensity(intensity));
+    }
 
     /// <summary>On-screen lift at peak magnification; must stay below <see cref="HeadroomDip"/>.</summary>
     public static double MagnifiedLiftDip(double baseSize, double intensity) =>
@@ -76,78 +84,23 @@ public static class DockLaunchAnimationBounds
         MagnifiedDip(scaleExcess * NormalizeBaseSize(baseSize) + liftDip);
 
     /// <summary>
-    /// Ripple ring diameter in the BEHIND layer: base+2, so with the 2 DIP stroke the outer halo
-    /// extends exactly 2 base DIP beyond the icon on every side (4.5 displayed DIP at peak).
-    /// The ring expands from ~0.55 of this diameter to full; intensity affects opacity only.
-    /// </summary>
-    public static double RippleDiameterDip(double baseSize, double intensity) =>
-        NormalizeBaseSize(baseSize) + 2;
-
-    public static double RippleRadiusDip(double baseSize, double intensity) =>
-        RippleDiameterDip(baseSize, intensity) / 2;
-
-    /// <summary>Particle travel from the bottom-center start; also capped so particles stay on-stage horizontally.</summary>
-    public static double ParticleTravelDip(double baseSize, double intensity)
-    {
-        var size = NormalizeBaseSize(baseSize);
-        return Math.Min(MaximumParticleTravelDip,
-            Math.Min(size * 0.35 * NormalizedIntensity(intensity), Math.Max(0, size / 2 - 6)));
-    }
-
-    /// <summary>Glow ellipse width, inside the stage; height is <see cref="GlowHeightDip"/>.</summary>
-    public static double GlowWidthDip(double baseSize, double intensity)
-    {
-        var size = NormalizeBaseSize(baseSize);
-        return Math.Min(size - 2, size * (0.45 + 0.35 * NormalizedIntensity(intensity)));
-    }
-
-    public static double GlowHeightDip(double glowWidthDip) => glowWidthDip * 0.35;
-
-    public static double GlowRadiusDip(double baseSize, double intensity) =>
-        GlowWidthDip(baseSize, intensity) / 2;
-
-    /// <summary>Spotlight ring diameter in the BEHIND layer: base+2 (2 DIP stroke => 2 base DIP halo).</summary>
-    public static double SpotlightRingDiameterDip(double baseSize, double intensity) =>
-        NormalizeBaseSize(baseSize) + 2;
-
-    /// <summary>Progress-orbit ring diameter in the BEHIND layer: base+2 (1.5 DIP stroke => 1.75 base DIP outer halo).</summary>
-    public static double OrbitDiameterDip(double baseSize, double intensity) =>
-        NormalizeBaseSize(baseSize) + 2;
-
-    /// <summary>Glow bottom extent below the stage baseline in the BEHIND layer (2 base DIP = 4.5 displayed).</summary>
-    public const double GlowBottomBeyondStageDip = 2;
-
-    /// <summary>
     /// Per-side extent beyond the stage for a centered circle of the given path diameter and
     /// stroke, in base DIPs: (diameter + stroke)/2 − base/2. Negative means fully inside.
     /// </summary>
     public static double CenteredExtentBeyondStageDip(double baseSize, double pathDiameterDip, double strokeDip) =>
         (pathDiameterDip + strokeDip) / 2 - NormalizeBaseSize(baseSize) / 2;
 
-    /// <summary>Ghost silhouette size, centered inside the stage before its trail offset.</summary>
-    public static double GhostSizeDip(double baseSize) => NormalizeBaseSize(baseSize) * 0.82;
-
-    /// <summary>Downward start offset of ghost <paramref name="index"/> (0-based), trailing the jump.</summary>
-    public static double GhostStartOffsetDip(double liftDip, int index) =>
-        liftDip * (0.15 + 0.15 * Math.Clamp(index, 0, 2));
-
-    /// <summary>Upward end offset of every ghost.</summary>
-    public static double GhostEndOffsetDip(double liftDip) => -liftDip * 0.4;
-
     /// <summary>Extent beyond the stage of the clipped shimmer sweep: the clip container forbids escape.</summary>
     public const double ShimmerExtentBeyondStageDip = 0;
 
     /// <summary>
-    /// Layers each kind draws into: Ripple/LiftAndGlow/Spotlight/GhostTrail are behind-only;
-    /// ProgressOrbit draws its ring behind and its orbiting dot in front; the rest are front-only.
+    /// Layers each kind draws into: Ripple and Spotlight are behind-only;
+    /// Aurora variants are scene-level; the rest are front-only.
     /// </summary>
     public static IReadOnlySet<DockLaunchOverlayLayer> LayersForKind(DockLaunchAnimationKind kind) => kind switch
     {
-        DockLaunchAnimationKind.Ripple or DockLaunchAnimationKind.LiftAndGlow
-            or DockLaunchAnimationKind.Spotlight or DockLaunchAnimationKind.GhostTrail
+        DockLaunchAnimationKind.Ripple or DockLaunchAnimationKind.Spotlight
             => new HashSet<DockLaunchOverlayLayer> { DockLaunchOverlayLayer.Behind },
-        DockLaunchAnimationKind.ProgressOrbit
-            => new HashSet<DockLaunchOverlayLayer> { DockLaunchOverlayLayer.Behind, DockLaunchOverlayLayer.Front },
         DockLaunchAnimationKind.AuroraLiquidMorph or DockLaunchAnimationKind.AuroraDissolve
             => new HashSet<DockLaunchOverlayLayer>(),
         _ => new HashSet<DockLaunchOverlayLayer> { DockLaunchOverlayLayer.Front },

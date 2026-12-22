@@ -1,18 +1,21 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 
 namespace GameShelf.App.Presentation.LiquidDock;
 
 /// <summary>
-/// Retained custom-drawing WPF renderer for the Liquid Dock surface.
+/// Retained custom-drawing WPF renderer for the Liquid Bleed Dock surface.
 /// Accepts immutable, engine-neutral <see cref="LiquidDockRenderSnapshot"/> frames containing
 /// sampled contours, item slots, borrowed artwork, titles, and running flags.
 /// Renders crisp analytical <see cref="StreamGeometry"/> clipping for full Liquid Bleed,
-/// smooth crossfade to dark obsidian Circles mode, open upper arc edge hairline, closed
-/// floating capsule hairline, separated running pills, zero blur/metaballs, and zero white
-/// shadow/glow/rim/specular overlay in bleed mode.
-/// Contains no timers, launch logic, discovery providers, or artwork ownership.
+/// separated running pills, zero blur/metaballs, and no static white shadow/glow/rim
+/// overlay. The only specular touch is the opt-in idle surface sheen
+/// (<see cref="UpdateIdleSheen"/>): a retained, silhouette-clipped gradient sweep over
+/// the cover fill, suppressed in high contrast and reduced motion. Sheen motion is a
+/// retained composition clock, not per-frame UI rendering. Contains no launch logic,
+/// discovery providers, or artwork ownership.
 /// </summary>
 public sealed class LiquidDockRenderer : FrameworkElement
 {
@@ -20,7 +23,7 @@ public sealed class LiquidDockRenderer : FrameworkElement
         nameof(Snapshot),
         typeof(LiquidDockRenderSnapshot),
         typeof(LiquidDockRenderer),
-        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, OnSnapshotPropertyChanged));
 
     public static readonly DependencyProperty HighContrastOverrideProperty = DependencyProperty.Register(
         nameof(HighContrastOverride),
@@ -34,18 +37,6 @@ public sealed class LiquidDockRenderer : FrameworkElement
         typeof(LiquidDockRenderer),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
-    // Zero-blur ambient floating dark shadow stack reproducing a soft ~14px Gaussian falloff
-    // purely via concentric rounded-rectangle fills using a single frozen black brush.
-    private static readonly (double PadX, double PadTop, double PadBottom, double Opacity)[] FloatingShadowLayers =
-    [
-        (24.0, 14.0, 24.0, 0.035),
-        (17.0, 9.0, 18.0, 0.055),
-        (11.0, 5.0, 13.0, 0.080),
-        (6.0, 2.0, 8.0, 0.110),
-        (2.0, 0.0, 4.0, 0.130),
-        (-2.0, -2.0, 1.0, 0.120)
-    ];
-
     private readonly LiquidDockVisualResources _resources = new();
     private bool _subscribedSystemEvents;
     private RectangleGeometry? _cachedStageClip;
@@ -55,7 +46,20 @@ public sealed class LiquidDockRenderer : FrameworkElement
     private double _cachedScaleX = double.NaN;
     private double _cachedScaleY = double.NaN;
 
+    private LiquidDockContourSnapshot? _geometryContour;
+    private StreamGeometry? _silhouette;
+    private LiquidDockRenderSnapshot? _retainedFrame;
+    private LiquidDockRenderSnapshot? _drawingSource;
+    private DrawingGroup? _coverDrawing;
+    private DrawingGroup? _labelDrawing;
+    private (double Left, double Right) _coverEdges;
+    private (LiquidDockPalette Palette, bool ReducedMotion, double Dpi) _drawingStyle;
+
+    private bool _idleSheenRequested;
+    private LinearGradientBrush? _idleSheenBrush;
+
     internal int TitleCacheCount => _resources.TitleCacheCount;
+    internal bool IsIdleSheenAnimating => _idleSheenBrush is not null;
 
     public LiquidDockRenderer()
     {
@@ -95,13 +99,106 @@ public sealed class LiquidDockRenderer : FrameworkElement
     /// <summary>Updates the displayed frame snapshot and schedules a repaint.</summary>
     public void Update(LiquidDockRenderSnapshot? snapshot)
     {
+        UpdateFrame(snapshot, null);
+    }
+
+    internal void UpdateIdleSheen(bool active)
+    {
+        if (_idleSheenRequested == active) return;
+        _idleSheenRequested = active;
+        if (!active) StopIdleSheen();
+        InvalidateVisual();
+    }
+
+    internal void UpdateFrame(LiquidDockRenderSnapshot? snapshot, LiquidDockRenderSnapshot? drawingSource)
+    {
+        if (snapshot is null || ReferenceEquals(snapshot, drawingSource))
+            drawingSource = null;
+
+        if (!ReferenceEquals(_drawingSource, drawingSource))
+        {
+            _drawingSource = drawingSource;
+            _coverDrawing = null;
+            _labelDrawing = null;
+        }
+        _retainedFrame = drawingSource is not null ? snapshot : null;
+        if (snapshot is null)
+        {
+            _geometryContour = null;
+            _silhouette = null;
+        }
         Snapshot = snapshot;
+    }
+
+    internal StreamGeometry? GetSilhouette(LiquidDockContourSnapshot contour)
+    {
+        if (!ReferenceEquals(_geometryContour, contour))
+        {
+            _silhouette = LiquidDockGeometryBuilder.BuildClosedSilhouetteGeometry(contour);
+            _geometryContour = contour;
+        }
+        return _silhouette;
+    }
+
+    private static void OnSnapshotPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is null)
+            ((LiquidDockRenderer)d).UpdateIdleSheen(false);
+    }
+
+    private void StopIdleSheen()
+    {
+        if (_idleSheenBrush?.RelativeTransform is not TranslateTransform sweep) return;
+        sweep.BeginAnimation(TranslateTransform.XProperty, null);
+        _idleSheenBrush = null;
+    }
+
+    private void DrawIdleSheen(DrawingContext dc, Rect bounds)
+    {
+        if (_idleSheenBrush is null)
+        {
+            // The retained draw command references the animated transform. The composition
+            // clock moves the band without invalidating the rest of the Dock each frame.
+            const double offstage = 0.85;
+            var sweep = new TranslateTransform(-offstage, 0);
+            var stops = new GradientStopCollection
+            {
+                new(Color.FromArgb(0, 255, 255, 255), 0.18),
+                new(Color.FromArgb(13, 255, 255, 255), 0.35),
+                new(Color.FromArgb(26, 255, 255, 255), 0.50),
+                new(Color.FromArgb(13, 255, 255, 255), 0.65),
+                new(Color.FromArgb(0, 255, 255, 255), 0.82)
+            };
+            stops.Freeze();
+            _idleSheenBrush = new LinearGradientBrush(stops, new Point(0, 0), new Point(1, 0))
+            {
+                RelativeTransform = sweep
+            };
+            var animation = new DoubleAnimationUsingKeyFrames
+            {
+                Duration = TimeSpan.FromSeconds(9),
+                RepeatBehavior = RepeatBehavior.Forever,
+                KeyFrames =
+                {
+                    new LinearDoubleKeyFrame(-offstage, TimeSpan.Zero),
+                    new EasingDoubleKeyFrame(offstage, TimeSpan.FromSeconds(6),
+                        new CubicEase { EasingMode = EasingMode.EaseInOut }),
+                    new LinearDoubleKeyFrame(offstage, TimeSpan.FromSeconds(9))
+                }
+            };
+            // A slow, faint band: 30 fps is indistinguishable and halves its composition cost.
+            Timeline.SetDesiredFrameRate(animation, 30);
+            animation.Freeze();
+            sweep.BeginAnimation(TranslateTransform.XProperty, animation);
+        }
+        dc.DrawRectangle(_idleSheenBrush, null, bounds);
     }
 
     /// <summary>Clears cached title text shaping objects (for example, on DPI/theme transitions).</summary>
     public void ClearTextCache()
     {
         _resources.ClearTextCache();
+        _labelDrawing = null;
         InvalidateVisual();
     }
 
@@ -134,7 +231,6 @@ public sealed class LiquidDockRenderer : FrameworkElement
         if (RenderSize.Width <= 0 || RenderSize.Height <= 0)
             return;
 
-        var modeT = Clamp01(snapshot.BleedMix);
         var edgeT = Clamp01(snapshot.EdgeMix);
         var floatT = 1.0 - edgeT;
         var visualScale = ResolveVisualScale(snapshot);
@@ -142,18 +238,13 @@ public sealed class LiquidDockRenderer : FrameworkElement
         var highContrast = HighContrastOverride ?? (snapshot.HighContrast || SystemParameters.HighContrast);
         var reducedMotion = ReducedMotionOverride ?? (snapshot.ReducedMotion || !SystemParameters.ClientAreaAnimation);
         var palette = _resources.ResolvePalette(highContrast);
+        var showIdleSheen = _idleSheenRequested && !highContrast && !reducedMotion;
+        if (!showIdleSheen) StopIdleSheen();
 
-        var circlesOpacity = 1.0 - modeT;
-        var fullGeometry = LiquidDockGeometryBuilder.BuildClosedSilhouetteGeometry(contour);
-        var topGeometry = circlesOpacity > 0.001
-            ? LiquidDockGeometryBuilder.BuildOpenContourGeometry(contour.TopContour, contour.UseSmoothMidpointCurves)
-            : null;
-        var bottomGeometry = circlesOpacity > 0.001 && floatT > 0.001
-            ? LiquidDockGeometryBuilder.BuildOpenContourGeometry(contour.BottomContour, contour.UseSmoothMidpointCurves)
-            : null;
+        var fullGeometry = GetSilhouette(contour);
         var contourBounds = LiquidDockGeometryBuilder.ComputeContourBounds(contour);
 
-        var nominalEdgeH = Lerp(LiquidDockRenderMetrics.EdgeCirclesHeight, LiquidDockRenderMetrics.EdgeBleedHeight, modeT) * visualScale;
+        var nominalEdgeH = LiquidDockRenderMetrics.EdgeBleedHeight * visualScale;
         var dockHeight = double.IsFinite(snapshot.DockHeight) && snapshot.DockHeight > 0
             ? snapshot.DockHeight
             : Lerp(LiquidDockRenderMetrics.FloatingHeight * visualScale, nominalEdgeH, edgeT);
@@ -162,7 +253,7 @@ public sealed class LiquidDockRenderer : FrameworkElement
             : stageH - LiquidDockRenderMetrics.FloatingGap * visualScale * floatT;
         var maxWaveLift = double.IsFinite(snapshot.MaxWaveLift) && snapshot.MaxWaveLift >= 0
             ? snapshot.MaxWaveLift
-            : Lerp(LiquidDockRenderMetrics.WaveLiftCircles, LiquidDockRenderMetrics.WaveLiftBleed, modeT) * visualScale;
+            : LiquidDockRenderMetrics.WaveLiftBleed * visualScale;
 
         var needsScale =
             Math.Abs(RenderSize.Width - stageW) > 0.01 ||
@@ -196,78 +287,68 @@ public sealed class LiquidDockRenderer : FrameworkElement
             var items = snapshot.Items;
             var pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 
-            // Layer 1: Subtle dark ambient shadow while floating (never white, never in edge/HC).
-            var shadowStrength = Clamp01(snapshot.FloatingShadowOpacity) * floatT * (1.0 - modeT);
-            if (!palette.HighContrast && shadowStrength > 0.002)
+            // Only contour-only frames share drawings. DIPs, artwork and all item state
+            // come from the same base snapshot, but the outer slot extents can still move.
+            var retainDrawings = ReferenceEquals(snapshot, _retainedFrame);
+            var style = (palette, reducedMotion, pixelsPerDip);
+            if (retainDrawings && !_drawingStyle.Equals(style))
             {
-                DrawFloatingAmbientShadow(dc, contour, contourBounds, stageW, bottomY, shadowStrength, visualScale, palette);
+                _coverDrawing = null;
+                _labelDrawing = null;
+                _drawingStyle = style;
             }
 
-            // Layer 2: Circles obsidian body + open upper arc (edge) / closed capsule (floating).
-            if (circlesOpacity > 0.001 && fullGeometry is not null)
+            if (fullGeometry is not null)
             {
-                var pushOpacity = circlesOpacity < 0.999;
-                if (pushOpacity)
-                    dc.PushOpacity(circlesOpacity);
-
-                dc.DrawGeometry(palette.CirclesBodyFill, null, fullGeometry);
-
-                if (topGeometry is not null)
-                    dc.DrawGeometry(null, _resources.GetScaledPen(palette.CirclesTopArcPen, visualScale), topGeometry);
-
-                if (bottomGeometry is not null && floatT > 0.001)
+                dc.PushClip(fullGeometry);
+                if (retainDrawings)
                 {
-                    var pushBotOpacity = floatT < 0.999;
-                    if (pushBotOpacity)
-                        dc.PushOpacity(floatT);
-
-                    dc.DrawGeometry(null, _resources.GetScaledPen(palette.CirclesBottomArcPen, visualScale), bottomGeometry);
-
-                    if (pushBotOpacity)
-                        dc.Pop();
+                    var edges = ResolveOuterEdges(snapshot, items, stageW, contourBounds);
+                    if (_coverDrawing is null || _coverEdges != edges)
+                    {
+                        _coverDrawing = new DrawingGroup();
+                        using var covers = _coverDrawing.Open();
+                        DrawBleedLayer(covers, snapshot, items, contourBounds, stageW, stageH,
+                            bottomY, dockHeight, maxWaveLift, edgeT, visualScale, reducedMotion, palette);
+                        _coverEdges = edges;
+                    }
+                    dc.DrawDrawing(_coverDrawing);
+                }
+                else
+                {
+                    DrawBleedLayer(dc, snapshot, items, contourBounds, stageW, stageH,
+                        bottomY, dockHeight, maxWaveLift, edgeT, visualScale, reducedMotion, palette);
                 }
 
-                if (pushOpacity)
-                    dc.Pop();
+                // Idle surface sheen over the cover fill, inside the same silhouette
+                // clip (stage clip already applies) and below titles/running pills.
+                if (showIdleSheen)
+                    DrawIdleSheen(dc, new Rect(0, 0, stageW, stageH));
+                dc.Pop();
             }
 
-            // Layer 3: Full Liquid Bleed clipped crisply by analytical silhouette StreamGeometry.
-            // Zero white shadow, zero white glow, zero white rim, zero specular overlay.
-            if (modeT > 0.001 && fullGeometry is not null)
-            {
-                DrawBleedLayer(
-                    dc,
-                    snapshot,
-                    items,
-                    fullGeometry,
-                    contourBounds,
-                    stageW,
-                    stageH,
-                    bottomY,
-                    dockHeight,
-                    maxWaveLift,
-                    modeT,
-                    visualScale,
-                    reducedMotion,
-                    palette);
-            }
-
-            // Layer 4: Dark obsidian Circles medallions + subtle inner rings.
-            if (circlesOpacity > 0.001 && items.Count > 0)
-            {
-                DrawCirclesMedallions(dc, items, circlesOpacity, visualScale, palette);
-            }
-
-            // Layer 5: Centered item titles sitting under the cover on the dock.
             if (items.Count > 0)
             {
-                DrawTitlesLayer(dc, snapshot, items, stageW, bottomY, pixelsPerDip, visualScale, reducedMotion, palette);
+                if (retainDrawings)
+                {
+                    if (_labelDrawing is null)
+                    {
+                        _labelDrawing = new DrawingGroup();
+                        using var labels = _labelDrawing.Open();
+                        DrawLabels(labels);
+                    }
+                    dc.DrawDrawing(_labelDrawing);
+                }
+                else
+                {
+                    DrawLabels(dc);
+                }
             }
 
-            // Layer 6: Separated emerald running indicator pills.
-            if (items.Count > 0)
+            void DrawLabels(DrawingContext labels)
             {
-                DrawRunningPillsLayer(dc, snapshot, items, bottomY, modeT, visualScale, reducedMotion, palette);
+                DrawTitlesLayer(labels, snapshot, items, stageW, stageH, bottomY, edgeT, pixelsPerDip, visualScale, reducedMotion, palette);
+                DrawRunningPillsLayer(labels, snapshot, items, stageH, bottomY, edgeT, visualScale, reducedMotion, palette);
             }
         }
         finally
@@ -278,101 +359,43 @@ public sealed class LiquidDockRenderer : FrameworkElement
         }
     }
 
-    private static void DrawFloatingAmbientShadow(
-        DrawingContext dc,
-        LiquidDockContourSnapshot contour,
-        Rect contourBounds,
-        double stageW,
-        double bottomY,
-        double strength,
-        double visualScale,
-        in LiquidDockPalette palette)
+    private static (double Left, double Right) ResolveOuterEdges(
+        LiquidDockRenderSnapshot snapshot,
+        IReadOnlyList<LiquidDockItemRenderState> items,
+        double stageWidth,
+        Rect contourBounds)
     {
-        double left;
-        double right;
-
-        if (double.IsFinite(contour.FloatingShadowLeft) &&
-            double.IsFinite(contour.FloatingShadowRight) &&
-            contour.FloatingShadowRight > contour.FloatingShadowLeft)
-        {
-            left = contour.FloatingShadowLeft;
-            right = contour.FloatingShadowRight;
-        }
-        else if (!contourBounds.IsEmpty && contourBounds.Width > 0)
-        {
-            left = contourBounds.Left;
-            right = contourBounds.Right;
-        }
-        else
-        {
-            return;
-        }
-
-        var centerX = (left + right) * 0.5;
-        var coreWidth = Math.Max(
-            LiquidDockRenderMetrics.FloatingShadowMinWidth * visualScale,
-            (right - left) - LiquidDockRenderMetrics.FloatingShadowHorizontalInset * 2.0 * visualScale);
-        if (coreWidth <= 0)
-            return;
-
-        var coreLeft = Math.Clamp(centerX - coreWidth * 0.5, 0.0, stageW);
-        var coreTop = bottomY - LiquidDockRenderMetrics.FloatingShadowTopOffset * visualScale;
-        var coreHeight = LiquidDockRenderMetrics.FloatingShadowCoreHeight * visualScale;
-        var coreRadius = LiquidDockRenderMetrics.FloatingShadowCoreRadius * visualScale;
-
-        // Concentric translucent black rounded pills approximate a soft ambient drop shadow
-        // with zero BlurEffect/DropShadowEffect overhead and zero white pixels.
-        for (var i = 0; i < FloatingShadowLayers.Length; i++)
-        {
-            var layer = FloatingShadowLayers[i];
-            var alpha = strength * layer.Opacity;
-            if (alpha <= 0.001)
-                continue;
-
-            var padX = layer.PadX * visualScale;
-            var padTop = layer.PadTop * visualScale;
-            var padBottom = layer.PadBottom * visualScale;
-            var rect = new Rect(
-                coreLeft - padX,
-                coreTop - padTop,
-                Math.Max(1.0, coreWidth + padX * 2.0),
-                Math.Max(1.0, coreHeight + padTop + padBottom));
-            var radius = Math.Max(0.0, coreRadius + Math.Max(padX, padBottom) * 0.55);
-
-            var shadowFill = LiquidDockVisualResources.GetShadowFill(alpha);
-            if (shadowFill is not null)
-                dc.DrawRoundedRectangle(shadowFill, null, rect, radius, radius);
-        }
+        if (items.Count == 0) return default;
+        var first = items[0];
+        var last = items[^1];
+        var (left, _) = LiquidDockGeometryBuilder.ComputeExtendedSlotBounds(
+            0, items.Count, first.SlotLeft, first.SlotRight, stageWidth, contourBounds, snapshot.ExtendOuterCoversToStageEdges);
+        var (_, right) = LiquidDockGeometryBuilder.ComputeExtendedSlotBounds(
+            items.Count - 1, items.Count, last.SlotLeft, last.SlotRight, stageWidth, contourBounds, snapshot.ExtendOuterCoversToStageEdges);
+        return (left, right);
     }
 
     private void DrawBleedLayer(
         DrawingContext dc,
         LiquidDockRenderSnapshot snapshot,
         IReadOnlyList<LiquidDockItemRenderState> items,
-        StreamGeometry fullGeometry,
         Rect contourBounds,
         double stageW,
         double stageH,
         double bottomY,
         double dockHeight,
         double maxWaveLift,
-        double modeT,
+        double edgeT,
         double visualScale,
         bool reducedMotion,
         in LiquidDockPalette palette)
     {
-        var pushLayerOpacity = modeT < 0.999;
-        if (pushLayerOpacity)
-            dc.PushOpacity(modeT);
-
-        dc.PushClip(fullGeometry);
-
         // Opaque dark backing prevents transparent seams during rapid slot expansion.
         dc.DrawRectangle(palette.BleedBackdropFill, null, new Rect(0.0, 0.0, stageW, stageH + 10.0 * visualScale));
 
         var veilBaseOpacity = Clamp01(snapshot.BleedVeilOpacity);
         var scrimHeight = SanitizePositive(snapshot.BleedScrimHeight, LiquidDockRenderMetrics.BleedScrimHeight * visualScale);
-        var scrimTop = bottomY - SanitizeNonNegative(snapshot.BleedScrimTopOffset, LiquidDockRenderMetrics.BleedScrimTopOffset * visualScale);
+        var scrimTopOffset = SanitizeNonNegative(snapshot.BleedScrimTopOffset, LiquidDockRenderMetrics.BleedScrimTopOffset * visualScale);
         var scrimMaxOpacity = Clamp01(snapshot.BleedScrimOpacity);
 
         var count = items.Count;
@@ -397,12 +420,41 @@ public sealed class LiquidDockRenderer : FrameworkElement
 
             var slotRect = new Rect(colL, 0.0, slotW, stageH + 10.0 * visualScale);
             var hover = Clamp01(item.HoverProgress);
+            var effect = item.Effect;
+            var effOpacity = Clamp01(effect.Opacity);
+            if (effOpacity <= 0.001)
+                continue;
+
             var slotClip = new RectangleGeometry(slotRect);
             slotClip.Freeze();
 
             dc.PushClip(slotClip);
 
-            DrawBleedArtwork(dc, item, i, count, colL, colR, slotW, slotRect, bottomY, dockHeight, visualScale, reducedMotion, palette);
+            var pushEffOpacity = effOpacity < 0.999;
+            if (pushEffOpacity)
+                dc.PushOpacity(effOpacity);
+
+            var pushedTransform = false;
+            if (!effect.IsIdentityTransform)
+            {
+                var anchorX = item.CenterX;
+                var anchorY = bottomY - dockHeight * 0.5;
+                var tx = SanitizeFinite(effect.TranslateX);
+                var ty = SanitizeFinite(effect.TranslateY);
+                var sx = SanitizePositive(effect.ScaleX, 1.0);
+                var sy = SanitizePositive(effect.ScaleY, 1.0);
+                var transformGroup = new TransformGroup();
+                transformGroup.Children.Add(new ScaleTransform(sx, sy, anchorX, anchorY));
+                transformGroup.Children.Add(new TranslateTransform(tx, ty));
+                transformGroup.Freeze();
+                dc.PushTransform(transformGroup);
+                pushedTransform = true;
+            }
+
+            DrawBleedArtwork(dc, item, i, count, colL, colR, slotW, slotRect, bottomY, dockHeight, edgeT, visualScale, reducedMotion, palette);
+
+            if (pushedTransform)
+                dc.Pop();
 
             // Idle darkening veil fades cleanly to zero on the hovered cover.
             var veilOpacity = veilBaseOpacity * (1.0 - hover);
@@ -413,16 +465,35 @@ public sealed class LiquidDockRenderer : FrameworkElement
                     dc.DrawRectangle(veilFill, null, slotRect);
             }
 
+            // Spotlight dim overlay for neighboring slices during Spotlight launch animations.
+            var dimFactor = Clamp01(effect.DimFactor);
+            if (dimFactor < 0.999)
+            {
+                var dimAlpha = (1.0 - dimFactor) * (palette.HighContrast ? 0.60 : 0.72);
+                var dimFill = LiquidDockVisualResources.GetBleedVeilFill(dimAlpha);
+                if (dimFill is not null)
+                    dc.DrawRectangle(dimFill, null, slotRect);
+            }
+
             // Dark bottom scrim ONLY behind the selected/hovered bleed title.
             // High Contrast uses a tight backing pill directly behind the title instead.
             var scrimOpacity = hover * scrimMaxOpacity;
             if (scrimOpacity > 0.001 && !palette.HighContrast)
             {
-                var scrimRect = new Rect(colL, scrimTop, slotW, scrimHeight);
+                var itemBottomY = bottomY + ComputeItemBottomDrop(item, bottomY, stageH, edgeT);
+                var scrimRect = new Rect(colL, itemBottomY - scrimTopOffset, slotW, scrimHeight);
                 dc.PushOpacity(scrimOpacity);
                 dc.DrawRectangle(palette.BleedScrimFill, null, scrimRect);
+                if (1.0 - edgeT > 0.001 && scrimRect.Bottom < stageH)
+                {
+                    var extRect = new Rect(colL, scrimRect.Bottom, slotW, stageH - scrimRect.Bottom);
+                    dc.DrawRectangle(palette.BleedScrimExtensionFill, null, extRect);
+                }
                 dc.Pop();
             }
+
+            if (pushEffOpacity)
+                dc.Pop();
 
             dc.Pop(); // slot clip
         }
@@ -442,10 +513,6 @@ public sealed class LiquidDockRenderer : FrameworkElement
                 new Point(dividerX, stageH));
         }
 
-        dc.Pop(); // silhouette clip
-
-        if (pushLayerOpacity)
-            dc.Pop();
     }
 
     private static void DrawBleedArtwork(
@@ -459,6 +526,7 @@ public sealed class LiquidDockRenderer : FrameworkElement
         Rect slotRect,
         double bottomY,
         double dockHeight,
+        double edgeT,
         double visualScale,
         bool reducedMotion,
         in LiquidDockPalette palette)
@@ -480,7 +548,7 @@ public sealed class LiquidDockRenderer : FrameworkElement
         var localLift = double.IsFinite(item.LocalWaveLift) ? Math.Max(0.0, item.LocalWaveLift) : 0.0;
         var centerY = double.IsFinite(item.BleedImageCenterY)
             ? item.BleedImageCenterY
-            : (bottomY - dockHeight * 0.5) - localLift * 0.62;
+            : (bottomY - dockHeight * 0.5) - localLift * 0.62 * edgeT;
 
         // Outer covers shift their focal center inward from the divider so artwork spans
         // smoothly across the flanks/endcaps matching the HTML reference.
@@ -505,67 +573,14 @@ public sealed class LiquidDockRenderer : FrameworkElement
             dc.DrawImage(item.Artwork, drawRect);
     }
 
-    private void DrawCirclesMedallions(
-        DrawingContext dc,
-        IReadOnlyList<LiquidDockItemRenderState> items,
-        double circlesOpacity,
-        double visualScale,
-        in LiquidDockPalette palette)
-    {
-        var pushLayerOpacity = circlesOpacity < 0.999;
-        if (pushLayerOpacity)
-            dc.PushOpacity(circlesOpacity);
-
-        for (var i = 0; i < items.Count; i++)
-        {
-            var item = items[i];
-            if (!double.IsFinite(item.CenterX) || !double.IsFinite(item.CircleCenterY))
-                continue;
-
-            var radius = SanitizePositive(item.CircleRadius, LiquidDockRenderMetrics.MedallionRadius * visualScale);
-            var scale = SanitizePositive(item.CircleScale, 1.0);
-            var scaledRadius = radius * scale;
-            if (scaledRadius <= 0.5)
-                continue;
-
-            var center = new Point(item.CenterX, item.CircleCenterY);
-            var clipGeometry = new EllipseGeometry(center, scaledRadius, scaledRadius);
-            clipGeometry.Freeze();
-            var targetRect = new Rect(
-                center.X - scaledRadius,
-                center.Y - scaledRadius,
-                scaledRadius * 2.0,
-                scaledRadius * 2.0);
-
-            dc.PushClip(clipGeometry);
-            dc.DrawRectangle(palette.ArtworkFallbackFill, null, targetRect);
-
-            if (item.Artwork is not null)
-            {
-                var drawRect = LiquidDockGeometryBuilder.ComputeAspectFillRect(item.Artwork, targetRect);
-                if (!drawRect.IsEmpty)
-                    dc.DrawImage(item.Artwork, drawRect);
-            }
-
-            dc.Pop();
-
-            // Subtle inner medallion ring sits 0.5px (scaled) inside the artwork edge.
-            var ringRadius = Math.Max(0.5, scaledRadius - 0.5 * scale * visualScale);
-            var baseRingPen = palette.ResolveMedallionRingPen(item.IsRunning, item.IsFocused, item.HoverProgress);
-            var ringPen = _resources.GetScaledPen(baseRingPen, visualScale);
-            dc.DrawEllipse(null, ringPen, center, ringRadius, ringRadius);
-        }
-
-        if (pushLayerOpacity)
-            dc.Pop();
-    }
-
     private void DrawTitlesLayer(
         DrawingContext dc,
         LiquidDockRenderSnapshot snapshot,
         IReadOnlyList<LiquidDockItemRenderState> items,
         double stageW,
+        double stageH,
         double bottomY,
+        double edgeT,
         double pixelsPerDip,
         double visualScale,
         bool reducedMotion,
@@ -579,17 +594,20 @@ public sealed class LiquidDockRenderer : FrameworkElement
         var isClampedFont = fontSize > rawFontSize + 1e-6;
         var fontLayoutScale = fontSize / LiquidDockRenderMetrics.TitleFontSize;
         var useNarrowReadabilityBacking = visualScale < 0.70;
-        var pillTopY = bottomY - SanitizeNonNegative(
+        var runningPillTopOffset = SanitizeNonNegative(
             snapshot.RunningPillTopOffset,
             LiquidDockRenderMetrics.RunningPillTopOffset * visualScale);
-        var pillTopFromBottom = Math.Max(0.0, bottomY - pillTopY);
 
         for (var i = 0; i < items.Count; i++)
         {
             var item = items[i];
-            var visibility = Clamp01(item.TitleVisibility);
+            var visibility = Clamp01(item.TitleVisibility * item.Effect.Opacity * item.Effect.DimFactor);
             if (visibility <= 0.002 || string.IsNullOrEmpty(item.Title) || !double.IsFinite(item.CenterX))
                 continue;
+
+            var itemBottomY = bottomY + ComputeItemBottomDrop(item, bottomY, stageH, edgeT);
+            var pillTopY = itemBottomY - runningPillTopOffset;
+            var pillTopFromBottom = Math.Max(0.0, itemBottomY - pillTopY);
 
             var edgeMargin = Math.Min(4.0, stageW * 0.02);
             var usableStageW = Math.Max(16.0, stageW - edgeMargin * 2.0);
@@ -625,11 +643,11 @@ public sealed class LiquidDockRenderer : FrameworkElement
             var effectiveBaselineOffset = isClampedFont
                 ? Math.Max(baselineOffset, requiredBaselineOffset)
                 : baselineOffset;
-            var maxBaselineOffset = Math.Max(0.0, bottomY - formatted.Baseline - padY);
+            var maxBaselineOffset = Math.Max(0.0, itemBottomY - formatted.Baseline - padY);
             if (effectiveBaselineOffset > maxBaselineOffset)
                 effectiveBaselineOffset = maxBaselineOffset;
 
-            var baselineY = bottomY - effectiveBaselineOffset + slideOffset;
+            var baselineY = itemBottomY - effectiveBaselineOffset + slideOffset;
             var textTopY = Math.Max(padY, baselineY - formatted.Baseline);
             var textCenterX = item.CenterX;
             var textHalfW = formatted.WidthIncludingTrailingWhitespace * 0.5;
@@ -685,20 +703,19 @@ public sealed class LiquidDockRenderer : FrameworkElement
         DrawingContext dc,
         LiquidDockRenderSnapshot snapshot,
         IReadOnlyList<LiquidDockItemRenderState> items,
+        double stageH,
         double bottomY,
-        double modeT,
+        double edgeT,
         double visualScale,
         bool reducedMotion,
         in LiquidDockPalette palette)
     {
-        var pillWidth =
-            (LiquidDockRenderMetrics.RunningPillBleedWidth * modeT +
-             LiquidDockRenderMetrics.RunningPillCircleWidth * (1.0 - modeT)) * visualScale;
+        var pillWidth = LiquidDockRenderMetrics.RunningPillBleedWidth * visualScale;
         var pillHeight = SanitizePositive(
             snapshot.RunningPillHeight,
             LiquidDockRenderMetrics.RunningPillHeight * visualScale);
         var pillRadius = Math.Min(LiquidDockRenderMetrics.RunningPillRadius * visualScale, pillHeight * 0.5);
-        var pillY = bottomY - SanitizeNonNegative(
+        var runningPillTopOffset = SanitizeNonNegative(
             snapshot.RunningPillTopOffset,
             LiquidDockRenderMetrics.RunningPillTopOffset * visualScale);
 
@@ -707,7 +724,15 @@ public sealed class LiquidDockRenderer : FrameworkElement
             var item = items[i];
             if (!item.IsRunning || !double.IsFinite(item.CenterX))
                 continue;
+            var pillOpacity = Clamp01(item.Effect.Opacity * item.Effect.DimFactor);
+            if (pillOpacity <= 0.002)
+                continue;
+            var pushPillOpacity = pillOpacity < 0.999;
+            if (pushPillOpacity)
+                dc.PushOpacity(pillOpacity);
 
+            var itemBottomY = bottomY + ComputeItemBottomDrop(item, bottomY, stageH, edgeT);
+            var pillY = itemBottomY - runningPillTopOffset;
             var pillX = item.CenterX - pillWidth * 0.5;
             var pillRect = new Rect(pillX, pillY, pillWidth, pillHeight);
 
@@ -725,6 +750,8 @@ public sealed class LiquidDockRenderer : FrameworkElement
             }
 
             dc.DrawRoundedRectangle(palette.RunningPillFill, null, pillRect, pillRadius, pillRadius);
+            if (pushPillOpacity)
+                dc.Pop();
         }
     }
 
@@ -737,16 +764,6 @@ public sealed class LiquidDockRenderer : FrameworkElement
             && Math.Abs(snapshot.RunningPillHeight - LiquidDockRenderMetrics.RunningPillHeight) > 1e-6)
         {
             return snapshot.RunningPillHeight / LiquidDockRenderMetrics.RunningPillHeight;
-        }
-
-        if (snapshot.Items.Count > 0)
-        {
-            var radius = snapshot.Items[0].CircleRadius;
-            if (double.IsFinite(radius) && radius > 0.0
-                && Math.Abs(radius - LiquidDockRenderMetrics.MedallionRadius) > 1e-6)
-            {
-                return radius / LiquidDockRenderMetrics.MedallionRadius;
-            }
         }
 
         if (double.IsFinite(snapshot.TitleBaselineOffset) && snapshot.TitleBaselineOffset > 0.0
@@ -766,15 +783,18 @@ public sealed class LiquidDockRenderer : FrameworkElement
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (_subscribedSystemEvents)
-            return;
+        if (!_subscribedSystemEvents)
+        {
+            SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
+            _subscribedSystemEvents = true;
+        }
 
-        SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
-        _subscribedSystemEvents = true;
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        UpdateIdleSheen(false);
+
         if (!_subscribedSystemEvents)
             return;
 
@@ -790,6 +810,20 @@ public sealed class LiquidDockRenderer : FrameworkElement
         }
     }
 
+    private static double ComputeItemBottomDrop(
+        LiquidDockItemRenderState item,
+        double bottomY,
+        double stageH,
+        double edgeT)
+    {
+        var floatMix = 1.0 - edgeT;
+        if (floatMix <= 0.0001)
+            return 0.0;
+        var localLift = double.IsFinite(item.LocalWaveLift) ? Math.Max(0.0, item.LocalWaveLift) : 0.0;
+        var maxDrop = Math.Max(0.0, stageH - bottomY);
+        return Math.Min(localLift * LiquidDockRenderMetrics.FloatingBleedBottomWaveFraction * floatMix, maxDrop);
+    }
+
     private static double Clamp01(double value) =>
         double.IsFinite(value) ? Math.Clamp(value, 0.0, 1.0) : 0.0;
 
@@ -797,6 +831,9 @@ public sealed class LiquidDockRenderer : FrameworkElement
 
     private static double SanitizePositive(double value, double fallback) =>
         double.IsFinite(value) && value > 0.0 ? value : fallback;
+
+    private static double SanitizeFinite(double value) =>
+        double.IsFinite(value) ? value : 0.0;
 
     private static double SanitizeNonNegative(double value, double fallback) =>
         double.IsFinite(value) && value >= 0.0 ? value : fallback;

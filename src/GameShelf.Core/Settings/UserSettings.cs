@@ -54,6 +54,16 @@ public sealed record UserSettings
     public const double MinimumDockVisibilityAnimationIntensityPercent = 50;
     public const double MaximumDockVisibilityAnimationIntensityPercent = 150;
     public const double DefaultDockVisibilityAnimationIntensityPercent = 100;
+    public const bool DefaultDynamicAmbientLightingEnabled = false;
+    public const double MinimumDynamicAmbientLightingIntensityPercent = 25;
+    public const double MaximumDynamicAmbientLightingIntensityPercent = 150;
+    public const double DefaultDynamicAmbientLightingIntensityPercent = 100;
+    public const double MinimumDynamicAmbientLightingRadiusDip = 40;
+    public const double MaximumDynamicAmbientLightingRadiusDip = 240;
+    public const double DefaultDynamicAmbientLightingRadiusDip = 120;
+    public const double MinimumDynamicAmbientLightingTransitionSpeedPercent = 50;
+    public const double MaximumDynamicAmbientLightingTransitionSpeedPercent = 200;
+    public const double DefaultDynamicAmbientLightingTransitionSpeedPercent = 100;
     public const string DefaultDockAuroraCustomColor1 = "#FF4D6D";
     public const string DefaultDockAuroraCustomColor2 = "#4D8BFF";
     public const string DefaultDockAuroraCustomColor3 = "#45E0B0";
@@ -106,8 +116,6 @@ public sealed record UserSettings
     public DockStyle DockStyle { get; init; } = DockStyle.Separate;
     /// <summary>Dock anchor shape: edge-connected (default) or floating above the work-area edge.</summary>
     public DockAnchorMode DockAnchorMode { get; init; } = DockAnchorMode.EdgeConnected;
-    /// <summary>Dock cover presentation: Liquid Bleed (default) or circular medallions.</summary>
-    public DockCoverMode DockCoverMode { get; init; } = DockCoverMode.LiquidBleed;
     /// <summary>Dock tray background material; appearance only.</summary>
     public DockBackgroundKind DockBackground { get; init; } = DockBackgroundKind.Mica;
     public string DockBackgroundCustomColor { get; init; } = "#101214";
@@ -146,6 +154,22 @@ public sealed record UserSettings
     public double DockVisibilityAnimationIntensityPercent { get; init; } = DefaultDockVisibilityAnimationIntensityPercent;
     /// <summary>When true, Dock visibility animations are suppressed if Windows reduced motion is enabled.</summary>
     public bool DockRespectReducedMotion { get; init; } = true;
+    /// <summary>Dock idle animation while visible and not actively transitioning.</summary>
+    public DockIdleAnimationKind DockIdleAnimation { get; init; } = DockIdleAnimationKind.None;
+    /// <summary>Shared Shelf/Dock Dynamic Ambient Lighting around the active cover; appearance only, default off.</summary>
+    public bool DynamicAmbientLightingEnabled { get; init; } = DefaultDynamicAmbientLightingEnabled;
+    /// <summary>Ambient-light strength as percent (100 = medium).</summary>
+    public double DynamicAmbientLightingIntensityPercent { get; init; } = DefaultDynamicAmbientLightingIntensityPercent;
+    /// <summary>Ambient-light reach from the active cover, in DIPs.</summary>
+    public double DynamicAmbientLightingRadiusDip { get; init; } = DefaultDynamicAmbientLightingRadiusDip;
+    /// <summary>Ambient-light transition speed as percent (100 = normal).</summary>
+    public double DynamicAmbientLightingTransitionSpeedPercent { get; init; } = DefaultDynamicAmbientLightingTransitionSpeedPercent;
+
+    /// <summary>Retired Dock launch animation numeric values kept only for safe migration on load.</summary>
+    public static bool IsRetiredDockLaunchAnimation(int rawValue) => rawValue is 1 or 3 or 5 or 7 or 8 or 9;
+
+    /// <summary>Retired Dock visibility animation numeric values kept only for safe migration on load.</summary>
+    public static bool IsRetiredDockVisibilityAnimation(int rawValue) => rawValue is 4 or 7 or 9 or 10 or 11;
     public bool LaunchAtLogon { get; init; }
     public bool UsageSortingEnabled { get; init; } = true;
     public UsageSortDirection UsageSortDirection { get; init; } = UsageSortDirection.CenterOut;
@@ -158,7 +182,7 @@ public sealed record UserSettings
 
     public void Validate()
     {
-        if (!Enum.IsDefined(UsageSortDirection) || !Enum.IsDefined(DockStyle) || !Enum.IsDefined(DockAnchorMode) || !Enum.IsDefined(DockCoverMode)
+        if (!Enum.IsDefined(UsageSortDirection) || !Enum.IsDefined(DockStyle) || !Enum.IsDefined(DockAnchorMode)
             || Version != 1 || !Enum.IsDefined(Layout) || !Enum.IsDefined(BubbleAppearance)
             || !double.IsFinite(HorizontalPosition) || HorizontalPosition is < 0 or > 1
             || !double.IsFinite(BottomOffset) || BottomOffset is < 0 or > 200
@@ -184,8 +208,12 @@ public sealed record UserSettings
             || !IsHexColor(DockAuroraCustomColor1) || !IsHexColor(DockAuroraCustomColor2) || !IsHexColor(DockAuroraCustomColor3)
             || !Enum.IsDefined(DockAppearanceAnimation)
             || (DockDisappearanceAnimation is { } disappearance && !Enum.IsDefined(disappearance))
+            || !Enum.IsDefined(DockIdleAnimation)
             || !double.IsFinite(DockVisibilityAnimationSpeedPercent) || DockVisibilityAnimationSpeedPercent is < MinimumDockVisibilityAnimationSpeedPercent or > MaximumDockVisibilityAnimationSpeedPercent
             || !double.IsFinite(DockVisibilityAnimationIntensityPercent) || DockVisibilityAnimationIntensityPercent is < MinimumDockVisibilityAnimationIntensityPercent or > MaximumDockVisibilityAnimationIntensityPercent
+            || !double.IsFinite(DynamicAmbientLightingIntensityPercent) || DynamicAmbientLightingIntensityPercent is < MinimumDynamicAmbientLightingIntensityPercent or > MaximumDynamicAmbientLightingIntensityPercent
+            || !double.IsFinite(DynamicAmbientLightingRadiusDip) || DynamicAmbientLightingRadiusDip is < MinimumDynamicAmbientLightingRadiusDip or > MaximumDynamicAmbientLightingRadiusDip
+            || !double.IsFinite(DynamicAmbientLightingTransitionSpeedPercent) || DynamicAmbientLightingTransitionSpeedPercent is < MinimumDynamicAmbientLightingTransitionSpeedPercent or > MaximumDynamicAmbientLightingTransitionSpeedPercent
             || MonitorDevice is { Length: > 128 } || MonitorDevice?.Any(char.IsControl) == true)
             throw new InvalidDataException("Unsupported settings values.");
         if (!Enum.IsDefined(DockBackground) || !IsHexColor(DockBackgroundCustomColor) || !IsHexColor(DockBackgroundCustomTintColor)

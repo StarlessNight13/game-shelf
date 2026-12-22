@@ -55,9 +55,6 @@ public static class LiquidDockSnapshotAdapter
                 SlotLeft = item.Bounds.Left,
                 SlotRight = item.Bounds.Right,
                 CenterX = item.CenterX,
-                CircleCenterY = item.MedallionY,
-                CircleRadius = LiquidDockRenderMetrics.MedallionRadius * scale,
-                CircleScale = item.MedallionScale,
                 BleedImageCenterY = (item.ImageBounds.Top + item.ImageBounds.Bottom) * 0.5,
                 BleedImageSpan = item.ImageBounds.Width,
                 // ImageBounds already incorporates the numeric wave zoom multiplier.
@@ -78,19 +75,16 @@ public static class LiquidDockSnapshotAdapter
                 BottomContour = bottomPoints,
                 StageWidth = shape.Metrics.StageWidth,
                 StageHeight = shape.Metrics.StageHeight,
-                BottomY = shape.DockBottomY,
-                FloatingShadowLeft = shape.FloatingShadowBounds.Left,
-                FloatingShadowRight = shape.FloatingShadowBounds.Right
+                BottomY = shape.DockBottomY
             },
             Items = items,
-            BleedMix = shape.ModeT,
             EdgeMix = shape.EdgeT,
             DockHeight = shape.FloatingDockHeight
                 + (shape.EdgeHeight - shape.FloatingDockHeight) * shape.EdgeT,
             MaxWaveLift = shape.PeakHeight,
             HighContrast = highContrast,
             ReducedMotion = reducedMotion,
-            FloatingShadowOpacity = LiquidDockRenderMetrics.FloatingShadowOpacity,
+            VisualScale = scale,
             TitleBaselineOffset = LiquidDockGeometry.LabelVerticalOffset * scale,
             RunningPillTopOffset = LiquidDockGeometry.EdgeLabelBottom * scale,
             RunningPillHeight = LiquidDockRenderMetrics.RunningPillHeight * scale,
@@ -124,7 +118,10 @@ public readonly record struct LiquidDockRenderOptions(
     IReadOnlySet<string>? RunningIds = null,
     string? FocusedId = null,
     int FocusedIndex = -1,
-    bool ExtendOuterCoversToStageEdges = true);
+    bool ExtendOuterCoversToStageEdges = true,
+    IReadOnlyList<LiquidDockItemEffectState>? ItemEffects = null,
+    IReadOnlyList<LiquidDockPoint>? ContourTopOverride = null,
+    IReadOnlyList<LiquidDockPoint>? ContourBottomOverride = null);
 
 /// <summary>
 /// Shared adapter from the WPF-neutral numeric <see cref="LiquidDockSimulation"/> snapshot to
@@ -163,13 +160,15 @@ public static class LiquidDockRenderSnapshotAdapter
         var scale = shape.Metrics.Scale;
         var offsetX = options.OffsetX;
 
-        var topPoints = new Point[shape.TopPoints.Count];
+        var sourceTop = options.ContourTopOverride is { Count: >= 2 } topOv ? topOv : shape.TopPoints;
+        var sourceBottom = options.ContourBottomOverride is { Count: >= 2 } botOv ? botOv : shape.BottomPoints;
+        var topPoints = new Point[sourceTop.Count];
         for (var i = 0; i < topPoints.Length; i++)
-            topPoints[i] = new Point(shape.TopPoints[i].X + offsetX, shape.TopPoints[i].Y);
+            topPoints[i] = new Point(sourceTop[i].X + offsetX, sourceTop[i].Y);
 
-        var bottomPoints = new Point[shape.BottomPoints.Count];
+        var bottomPoints = new Point[sourceBottom.Count];
         for (var i = 0; i < bottomPoints.Length; i++)
-            bottomPoints[i] = new Point(shape.BottomPoints[i].X + offsetX, shape.BottomPoints[i].Y);
+            bottomPoints[i] = new Point(sourceBottom[i].X + offsetX, sourceBottom[i].Y);
 
         var count = last >= first ? last - first + 1 : 0;
         var renderItems = new LiquidDockItemRenderState[count];
@@ -179,6 +178,9 @@ public static class LiquidDockRenderSnapshotAdapter
             var item = numeric.Items[index];
             var meta = items[index];
             var id = meta.Id ?? string.Empty;
+            var effect = options.ItemEffects is not null && i < options.ItemEffects.Count
+                ? options.ItemEffects[i]
+                : LiquidDockItemEffectState.Identity;
             renderItems[i] = new LiquidDockItemRenderState
             {
                 Id = id,
@@ -187,9 +189,6 @@ public static class LiquidDockRenderSnapshotAdapter
                 SlotLeft = item.Bounds.Left + offsetX,
                 SlotRight = item.Bounds.Right + offsetX,
                 CenterX = item.CenterX + offsetX,
-                CircleCenterY = item.MedallionY,
-                CircleRadius = LiquidDockRenderMetrics.MedallionRadius * scale,
-                CircleScale = item.MedallionScale,
                 BleedImageCenterY = (item.ImageBounds.Top + item.ImageBounds.Bottom) * 0.5,
                 BleedImageSpan = item.ImageBounds.Width,
                 // ImageBounds already incorporates the numeric wave zoom multiplier.
@@ -199,7 +198,8 @@ public static class LiquidDockRenderSnapshotAdapter
                 LocalWaveLift = item.LocalWaveHeight,
                 IsRunning = options.RunningIds?.Contains(id) == true,
                 IsFocused = (options.FocusedIndex >= 0 && options.FocusedIndex == index)
-                    || (options.FocusedId is not null && string.Equals(options.FocusedId, id, StringComparison.Ordinal))
+                    || (options.FocusedId is not null && string.Equals(options.FocusedId, id, StringComparison.Ordinal)),
+                Effect = effect
             };
         }
 
@@ -211,19 +211,16 @@ public static class LiquidDockRenderSnapshotAdapter
                 BottomContour = bottomPoints,
                 StageWidth = shape.Metrics.StageWidth,
                 StageHeight = shape.Metrics.StageHeight,
-                BottomY = shape.DockBottomY,
-                FloatingShadowLeft = shape.FloatingShadowBounds.Left + offsetX,
-                FloatingShadowRight = shape.FloatingShadowBounds.Right + offsetX
+                BottomY = shape.DockBottomY
             },
             Items = renderItems,
-            BleedMix = shape.ModeT,
             EdgeMix = shape.EdgeT,
             DockHeight = shape.FloatingDockHeight
                 + (shape.EdgeHeight - shape.FloatingDockHeight) * shape.EdgeT,
             MaxWaveLift = shape.PeakHeight,
             HighContrast = options.HighContrast,
             ReducedMotion = options.ReducedMotion,
-            FloatingShadowOpacity = LiquidDockRenderMetrics.FloatingShadowOpacity,
+            VisualScale = scale,
             TitleBaselineOffset = LiquidDockGeometry.LabelVerticalOffset * scale,
             RunningPillTopOffset = LiquidDockGeometry.EdgeLabelBottom * scale,
             RunningPillHeight = LiquidDockRenderMetrics.RunningPillHeight * scale,

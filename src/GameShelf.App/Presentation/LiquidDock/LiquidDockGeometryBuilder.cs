@@ -5,8 +5,8 @@ namespace GameShelf.App.Presentation.LiquidDock;
 
 /// <summary>
 /// Pure analytical <see cref="StreamGeometry"/> and rectangle helpers for Liquid Dock
-/// silhouette clipping, open/closed hairline arcs, outer flank cover extension, and
-/// aspect-preserving center-crop image placement (equivalent to SVG <c>xMidYMid slice</c>).
+/// silhouette clipping, outer flank cover extension, and aspect-preserving center-crop image
+/// placement (equivalent to SVG <c>xMidYMid slice</c>).
 /// </summary>
 public static class LiquidDockGeometryBuilder
 {
@@ -49,20 +49,6 @@ public static class LiquidDockGeometryBuilder
     }
 
     /// <summary>
-    /// Builds a frozen open <see cref="StreamGeometry"/> along a single contour edge
-    /// (used for the 1px open upper arc and the floating bottom arc stroke).
-    /// </summary>
-    public static StreamGeometry? BuildOpenContourGeometry(
-        IReadOnlyList<Point>? points,
-        bool useSmoothMidpointCurves = true)
-    {
-        if (points is null || points.Count < 2)
-            return null;
-
-        return BuildSinglePathGeometry(points, isClosed: false, isFilled: false, useSmoothMidpointCurves);
-    }
-
-    /// <summary>
     /// Computes the finite bounding box covering all sampled points of the silhouette.
     /// Returns <see cref="Rect.Empty"/> when fewer than 2 valid points exist.
     /// </summary>
@@ -92,6 +78,171 @@ public static class LiquidDockGeometryBuilder
         return count >= 2
             ? new Rect(minX, minY, Math.Max(0.0, maxX - minX), Math.Max(0.0, maxY - minY))
             : Rect.Empty;
+    }
+
+    /// <summary>
+    /// Computes the minimum top Y and maximum bottom Y of the dock contour within
+    /// [<paramref name="sliceLeft"/>, <paramref name="sliceRight"/>] in stage coordinates.
+    /// </summary>
+    public static (double TopY, double BottomY) ComputeSliceVerticalBounds(
+        LiquidDockContourSnapshot? contour,
+        double sliceLeft,
+        double sliceRight)
+    {
+        if (contour is null || !double.IsFinite(sliceLeft) || !double.IsFinite(sliceRight) || sliceRight <= sliceLeft)
+            return (0, 0);
+
+        var topSlice = SliceContourHorizontal(contour.TopContour, reverse: false, sliceLeft, sliceRight);
+        var bottomSlice = SliceContourHorizontal(contour.BottomContour,
+            reverse: contour.TopContour.Count >= 2 && ShouldReverseBottom(contour.TopContour, contour.BottomContour),
+            sliceLeft, sliceRight);
+
+        var minTop = double.PositiveInfinity;
+        var maxBottom = double.NegativeInfinity;
+        foreach (var p in topSlice)
+            if (double.IsFinite(p.Y) && p.Y < minTop) minTop = p.Y;
+        foreach (var p in bottomSlice)
+            if (double.IsFinite(p.Y) && p.Y > maxBottom) maxBottom = p.Y;
+
+        if (!double.IsFinite(minTop) || !double.IsFinite(maxBottom) || maxBottom <= minTop)
+        {
+            var bounds = ComputeContourBounds(contour);
+            return bounds.IsEmpty ? (0, contour.StageHeight) : (bounds.Top, bounds.Bottom);
+        }
+        return (minTop, maxBottom);
+    }
+
+    /// <summary>
+    /// Analytically slices the closed dock silhouette between <paramref name="sliceLeft"/>
+    /// and <paramref name="sliceRight"/> (linearly interpolating exact entry/exit points on
+    /// both contours), translated by (<paramref name="offsetX"/>, <paramref name="offsetY"/>)
+    /// into caller-local coordinates.
+    /// </summary>
+    public static StreamGeometry? BuildSliceSilhouetteGeometry(
+        LiquidDockContourSnapshot? contour,
+        double sliceLeft,
+        double sliceRight,
+        double offsetX = 0,
+        double offsetY = 0)
+    {
+        if (contour is null || contour.TopContour.Count < 2 || contour.BottomContour.Count < 2)
+            return null;
+        if (!double.IsFinite(sliceLeft) || !double.IsFinite(sliceRight) || sliceRight - sliceLeft <= 0.1)
+            return null;
+        if (!double.IsFinite(offsetX)) offsetX = 0;
+        if (!double.IsFinite(offsetY)) offsetY = 0;
+        if (!AreAllFinite(contour.TopContour) || !AreAllFinite(contour.BottomContour))
+            return null;
+
+        var topSlice = SliceContourHorizontal(contour.TopContour, reverse: false, sliceLeft, sliceRight);
+        var reverseBottom = ShouldReverseBottom(contour.TopContour, contour.BottomContour);
+        var bottomSlice = SliceContourHorizontal(contour.BottomContour, reverseBottom, sliceLeft, sliceRight);
+        if (topSlice.Count < 2 || bottomSlice.Count < 2)
+            return null;
+
+        var topPoints = new Point[topSlice.Count];
+        for (var i = 0; i < topSlice.Count; i++)
+            topPoints[i] = new Point(topSlice[i].X + offsetX, topSlice[i].Y + offsetY);
+
+        var bottomPoints = new Point[bottomSlice.Count];
+        for (var i = 0; i < bottomSlice.Count; i++)
+            bottomPoints[i] = new Point(bottomSlice[i].X + offsetX, bottomSlice[i].Y + offsetY);
+
+        var includeBottomFirst = DistanceSquared(topPoints[^1], bottomPoints[0]) > CoincidentPointEpsilonSquared;
+        var geometry = new StreamGeometry { FillRule = FillRule.Nonzero };
+        using (var context = geometry.Open())
+        {
+            context.BeginFigure(topPoints[0], isFilled: true, isClosed: true);
+            AppendContourPoints(context, topPoints, reverse: false, startIndex: 0, includeFirstPoint: false,
+                contour.UseSmoothMidpointCurves);
+            AppendContourPoints(context, bottomPoints, reverse: false, startIndex: 0, includeFirstPoint: includeBottomFirst,
+                contour.UseSmoothMidpointCurves);
+        }
+
+        geometry.Freeze();
+        return geometry;
+    }
+
+    private static List<Point> SliceContourHorizontal(
+        IReadOnlyList<Point> points,
+        bool reverse,
+        double sliceLeft,
+        double sliceRight)
+    {
+        var count = points.Count;
+        var result = new List<Point>(count + 2);
+        if (count < 2) return result;
+
+        Point Get(int idx) => reverse ? points[count - 1 - idx] : points[idx];
+        var leftToRight = Get(count - 1).X >= Get(0).X;
+        var minX = Math.Min(sliceLeft, sliceRight);
+        var maxX = Math.Max(sliceLeft, sliceRight);
+
+        // Build monotone sequence in original traversal order.
+        var totalMin = double.PositiveInfinity;
+        var totalMax = double.NegativeInfinity;
+        for (var i = 0; i < count; i++)
+        {
+            var x = Get(i).X;
+            if (x < totalMin) totalMin = x;
+            if (x > totalMax) totalMax = x;
+        }
+        var clampedMin = Math.Clamp(minX, totalMin, totalMax);
+        var clampedMax = Math.Clamp(maxX, totalMin, totalMax);
+        if (clampedMax <= clampedMin + 1e-6) return result;
+
+        var startX = leftToRight ? clampedMin : clampedMax;
+        var endX = leftToRight ? clampedMax : clampedMin;
+
+        static Point Interp(Point a, Point b, double targetX)
+        {
+            var dx = b.X - a.X;
+            if (Math.Abs(dx) < 1e-9) return new Point(targetX, (a.Y + b.Y) * 0.5);
+            var t = Math.Clamp((targetX - a.X) / dx, 0, 1);
+            return new Point(targetX, a.Y + (b.Y - a.Y) * t);
+        }
+
+        var started = false;
+        for (var i = 0; i < count - 1; i++)
+        {
+            var a = Get(i);
+            var b = Get(i + 1);
+            var segMin = Math.Min(a.X, b.X);
+            var segMax = Math.Max(a.X, b.X);
+            if (segMax < clampedMin - 1e-6 || segMin > clampedMax + 1e-6)
+                continue;
+
+            var aInside = a.X >= clampedMin - 1e-6 && a.X <= clampedMax + 1e-6;
+            var bInside = b.X >= clampedMin - 1e-6 && b.X <= clampedMax + 1e-6;
+
+            if (!started)
+            {
+                result.Add(aInside ? a : Interp(a, b, startX));
+                started = true;
+            }
+            else if (!aInside && bInside)
+            {
+                result.Add(Interp(a, b, startX));
+            }
+
+            if (bInside)
+            {
+                var prev = result[^1];
+                if (DistanceSquared(prev, b) > 1e-6) result.Add(b);
+            }
+            else if (aInside)
+            {
+                var exit = Interp(a, b, endX);
+                if (DistanceSquared(result[^1], exit) > 1e-6) result.Add(exit);
+            }
+            else if ((a.X < clampedMin && b.X > clampedMax) || (a.X > clampedMax && b.X < clampedMin))
+            {
+                var exit = Interp(a, b, endX);
+                if (DistanceSquared(result[^1], exit) > 1e-6) result.Add(exit);
+            }
+        }
+
+        return result;
     }
 
     /// <summary>

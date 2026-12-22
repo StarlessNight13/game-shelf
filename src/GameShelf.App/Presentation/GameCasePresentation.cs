@@ -50,18 +50,30 @@ public sealed class GameCasePresentation : INotifyPropertyChanged
         var previousDerived = IsDerivedSpine;
         var previousCoverStretch = CoverStretch;
         var previousSpineStretch = SpineStretch;
+        var previousSpineCrop = SpineCrop;
+        var previousSpineBrush = SpineBrush;
         Cover = cachedArtwork?.Cover?.Image ?? _sampleCover.Value;
         Spine = cachedArtwork?.Spine?.Image ?? _sampleSpine.Value;
         ShowSpineTitle = Spine is null || cachedArtwork?.Spine?.Selection.Origin == ArtworkOrigin.Derived;
         IsDerivedSpine = cachedArtwork?.Spine?.Selection.Origin == ArtworkOrigin.Derived;
         CoverStretch = cachedArtwork?.Cover?.Selection.Fit == ArtworkFit.Fit ? Stretch.Uniform : Stretch.UniformToFill;
-        SpineStretch = cachedArtwork?.Spine?.Selection.Fit == ArtworkFit.Fit ? Stretch.Uniform : Stretch.UniformToFill;
+        var nextSpineFit = cachedArtwork?.Spine?.Selection.Fit ?? ArtworkFit.CenterCrop;
+        SpineStretch = nextSpineFit == ArtworkFit.Fit ? Stretch.Uniform : Stretch.UniformToFill;
+        SpineCrop = cachedArtwork?.Spine is not null && nextSpineFit == ArtworkFit.CenterCrop
+            ? cachedArtwork.Spine.Selection.Crop?.NormalizeOrNull()
+            : null;
+        if (Spine is null)
+            SpineBrush = null;
+        else if (!ReferenceEquals(previousSpine, Spine) || previousSpineStretch != SpineStretch || !Equals(previousSpineCrop, SpineCrop) || SpineBrush is null)
+            SpineBrush = ArtworkCropRenderer.CreateSpineBrush(Spine, nextSpineFit, SpineCrop, freeze: true);
         if (!ReferenceEquals(previousCover, Cover)) PropertyChanged?.Invoke(this, new(nameof(Cover)));
         if (!ReferenceEquals(previousSpine, Spine)) PropertyChanged?.Invoke(this, new(nameof(Spine)));
         if (previousTitle != ShowSpineTitle) PropertyChanged?.Invoke(this, new(nameof(ShowSpineTitle)));
         if (previousDerived != IsDerivedSpine) PropertyChanged?.Invoke(this, new(nameof(IsDerivedSpine)));
         if (previousCoverStretch != CoverStretch) PropertyChanged?.Invoke(this, new(nameof(CoverStretch)));
         if (previousSpineStretch != SpineStretch) PropertyChanged?.Invoke(this, new(nameof(SpineStretch)));
+        if (!Equals(previousSpineCrop, SpineCrop)) PropertyChanged?.Invoke(this, new(nameof(SpineCrop)));
+        if (!ReferenceEquals(previousSpineBrush, SpineBrush)) PropertyChanged?.Invoke(this, new(nameof(SpineBrush)));
     }
 
     public GameEntry Game { get; }
@@ -78,4 +90,6 @@ public sealed class GameCasePresentation : INotifyPropertyChanged
     public bool IsDerivedSpine { get; private set; }
     public Stretch CoverStretch { get; private set; }
     public Stretch SpineStretch { get; private set; }
+    public ArtworkCrop? SpineCrop { get; private set; }
+    public Brush? SpineBrush { get; private set; }
 }

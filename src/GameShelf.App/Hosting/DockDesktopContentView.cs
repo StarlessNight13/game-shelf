@@ -21,7 +21,15 @@ internal sealed class DockDesktopContentView : IDesktopContentView, IDockVisibil
         _view = view;
         _view.InteractiveBoundsInvalidated += ForwardInteractiveBoundsInvalidated;
         _view.VisibilityAnimationChanged += ForwardVisibilityStateChanged;
+        _view.IdleAnimationApplied += ForwardIdleAnimationChanged;
     }
+
+    /// <summary>Whether there is idle motion worth pausing while the Dock cannot be seen.</summary>
+    public bool HasIdleAnimation => _view.IdleAnimation != DockIdleAnimationKind.None;
+
+    public void SetIdleMotionPaused(bool paused) => _view.SetIdleMotionPaused(paused);
+
+    public event EventHandler? IdleAnimationChanged;
 
     public FrameworkElement View => _view;
 
@@ -113,11 +121,15 @@ internal sealed class DockDesktopContentView : IDesktopContentView, IDockVisibil
     private void ForwardVisibilityStateChanged(object? sender, EventArgs e) =>
         VisibilityStateChanged?.Invoke(this, EventArgs.Empty);
 
+    private void ForwardIdleAnimationChanged(object? sender, EventArgs e) =>
+        IdleAnimationChanged?.Invoke(this, EventArgs.Empty);
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         _view.InteractiveBoundsInvalidated -= ForwardInteractiveBoundsInvalidated;
         _view.VisibilityAnimationChanged -= ForwardVisibilityStateChanged;
+        _view.IdleAnimationApplied -= ForwardIdleAnimationChanged;
     }
 }

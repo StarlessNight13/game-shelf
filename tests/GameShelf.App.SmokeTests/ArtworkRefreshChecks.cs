@@ -10,6 +10,7 @@ using GameShelf.App.Presentation;
 using GameShelf.App.Views;
 using GameShelf.Core.Artwork;
 using GameShelf.Core.Catalog;
+using GameShelf.Core.Settings;
 
 namespace GameShelf.App.SmokeTests;
 
@@ -27,6 +28,7 @@ internal static partial class Program
     {
         var games = (await new DemoGameLibrarySource().ScanAsync()).Take(2).ToArray();
         var older = ArtworkFixture(20); var newer = ArtworkFixture(40);
+        CheckIdleDockArtwork(games[0], older, newer);
         var loads = new List<string>();
         var applied = new List<KeyValuePair<string, CachedGameArtwork>>();
         var waiting = new TaskCompletionSource<CachedGameArtwork>();
@@ -139,11 +141,101 @@ internal static partial class Program
                 Require(ReferenceEquals(presentation.Cover, newer.Cover!.Image), "Cached art failed to replace the sample.");
                 presentation.UpdateArtwork(new(null, null));
                 Require(ReferenceEquals(presentation.Cover, sample) && presentation.Spine is null
-                    && presentation.ShowSpineTitle && !presentation.IsDerivedSpine,
+                    && presentation.ShowSpineTitle && !presentation.IsDerivedSpine && presentation.SpineBrush is null,
                     "Reset lost frozen sample reuse or retained derived-spine state.");
             }
+
+            // SpineBrush rendering, crop viewboxes, fit mode, sample fallback and change notifications.
+            var widePixels = new byte[600 * 900 * 4];
+            var wideImage = BitmapSource.Create(600, 900, 96, 96, PixelFormats.Bgra32, null, widePixels, 600 * 4);
+            wideImage.Freeze();
+            var spinePresentation = new GameCasePresentation(games[0], samples);
+            var baseSelection = new ArtworkSelection("fixture", ArtworkFit.CenterCrop, "Local image");
+            CachedGameArtwork WithSpine(ArtworkFit fit, ArtworkCrop? crop) =>
+                new(new(wideImage, baseSelection), new(wideImage, baseSelection with { Fit = fit, Origin = ArtworkOrigin.Derived, Crop = crop }));
+
+            spinePresentation.UpdateArtwork(WithSpine(ArtworkFit.CenterCrop, null));
+            var centerBrush = (ImageBrush)spinePresentation.SpineBrush!;
+            var centerLayout = ArtworkCropRenderer.ComputeSpineLayout(wideImage, null);
+            Require(centerBrush.IsFrozen && centerBrush.Stretch == Stretch.Fill
+                && Math.Abs(centerBrush.Viewbox.X - centerLayout.ViewboxX) < 1e-4
+                && Math.Abs(centerBrush.Viewbox.Width - centerLayout.ViewboxWidth) < 1e-4,
+                "Default SpineBrush did not match center-crop layout.");
+
+            var notifiedProps = new List<string?>();
+            spinePresentation.PropertyChanged += (_, e) => notifiedProps.Add(e.PropertyName);
+            spinePresentation.UpdateArtwork(WithSpine(ArtworkFit.CenterCrop, null));
+            Require(notifiedProps.Count == 0, "Re-applying identical spine crop emitted redundant notifications.");
+
+            var leftCrop = new ArtworkCrop(0.0, 0.5, 1.0);
+            spinePresentation.UpdateArtwork(WithSpine(ArtworkFit.CenterCrop, leftCrop));
+            var leftBrush = (ImageBrush)spinePresentation.SpineBrush!;
+            Require(leftBrush.IsFrozen && Math.Abs(leftBrush.Viewbox.X) < 1e-4
+                && notifiedProps.SequenceEqual([nameof(GameCasePresentation.SpineCrop), nameof(GameCasePresentation.SpineBrush)]),
+                "Left-edge spine crop did not update SpineBrush/SpineCrop notifications cleanly.");
+
+            var rightCrop = new ArtworkCrop(1.0, 0.5, 1.0);
+            var rightLayout = ArtworkCropRenderer.ComputeSpineLayout(wideImage, rightCrop);
+            spinePresentation.UpdateArtwork(WithSpine(ArtworkFit.CenterCrop, rightCrop));
+            var rightBrush = (ImageBrush)spinePresentation.SpineBrush!;
+            Require(Math.Abs(rightBrush.Viewbox.X - rightLayout.ViewboxX) < 1e-4, "Right-edge spine crop viewbox mismatch.");
+
+            var zoomedCrop = new ArtworkCrop(0.5, 0.5, 2.0);
+            var zoomedLayout = ArtworkCropRenderer.ComputeSpineLayout(wideImage, zoomedCrop);
+            spinePresentation.UpdateArtwork(WithSpine(ArtworkFit.CenterCrop, zoomedCrop));
+            var zoomedBrush = (ImageBrush)spinePresentation.SpineBrush!;
+            Require(Math.Abs(zoomedBrush.Viewbox.Width - zoomedLayout.ViewboxWidth) < 1e-4
+                && Math.Abs(zoomedBrush.Viewbox.Height - zoomedLayout.ViewboxHeight) < 1e-4,
+                "Zoomed spine crop viewbox mismatch.");
+
+            spinePresentation.UpdateArtwork(WithSpine(ArtworkFit.Fit, zoomedCrop));
+            var fitBrush = (ImageBrush)spinePresentation.SpineBrush!;
+            Require(fitBrush.IsFrozen && fitBrush.Stretch == Stretch.Uniform && spinePresentation.SpineCrop is null,
+                "Fit spine mode did not use Uniform ImageBrush.");
+
+            spinePresentation.UpdateArtwork(new(null, null));
+            Require(spinePresentation.SpineBrush is null && spinePresentation.SpineCrop is null,
+                "Resetting spine did not clear SpineBrush.");
+
+            using (var sampleSpineStream = File.Create(Path.Combine(samples, games[0].Id + ".spine.png")))
+            {
+                var spineEncoder = new PngBitmapEncoder();
+                spineEncoder.Frames.Add(BitmapFrame.Create(older.Cover!.Image));
+                spineEncoder.Save(sampleSpineStream);
+            }
+            var sampleSpinePresentation = new GameCasePresentation(games[0], samples);
+            Require(sampleSpinePresentation.SpineBrush is ImageBrush { IsFrozen: true, Stretch: Stretch.Fill },
+                "Sample spine fallback did not produce a frozen Fill SpineBrush.");
         }
         finally { Directory.Delete(samples, true); }
+    }
+
+    private static void CheckIdleDockArtwork(GameEntry game, CachedGameArtwork initial, CachedGameArtwork updated)
+    {
+        var dock = new DockView { AvailableWidth = 900 };
+        dock.SetGames([game], cachedArtwork: new Dictionary<string, CachedGameArtwork> { [game.Id] = initial });
+        byte[] Render()
+        {
+            var size = dock.PreferredWindowSize;
+            dock.Measure(size);
+            dock.Arrange(new Rect(size));
+            dock.UpdateLayout();
+            var width = (int)Math.Ceiling(size.Width);
+            var height = (int)Math.Ceiling(size.Height);
+            var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(dock);
+            var pixels = new byte[width * height * 4];
+            bitmap.CopyPixels(pixels, width * 4, 0);
+            return pixels;
+        }
+
+        var initialPixels = Render();
+        dock.UpdateArtwork(new Dictionary<string, CachedGameArtwork> { [game.Id] = updated });
+        var updatedPixels = Render();
+        var item = dock.CurrentRenderSnapshot!.Items.Single();
+        Require(ReferenceEquals(item.Artwork, updated.Cover!.Image) && item.Effect.IsIdentity
+            && !initialPixels.AsSpan().SequenceEqual(updatedPixels),
+            "An idle Dock failed to show updated cached artwork.");
     }
 
     private static async Task CheckArtworkUpdatesAsync(ShelfView shelf, Window window, IReadOnlyList<GameEntry> games)

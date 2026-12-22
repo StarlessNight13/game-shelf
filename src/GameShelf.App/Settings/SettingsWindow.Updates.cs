@@ -70,6 +70,14 @@ public partial class SettingsWindow
         DownloadUpdate.IsEnabled = !busy && _availableUpdate is not null && _installTarget is not null;
         InstallUpdate.IsEnabled = !busy && _stagedUpdate is not null && _installTarget is not null;
         CancelUpdate.IsEnabled = busy;
+        // Show the next step only; the current one stays in place, disabled, while it runs.
+        var install = _stagedUpdate is not null && _installTarget is not null;
+        var download = !install && _availableUpdate is not null && _installTarget is not null;
+        InstallUpdate.Visibility = install ? Visibility.Visible : Visibility.Collapsed;
+        DownloadUpdate.Visibility = download ? Visibility.Visible : Visibility.Collapsed;
+        CheckUpdates.Visibility = install || download ? Visibility.Collapsed : Visibility.Visible;
+        CancelUpdate.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        if (!busy) UpdateProgress.Visibility = Visibility.Collapsed;
     }
 
     private async void CheckUpdates_Click(object sender, RoutedEventArgs e)

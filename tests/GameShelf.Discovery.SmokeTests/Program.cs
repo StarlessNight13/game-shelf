@@ -97,7 +97,37 @@ try
     Require(await File.ReadAllTextAsync(corruptPath) == "corrupt storage", "Invalid manual storage was overwritten.");
     Require(!Directory.GetFiles(Path.GetDirectoryName(manualPath)!, "*.tmp").Any(), "Manual temporary file was leaked.");
 
-    var catalog = new GameLibraryCatalog([steamSource, epicSource, xboxSource, manual, new FailingSource()]);
+    // Removal changes only the catalog; executables stay on disk and remaining entries are kept.
+    var removalPath = Path.Combine(root, "UserData", "removal-manual.json");
+    var removal = new ManualGameLibrarySource(removalPath);
+    var removeA = Path.Combine(root, "RemoveA.exe");
+    var removeB = Path.Combine(root, "RemoveB.exe");
+    await File.WriteAllBytesAsync(removeA, PortableExecutable());
+    await File.WriteAllBytesAsync(removeB, PortableExecutable());
+    await removal.AddExecutableAsync(removeA);
+    await removal.AddExecutableAsync(removeB);
+    var removalGames = await removal.ScanAsync();
+    var removeIdA = removalGames.Single(g => g.Installation?.UserSelectedExecutable?.EndsWith("RemoveA.exe", StringComparison.OrdinalIgnoreCase) == true).Id;
+    var removeIdB = removalGames.Single(g => g.Installation?.UserSelectedExecutable?.EndsWith("RemoveB.exe", StringComparison.OrdinalIgnoreCase) == true).Id;
+    Require(await removal.RemoveAsync(removeIdA), "Existing manual entry was not removed.");
+    var afterRemove = await new ManualGameLibrarySource(removalPath).ScanAsync();
+    Require(afterRemove.Count == 1 && afterRemove[0].Id == removeIdB, "Remove dropped or kept the wrong manual entries.");
+    Require(File.Exists(removeA) && File.Exists(removeB), "Removing a manual entry touched a game executable.");
+    var catalogBeforeUnknown = await File.ReadAllBytesAsync(removalPath);
+    Require(!await removal.RemoveAsync("manual:unknown"), "Unknown manual id reported as removed.");
+    var catalogAfterUnknown = await File.ReadAllBytesAsync(removalPath);
+    Require(catalogBeforeUnknown.SequenceEqual(catalogAfterUnknown), "Unknown manual id rewrote the catalog.");
+    var corruptRemovePath = Path.Combine(root, "corrupt-remove.json");
+    await File.WriteAllTextAsync(corruptRemovePath, "corrupt storage");
+    await RejectAsync(() => new ManualGameLibrarySource(corruptRemovePath).RemoveAsync(removeIdB));
+    Require(await File.ReadAllTextAsync(corruptRemovePath) == "corrupt storage", "Corrupt manual catalog was overwritten by remove.");
+    await removal.AddExecutableAsync(removeA);
+    var afterReAdd = await removal.ScanAsync();
+    Require(afterReAdd.Count == 2 && afterReAdd.Any(g => g.Id == removeIdA) && afterReAdd.Any(g => g.Id == removeIdB),
+        "Adding after removal did not restore the manual entry.");
+    Require(!Directory.GetFiles(Path.GetDirectoryName(removalPath)!, "*.tmp").Any(), "Manual removal leaked a temporary file.");
+
+    var catalog =new GameLibraryCatalog([steamSource, epicSource, xboxSource, manual, new FailingSource()]);
     var snapshot = await catalog.RefreshAsync();
     Require(snapshot.Games.Count == 7 && snapshot.Games.Select(g => g.Id).Distinct().Count() == 7, "Aggregation conflated platforms or failed exact-ID deduplication.");
     Require(snapshot.Providers.Single(p => p.SourceId == "broken").Issues.Single().Code == "provider-failed", "Unavailable provider lost its error report.");

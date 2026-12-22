@@ -4,31 +4,22 @@ using GameShelf.Core.Settings;
 namespace GameShelf.App.Presentation.DockVisibilityAnimations;
 
 /// <summary>
-/// Default Dock appearance style: a small rounded centre clip opens outward while a muted
-/// tray-only spring settles onto the resting layout. Icons reveal from the centre outward
-/// with staggered opacity and a small vertical offset. The outer host transform stays
-/// neutral at all times and per-icon frames never scale, so icon artwork and text are never
-/// resampled or distorted; only the tray background layer carries the uniform spring. The
-/// host opacity also stays neutral for active frames: the rounded clip plus the tray/item
-/// opacity ramps carry the reveal without forcing a whole-scene WPF opacity layer. The
-/// clip relaxes to the full layout box with zero corner radius before releasing to no clip,
-/// so navigation controls, tray shadow, and all other live geometry appear without a pop.
-/// The timeline is a pure function of progress for seamless disappearance/reversal.
+/// Default Dock visibility style: unfolds horizontally outward from the actual center of the
+/// dock (using <see cref="DockVisibilityGeometrySnapshot.VisibleContentBounds"/>) spanning the
+/// full vertical layout height so headroom never clips the dock. Disappearance folds smoothly
+/// inward toward the dock center with outside-in item tuck and a soft late fade.
 /// </summary>
 public sealed class UnfoldVisibilityAnimation : DockVisibilityAnimationDefinitionBase
 {
     private const double StaggerSpan = 0.42;
-    private const double TraySpringAmount = 0.03;
-    private const double SpringFrequency = 1.5;
-    private const double SpringDamping = 4.6;
-    private const double IntroSpan = 0.16;
     private const double RoundedCornerDip = 16;
-    private const double CornerRelaxStart = 0.7;
+    private const double CornerRelaxStart = 0.72;
 
     public override DockVisibilityAnimationKind Kind => DockVisibilityAnimationKind.Unfold;
     public override string DisplayName => "Unfold";
-    public override string Description => "The dock reveals from its center with a clip and fade.";
+    public override string Description => "The dock unfolds outward from its center with a clean clip reveal and folds back in when hiding.";
     public override TimeSpan NominalDuration => TimeSpan.FromMilliseconds(300);
+    public override TimeSpan NominalDisappearDuration => TimeSpan.FromMilliseconds(250);
     public override bool UsesStagger => true;
     public override bool UsesTrayLayer => true;
     public override double EarlyInputProgressThreshold => 0.9;
@@ -40,44 +31,58 @@ public sealed class UnfoldVisibilityAnimation : DockVisibilityAnimationDefinitio
         if (p <= 0) return DockVisibilityFrame.Hidden;
         if (p >= 1) return DockVisibilityFrame.Visible;
 
-        // Keep the whole-scene opacity neutral on active frames. The shrinking rounded clip
-        // already hides everything outside the centre, while the tray and per-icon opacity
-        // ramps handle the fade; avoiding outer Opacity < 1 keeps WPF from allocating a
-        // full-scene opacity intermediate surface alongside the rounded clip. At 0 the exact
-        // Hidden frame is returned and the clip radius/area and item/tray opacity collapse
-        // continuously toward zero.
-        const double opacity = 1d;
+        var layout = ResolveLayoutBounds(context);
+        var content = ResolveContentBounds(context, layout);
+        var dockCenterX = content.IsEmpty ? 0 : content.Left + content.Width * 0.5;
+        var fullHalfSpan = layout.IsEmpty
+            ? 0
+            : Math.Max(Math.Abs(dockCenterX - layout.Left), Math.Abs(layout.Right - dockCenterX));
 
         Rect? clip = null;
         var radiusX = 0d;
         var radiusY = 0d;
-        var bounds = ClipBounds(context);
-        if (!bounds.IsEmpty)
+        double opacity;
+
+        if (context.Direction == DockVisibilityDirection.Disappear)
         {
-            // Ease-out keeps the opening centred and monotonic while ending with zero
-            // velocity at the full box. The rounded pill-like start relaxes to square corners
-            // as the clip approaches full LayoutBounds, so replacing the finite clip with
-            // null at 1 never pops nav buttons, tray shadow or corner pixels.
-            var open = EaseOutQuad(p);
-            var width = bounds.Width * open;
-            var height = bounds.Height * open;
-            if (width > 0 && height > 0)
+            var u = 1 - p;
+            var openFraction = Math.Max(0, 1 - EaseInOutCubic(u));
+            if (!layout.IsEmpty && fullHalfSpan > 0)
             {
-                var left = bounds.Left + (bounds.Width - width) / 2;
-                var top = bounds.Top + (bounds.Height - height) / 2;
-                clip = new Rect(left, top, width, height);
-                var cornerLimit = Math.Min(width, height) / 2;
-                var baseRadius = Math.Min(RoundedCornerDip, cornerLimit);
-                var relax = SmoothStep(Remap01(open, CornerRelaxStart, 1));
-                var radius = Math.Clamp(baseRadius * (1 - relax), 0, cornerLimit);
-                radiusX = radius;
-                radiusY = radius;
+                var halfW = fullHalfSpan * openFraction;
+                var width = halfW * 2;
+                if (width > 0)
+                {
+                    clip = new Rect(dockCenterX - halfW, layout.Top, width, layout.Height);
+                    var cornerLimit = Math.Min(width, layout.Height) / 2;
+                    var radius = Math.Clamp(Math.Min(RoundedCornerDip, cornerLimit) * SmoothStep(Remap01(u, 0.20, 0.85)), 0, cornerLimit);
+                    radiusX = radiusY = radius;
+                }
             }
+            // Cohesive late fade so the folded center sliver vanishes softly without an abrupt cut.
+            opacity = 1 - SmoothStep(Remap01(u, 0.62, 1.0));
+        }
+        else
+        {
+            var open = EaseOutCubic(p);
+            if (!layout.IsEmpty && fullHalfSpan > 0)
+            {
+                var halfW = fullHalfSpan * open;
+                var width = halfW * 2;
+                if (width > 0)
+                {
+                    clip = new Rect(dockCenterX - halfW, layout.Top, width, layout.Height);
+                    var cornerLimit = Math.Min(width, layout.Height) / 2;
+                    var baseRadius = Math.Min(RoundedCornerDip, cornerLimit);
+                    var relax = SmoothStep(Remap01(open, CornerRelaxStart, 1));
+                    var radius = Math.Clamp(baseRadius * (1 - relax), 0, cornerLimit);
+                    radiusX = radiusY = radius;
+                }
+            }
+            opacity = SmoothStep(Remap01(p, 0, 0.22));
         }
 
-        // Outer ScaleX/ScaleY stay exactly 1: clipping does not resample icon/text pixels
-        // and the subtle spring lives only on the independent tray layer below.
-        return new DockVisibilityFrame(p, opacity, 1, 1, 0, 0, clip)
+        return new DockVisibilityFrame(p, Clamp01(opacity), 1, 1, 0, 0, clip)
         {
             ClipRadiusX = radiusX,
             ClipRadiusY = radiusY
@@ -92,16 +97,35 @@ public sealed class UnfoldVisibilityAnimation : DockVisibilityAnimationDefinitio
         if (p <= 0) return DockVisibilityFrame.Hidden;
         if (p >= 1) return DockVisibilityFrame.Visible;
 
-        var local = StaggeredProgress(p, itemIndex, itemCount, StaggerSpan, fromCenter: true);
-        if (local <= 0) return DockVisibilityFrame.Hidden with { Progress = p };
-        if (local >= 1) return DockVisibilityFrame.Visible with { Progress = p };
+        var center = itemCount <= 1 ? 0 : (itemCount - 1) * 0.5;
+        var signFromCenter = itemCount <= 1 || Math.Abs(itemIndex - center) < 0.01
+            ? 0
+            : Math.Sign(itemIndex - center);
+        var maxDist = Math.Max(0.5, center);
+        var distNorm = itemCount <= 1 ? 0 : Math.Clamp(Math.Abs(itemIndex - center) / maxDist, 0, 1);
 
-        var eased = EaseOutCubic(local);
-        var opacity = Clamp01(EaseOutQuad(local));
-        var translateY = (1 - eased) * ItemRise(context);
-        // No scale channel on icons: only opacity/offset so icon artwork and text are crisp
-        // and their horizontal geometry is never stretched.
-        return new DockVisibilityFrame(p, opacity, 1, 1, 0, translateY, null);
+        if (context.Direction == DockVisibilityDirection.Disappear)
+        {
+            // Outside-in fold toward center.
+            var u = 1 - p;
+            var start = (1 - distNorm) * 0.30;
+            var local = Remap01(u, start, Math.Min(1, start + 0.65));
+            var tuck = EaseInCubic(local);
+            var opacity = 1 - SmoothStep(Remap01(local, 0.15, 0.95));
+            var tx = -signFromCenter * tuck * 8 * context.Intensity;
+            var ty = tuck * 4 * context.Intensity;
+            return new DockVisibilityFrame(p, Clamp01(opacity), 1, 1, tx, ty, null);
+        }
+
+        var appearLocal = StaggeredProgress(p, itemIndex, itemCount, StaggerSpan, fromCenter: true);
+        if (appearLocal <= 0) return DockVisibilityFrame.Hidden with { Progress = p };
+        if (appearLocal >= 1) return DockVisibilityFrame.Visible with { Progress = p };
+
+        var eased = EaseOutCubic(appearLocal);
+        var appearOpacity = Clamp01(EaseOutQuad(appearLocal));
+        var appearTx = -signFromCenter * (1 - eased) * 8 * context.Intensity;
+        var appearTy = (1 - eased) * ItemRise(context);
+        return new DockVisibilityFrame(p, appearOpacity, 1, 1, appearTx, appearTy, null);
     }
 
     public override DockVisibilityTrayFrame GetTrayFrame(double progress, DockVisibilityAnimationContext context)
@@ -111,36 +135,24 @@ public sealed class UnfoldVisibilityAnimation : DockVisibilityAnimationDefinitio
         if (p <= 0) return DockVisibilityTrayFrame.Hidden;
         if (p >= 1) return DockVisibilityTrayFrame.Visible;
 
-        // Tray-only uniform spring around its bottom-centre anchor (aspect ratio preserved;
-        // icon/text layers are independent); opacity ramps in quickly while the host owns
-        // the main scene fade.
-        var scale = SpringScale(p, TraySpringAmount * context.Spec.EffectiveIntensity);
-        var opacity = Clamp01(SmoothStep(Remap01(p, 0, 0.12)));
-        var transform = new DockVisibilityFrame(p, opacity, scale, scale, 0, 0, null);
+        // Subtle uniform vertical settle with zero blur and zero horizontal artwork distortion;
+        // opacity stays 1.0 during active frames so outer/tray never double-multiply.
+        var scaleY = context.Direction == DockVisibilityDirection.Disappear
+            ? Lerp(1.0, 0.96, EaseInCubic(1 - p))
+            : Lerp(0.96, 1.0, EaseOutCubic(p));
+        var transform = new DockVisibilityFrame(p, 1.0, 1.0, scaleY, 0, 0, null);
         return new DockVisibilityTrayFrame(transform);
-    }
-
-    private static double SpringScale(double progress, double amount)
-    {
-        var spring = DampedSpring(progress, SpringFrequency, SpringDamping);
-        // Fade the geometric spring in over the first frames so the hidden endpoint is an
-        // exact identity transform as well as zero opacity.
-        var intro = SmoothStep(Remap01(progress, 0, IntroSpan));
-        var deviation = (1 - spring) * amount * intro;
-        var scale = 1 - deviation;
-        return double.IsFinite(scale) && scale > 0.01 ? scale : 1;
     }
 
     private static double ItemRise(DockVisibilityAnimationContext context)
     {
-        var height = context.Geometry.LayoutBounds.Height;
-        if (!double.IsFinite(height) || height <= 0) height = context.Geometry.VisibleContentBounds.Height;
+        var height = context.Geometry.VisibleContentBounds.Height;
+        if (!double.IsFinite(height) || height <= 0) height = context.Geometry.LayoutBounds.Height;
         if (!double.IsFinite(height) || height <= 0) height = 96;
-        var rise = Math.Clamp(height * 0.05, 4, 10);
-        return rise * context.Spec.EffectiveIntensity;
+        return Math.Clamp(height * 0.05, 4, 8) * context.Intensity;
     }
 
-    private static Rect ClipBounds(DockVisibilityAnimationContext context)
+    private static Rect ResolveLayoutBounds(DockVisibilityAnimationContext context)
     {
         var bounds = context.Geometry.LayoutBounds;
         if (DockVisibilityMath.IsFiniteRect(bounds) && bounds.Width > 0 && bounds.Height > 0)
@@ -149,5 +161,13 @@ public sealed class UnfoldVisibilityAnimation : DockVisibilityAnimationDefinitio
         if (DockVisibilityMath.IsFiniteRect(bounds) && bounds.Width > 0 && bounds.Height > 0)
             return bounds;
         return Rect.Empty;
+    }
+
+    private static Rect ResolveContentBounds(DockVisibilityAnimationContext context, Rect fallback)
+    {
+        var content = context.Geometry.VisibleContentBounds;
+        if (DockVisibilityMath.IsFiniteRect(content) && content.Width > 0 && content.Height > 0)
+            return content;
+        return fallback;
     }
 }

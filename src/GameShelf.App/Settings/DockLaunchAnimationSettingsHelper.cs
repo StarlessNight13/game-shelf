@@ -40,22 +40,19 @@ internal static class DockLaunchAnimationSettingsHelper
             }
         }
         if (selector.Items.Count > 0)
-        {
-            var index = (int)kind;
-            selector.SelectedIndex = index >= 0 && index < selector.Items.Count ? index : 0;
-        }
+            selector.SelectedIndex = 0;
         return false;
     }
 
-    /// <summary>Reads the selected kind from the item Tag, falling back to index/default.</summary>
+    /// <summary>Last selected kind when Tag is absent; falls back to catalog order without casting enum ints.</summary>
     public static DockLaunchAnimationKind SelectedKind(ComboBox selector, DockLaunchAnimationKind fallback)
     {
         if (selector?.SelectedItem is ComboBoxItem { Tag: string tag }
             && Enum.TryParse<DockLaunchAnimationKind>(tag, out var kind) && Enum.IsDefined(kind))
             return kind;
         var index = selector?.SelectedIndex ?? -1;
-        return index >= 0 && Enum.IsDefined((DockLaunchAnimationKind)index)
-            ? (DockLaunchAnimationKind)index : fallback;
+        return index >= 0 && index < DockLaunchAnimationCatalog.All.Count
+            ? DockLaunchAnimationCatalog.All[index].Kind : fallback;
     }
 
     public static void PopulateAuroraColorModeSelector(ComboBox selector)

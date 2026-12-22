@@ -1,14 +1,11 @@
-using System.Windows;
 using GameShelf.Core.Settings;
 
 namespace GameShelf.App.Presentation.DockVisibilityAnimations;
 
 /// <summary>
-/// Cascade visibility effect: icons rise into place in a quick left-to-right
-/// staggered sequence over a gentle whole-dock fade. Pure function of normalized
-/// progress so Reverse Appearance replays the exact timeline backward. Icons only
-/// translate and fade (scale stays 1) so artwork and text remain crisp; movement
-/// scales with the dock geometry and configured intensity.
+/// Cascade visibility effect: icons rise into place in a quick left-to-right staggered
+/// sequence over a gentle whole-dock fade. Disappearance cascades right-to-left while the
+/// dock background stays cohesive and lowers gently once icons recede.
 /// </summary>
 public sealed class CascadeVisibilityAnimation : DockVisibilityAnimationDefinitionBase
 {
@@ -17,8 +14,9 @@ public sealed class CascadeVisibilityAnimation : DockVisibilityAnimationDefiniti
 
     public override DockVisibilityAnimationKind Kind => DockVisibilityAnimationKind.Cascade;
     public override string DisplayName => "Cascade";
-    public override string Description => "Icons appear in a quick staggered sequence.";
+    public override string Description => "Icons cascade into place and retract cohesively right to left when hiding.";
     public override TimeSpan NominalDuration => TimeSpan.FromMilliseconds(360);
+    public override TimeSpan NominalDisappearDuration => TimeSpan.FromMilliseconds(300);
     public override bool UsesStagger => true;
     public override double EarlyInputProgressThreshold => 0.92;
 
@@ -28,6 +26,15 @@ public sealed class CascadeVisibilityAnimation : DockVisibilityAnimationDefiniti
         var p = Clamp01(progress);
         if (p <= 0) return DockVisibilityFrame.Hidden;
         if (p >= 1) return DockVisibilityFrame.Visible;
+
+        if (context.Direction == DockVisibilityDirection.Disappear)
+        {
+            var u = 1 - p;
+            var lowerT = Remap01(u, 0.35, 1.0);
+            var lowerY = lowerT * lowerT * 10 * context.Intensity;
+            var hideOpacity = 1 - SmoothStep(Remap01(u, 0.42, 1.0));
+            return new DockVisibilityFrame(p, Clamp01(hideOpacity), 1, 1, 0, lowerY, null);
+        }
 
         return new DockVisibilityFrame(p, EaseOutQuart(p), 1, 1, 0, 0, null);
     }
@@ -40,12 +47,23 @@ public sealed class CascadeVisibilityAnimation : DockVisibilityAnimationDefiniti
         if (p <= 0) return DockVisibilityFrame.Hidden;
         if (p >= 1) return DockVisibilityFrame.Visible;
 
-        var local = StaggeredProgress(p, itemIndex, itemCount, StaggerSpan, fromCenter: false);
-        if (local <= 0) return DockVisibilityFrame.Hidden with { Progress = p };
-        if (local >= 1) return DockVisibilityFrame.Visible with { Progress = p };
+        if (context.Direction == DockVisibilityDirection.Disappear)
+        {
+            // Reverse right-to-left stagger across u = 0 -> 0.72 so background never disappears first.
+            var u = 1 - p;
+            var reverseIndex = Math.Max(0, itemCount - 1 - itemIndex);
+            var local = StaggeredProgress(Remap01(u, 0.0, 0.72), reverseIndex, itemCount, StaggerSpan, fromCenter: false);
+            var drop = EaseInCubic(local);
+            var hideOpacity = 1 - SmoothStep(Remap01(local, 0.12, 0.92));
+            return new DockVisibilityFrame(p, Clamp01(hideOpacity), 1, 1, 0, drop * RiseDistance(context), null);
+        }
 
-        var rise = EaseOutCubic(local);
-        var opacity = EaseOutQuad(Clamp01(local / 0.7));
+        var appearLocal = StaggeredProgress(p, itemIndex, itemCount, StaggerSpan, fromCenter: false);
+        if (appearLocal <= 0) return DockVisibilityFrame.Hidden with { Progress = p };
+        if (appearLocal >= 1) return DockVisibilityFrame.Visible with { Progress = p };
+
+        var rise = EaseOutCubic(appearLocal);
+        var opacity = EaseOutQuad(Clamp01(appearLocal / 0.7));
         var translateY = (1 - rise) * RiseDistance(context);
         return new DockVisibilityFrame(p, opacity, 1, 1, 0, translateY, null);
     }

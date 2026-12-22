@@ -2,7 +2,7 @@
 
 Game Shelf is a Windows desktop library for installed and manually added games. Its default **Shelf** layout recreates the physical DVD-case display from the [original Reddit post](https://www.reddit.com/r/desktops/s/z3bRaxvbXV): narrow spines at rest expand to front covers on hover. It sits behind ordinary windows on the Explorer desktop, or runs in a normal preview window when requested or when desktop hosting is unavailable.
 
-The same library, artwork cache, settings and validated launch service also power the opt-in **Dock** layout. **Carousel** remains a design specification only.
+The same library, artwork cache, settings and validated launch service also power the opt-in **Dock** layout.
 
 - [Shelf visual reference and measurements](docs/REFERENCE.md)
 - [Layout modes overview](docs/layout-modes/README.md)
@@ -20,28 +20,27 @@ The same library, artwork cache, settings and validated launch service also powe
 
 ### Dock (opt-in)
 
-Select **Settings → Appearance → Layout mode → Dock**. The current Dock surface is the **Surface-Tension Liquid Dock**: a shaped horizontal dock with **Covers** — **Liquid Bleed** (default, full-width liquid silhouette) or **Circles** (round medallions) — and **Anchor** — **Edge-Connected** (default, flush to the selected work-area bottom) or **Floating** (scaled 26-DIP gap). It includes hover/accordion morphing and wave motion, keyboard navigation, horizontal scrolling, the shared game menus and launch validation, and running/focus indicators where supported. **Shelf** remains the default and unchanged.
+Select **Settings → Appearance → Dock**. The current Dock surface is the **Surface-Tension Liquid Dock**: a shaped horizontal **Liquid Bleed** dock with **Anchor** — **Edge-Connected** (default, flush to the selected work-area bottom) or **Floating** (scaled clearance above the bottom edge). It includes hover/accordion morphing and wave motion, keyboard navigation, horizontal scrolling, the shared game menus and launch validation, and running/focus indicators where supported. **Shelf** remains the default and unchanged.
+
+The running indicator is checked every 2 seconds while a tracked game is running and for 60 seconds after a launch, otherwise every 6 seconds, so a game started outside Game Shelf can take about 6 seconds to show.
 
 **Settings → Dock options** appears only in Dock mode and provides:
 
-- Display, **Covers** (Liquid Bleed/Circles), **Anchor** (Floating/Edge-Connected), Dock width (25–100% of the screen work area, default 100%), height, floating corner radius, horizontal position and reset. Height scales icons and proportions together and includes the hover/animation envelope. Liquid Bleed covers fill the width, with larger hovered covers and smaller distant covers; Circles retain their spacing. Very large libraries scroll at a minimum cover width. Edge-connected covers retain height at the ends for clicking. The separate icon-size control is removed; legacy absolute width is retained in storage but superseded by screen percentage.
-- **Launch Animation**: Spring Bounce (default), Pulse, Ripple, Lift & Glow, Energy Charge, Ignition, Spotlight, Ghost Trail, Elastic Pop, Progress Orbit, Shimmer, None, Aurora — Liquid Morph and Aurora — Dissolve, with conditional speed, intensity, effect color or Aurora controls. Aurora — Liquid Morph deforms the Dock with one shared Aurora glow above the taskbar; it adds no separate decorative blob overlay.
-- **Visibility animation**: 13 Appearance choices (Unfold default), an independent Disappearance choice (Reverse Appearance default or any of the same 13 including None), speed 50–200%, intensity 50–150%, reduced-motion preference.
+- Display, **Anchor** (Floating/Edge-Connected), Dock width (25–100% of the screen work area, default 100%), height, floating corner radius (shown only for **Floating**), horizontal position (shown only when Dock width is below 100%) and reset. Height scales icons and proportions together and includes the hover/animation envelope. Liquid Bleed covers fill the width, with larger hovered covers and smaller distant covers; in **Floating** anchor mode, the wave bulges symmetrically both upward and downward (with 42-DIP scaled clearance in responsive mode) while keeping **Edge-Connected** flush and upward-only. Very large libraries scroll at a minimum cover width. Edge-connected covers retain height at the ends for clicking. The separate icon-size control is removed; legacy absolute width is retained in storage but superseded by screen percentage.
+- **Launch Animation**: 8 curated Liquid Bleed–native choices — **Liquid Surge** (default, damped spring crest surge and surface wave), **Liquid Ripple** (splash-rebound wave and silhouette-clipped shockwaves), **Energy Charge** (dual-layer glowing trace orbiting the cover silhouette while loading), **Spotlight** (neighbor dimming, lifted crest and silhouette highlight), **Shimmer** (glossy diagonal light sweep across the live cover silhouette), **None**, **Aurora — Liquid Morph** and **Aurora — Dissolve** — with conditional speed, intensity, effect color or Aurora controls. Retired circle-icon options (**Pulse**, **Lift & Glow**, **Ignition**, **Ghost Trail**, **Elastic Pop**, **Progress Orbit**) are removed and migrate cleanly to **Liquid Surge** on load. Overlays and crest impulses live-track the Liquid Bleed silhouette (including outer flanks) across **Edge-Connected** and **Floating** modes without shrinking cover artwork below `1.0`. Aurora — Liquid Morph deforms the Dock with one shared Aurora glow above the taskbar; it adds no separate decorative blob overlay.
+- **Visibility animation**: 8 Appearance choices (**Unfold** default unfolding outward from the Dock's actual content center, **Glide**, **Spring Rise**, **Cascade**, redesigned surface-tension **Liquid Formation** without blur or Aurora blobs, **Aurora Formation**, **Curtain Reveal**, and **None**), an independent Disappearance choice (**Match Appearance** default with intentional hide choreography, or any of the same 8 choices including None), speed 50–200%, intensity 50–150%, reduced-motion preference. Retired options (**Magnetic Assembly**, **Bloom**, **Glass Formation**, **Materialize**, **Wave**) are removed from selectors and safely migrated on load (**Unfold** for Appearance, **Match Appearance** for Disappearance).
+- **Idle animation**: **None** (default), **Liquid** (continuous surface waves), **Surface Sheen** (a soft highlight that sweeps across the Dock), **Ripples** (short pulses along the top edge with still intervals), and **Breathing Tide** (a slow, symmetric swell along the top edge). The effects keep covers, titles and hit targets in place. Idle animation pauses during launch and visibility transitions, while the Dock is hidden or suspended, and under Windows reduced motion or High Contrast. The animation runs on a timer of about 30 fps instead of at display rate (Surface Sheen and the Aurora ambient loops are capped at 30 fps), and also pauses while one solid window of another program fully covers the Dock, the session is locked or the display is off. A translucent DWM/acrylic window covering the Dock also pauses it, and Aero Peek may too.
 
 Legacy **Dock Style** (Separate/Connected), **Dock Background**, **Tray shadow** and **Bottom offset** values are preserved in storage, but their controls are hidden/disabled and they no longer drive the Liquid Dock surface or placement. No live wallpaper blur or Windows App SDK dependency was added for those preserved legacy fields. Narrow viewports clip/scroll at the selected height rather than shrinking icons; title/pill sizing scales with icon size and DPI, and large libraries simulate/render only a bounded visible window plus six overscan items each side.
 
-Settings has no embedded Shelf/Dock illustrations. **Preview animation** buttons beside Launch, Appearance and Disappearance play on the running Dock using the current unsaved animation and lighting options. Launch previews animate a visible game icon without launching it; visibility previews restore the Dock after playback. The Dock must be visible, unpaused and idle. No preferences are saved; Windows reduced motion is respected. Dock options groups appearance, size and placement before collapsible Launch animation and Visibility animation sections. **Preview** shows unsaved changes on the live Dock without restart; **Save** persists, and **Cancel/close** rolls back. Visibility-animation sheen is positioned over and clipped to the rendered Dock silhouette, including Aurora Formation, Liquid Formation and Bloom. High contrast and reduced motion are respected. **Running/focus limitation:** indicators detect validated manual/user-selected executables and owned processes with matching start time; Steam/Epic protocol launches, already-running Store games without an owned identity, and protected/unreadable processes are not detected. Disjoint-window rebase reconstructs the simulation and loses the wave. See [Dock details](docs/layout-modes/dock.md) and the [recorded Dock evidence](docs/releases/MANUAL_REGRESSION.md#surface-tension-liquid-dock-2026-12-21).
-
-### Carousel (planned)
-
-Carousel is specified as a center-dominant, layered cover-art carousel but is not available in this build; its layout option is disabled. See [Carousel specification](docs/layout-modes/carousel.md).
+Settings has no embedded Shelf/Dock illustrations. Animation selectors ignore mouse-wheel selection changes (scrolling the popup list when open or forwarding scroll to the page when closed), keep the active option highlighted, commit clicks reliably, and apply/preview the selected option immediately alongside explicit **Preview animation** (play) buttons beside Launch, Appearance and Disappearance. Launch previews animate a visible game icon without launching it; visibility previews restore the Dock after playback (Disappearance holds briefly hidden before reappearing). The Dock must be visible, unpaused and idle. No preferences are saved; Windows reduced motion is respected. Dock options uses the same grouped cards as Library and Artwork: Position and size, Launch animation, Visibility animation, Idle animation and, for Aurora styles, Aurora lighting. Each section has one Reset; a slider shows its own reset only while it differs from the default. **Preview** shows unsaved changes on the live Dock without restart; **Save** persists, and **Cancel/close** rolls back. Visibility-animation sheen is positioned over and clipped to the rendered Dock silhouette, including Aurora Formation and Liquid Formation. High contrast and reduced motion are respected. **Running/focus limitation:** indicators detect validated manual/user-selected executables and owned processes with matching start time; Steam/Epic protocol launches, already-running Store games without an owned identity, and protected/unreadable processes are not detected. Disjoint-window rebase reconstructs the simulation and loses the wave. See [Dock details](docs/layout-modes/dock.md) and the [recorded Dock evidence](docs/releases/MANUAL_REGRESSION.md#surface-tension-liquid-dock-2026-12-21).
 
 ## Current capabilities and status
 
 Implemented on Windows 10/11 with C#/.NET 10/WPF:
 
 - Shelf desktop hosting with preview fallback, ordinary-window coverage, fullscreen pause/resume, tray controls and optional logon startup.
-- Opt-in **Liquid Dock** with Liquid Bleed/Circles covers, Edge-Connected/Floating anchors, hover/accordion morph and wave motion, bounded large-library windowing, running/focus indicators with documented identity limits, Launch Animation and Visibility animation options; Shelf remains the default.
+- Opt-in **Liquid Dock** (Liquid Bleed) with Edge-Connected/Floating anchors, hover/accordion morph and wave motion, bounded large-library windowing, running/focus indicators with documented identity limits, Launch Animation and Visibility animation options; Shelf remains the default.
 - Local Steam, Epic and limited Store/GDK discovery, plus validated manual `.exe` entries and per-game launch executable overrides.
 - Fresh launch-identity validation for Steam, Epic, Store/GDK and manual targets; direct play, game actions, per-game launch feedback and a 15-second attempt watchdog.
 - One shared SteamGridDB connection, automatic artwork fetching, derived spines, manual cover/spine overrides and offline-cached artwork.
@@ -49,6 +48,14 @@ Implemented on Windows 10/11 with C#/.NET 10/WPF:
 - Self-contained Windows x64 installer and portable packages, automatic patch releases from `main`, and an optional user-initiated stable-release update check/download for standard per-user installs.
 
 Demo cases are inert placeholders in both preview and desktop modes. Synthetic/offline checks, background suites, offscreen QA and placeholder captures do not establish final visual, real-game or clean-machine acceptance. Final background/offscreen checks passed for the current Dock source, while actual Windows desktop acceptance remains pending. Remaining gates are tracked in [MANUAL_REGRESSION.md](docs/releases/MANUAL_REGRESSION.md) and summarized under [Validation and limitations](#validation-and-limitations).
+
+## Feature TODO
+
+- [x] Dynamic Ambient Lighting — opt-in **Settings → Appearance** section (off by default) with intensity 25–150%, radius 40–240 px and transition speed 50–200%. The glow samples the active game's locally displayed cover. Demo, missing and placeholder artwork stay unlit. Explorer-hosted desktop glow is clipped to the layout's existing native window region. Preview/save/rollback and layout/mode switches apply current settings to preview and desktop Shelf/Dock views without rebuilding them. The Windows Release build and focused smoke checks passed. Desktop visual acceptance remains pending.
+- [ ] Game Details
+- [ ] Smart Auto-Hide
+- [ ] Sound Effects
+- [ ] Playtime Tracking
 
 ## Requirements
 
@@ -78,7 +85,7 @@ On Windows, double-click `Start-App.cmd` or run it from a PowerShell terminal:
 .\Start-App.cmd
 ```
 
-The script builds the current source in Debug using temporary build output and starts a development instance with its own saved settings/library in `%LOCALAPPDATA%\GameShelf-Development`. It pauses a compatible running desktop instance using the normal data folder, then resumes it when you quit the script. An already manually paused instance stays paused. Use `-NoPause` to leave the desktop instance alone, or `-DataDirectory` to choose another isolated development profile. Keep the console open: focus it and press **R** to stop the owned development copy, rebuild and restart it, or **Q** to quit and resume the normal desktop shelf. Unsaved Settings previews are discarded on reload; saved preferences are reused. Build/start failures and app exits leave the interactive console ready for another **R**. With redirected input, the script runs once and exits when the app exits. Closing the console forcibly can bypass resume; use the desktop tray switch to recover. Older running versions need one restart into this version before they support pause control.
+The script builds the current source in Debug using temporary build output and starts a development instance with its own saved settings/library in `%LOCALAPPDATA%\GameShelf-Development`. It pauses a compatible running desktop instance using the normal data folder, then resumes it when you quit the script. An already manually paused instance stays paused. Use `-NoPause` to leave the desktop instance alone, or `-DataDirectory` to choose another isolated development profile. Keep the console open: in an interactive console, the script polls `src/GameShelf.App`, `src/GameShelf.Core`, and root build files (including edits made from WSL/Linux as well as Windows), debounces changes (`-WatchDebounceMs`, default 600 ms), cleanly stops the owned development copy (closing open dialogs and the hidden desktop window before the 5-second kill fallback), rebuilds incrementally, and restarts it automatically. XAML/project edits, retries after failed builds, and manual **R** automatically clear WPF's temporary markup cache so `.g.cs` files regenerate cleanly (including across WSL/Windows clock skew). Pass `-NoWatch` to disable auto-reload and use manual reloads only. Focus the console and press **R** to rebuild and restart immediately, **W** to pause or resume auto-reload, or **Q** to quit and resume the normal desktop shelf. Unsaved Settings previews are discarded on reload; saved preferences are reused. Build/start failures and app exits leave the interactive console ready for the next save or **R**. With redirected input, the script runs once and exits when the app exits. Closing the console forcibly can bypass resume; use the desktop tray switch to recover. Older running versions need one restart into this version before they support pause control. With `-NoWatch` (or watch paused), running `scripts\Request-Rebuild.ps1` once edits are finished requests a rebuild without console focus: Start-App polls `artifacts\rebuild.request`, consumes it and rebuilds like `R`; `-RebuildSignalPath` on both scripts overrides that file. The `manual-dev-rebuild` skill (`.opencode/skills/manual-dev-rebuild/SKILL.md`) and `/rebuild` command (`.opencode/command/rebuild.md`) tell agents to signal only once at the end of a task, never per save, so unfinished edits do not trigger failing builds.
 
 Common options (also available through `scripts/Start-App.ps1`):
 
@@ -88,6 +95,9 @@ Common options (also available through `scripts/Start-App.ps1`):
 
 # Force the diagnostic preview window.
 .\Start-App.cmd -Preview
+
+# Disable automatic reload on save (manual R reload only).
+.\Start-App.cmd -NoWatch
 
 # Keep testing separate from normal settings, manual entries and artwork.
 .\Start-App.cmd -Demo -DataDirectory "$env:LOCALAPPDATA\GameShelf-Testing"
@@ -110,12 +120,12 @@ dotnet run --project src/GameShelf.App
 
 ### Library and discovery
 
-Enable **Use installed games** in **Settings → Library & sources** and Save, or start with `--installed`. **Refresh library** rescans local sources; **Cancel refresh** keeps the previous library. Installed libraries can be empty, and source errors/coverage limits are shown in Settings.
+Enable **Show installed games** under **Settings → Library & sources → Sources** and Save, or start with `--installed`. The Sources tab shows detected Steam, Epic, Xbox and manual entries, with counts and expandable details where available. **Refresh** rescans the current library and **Cancel** keeps the previous results. Installed libraries can be empty. On the first load only, sources that have finished after about 200 ms are shown and the rest are merged in one later update; shown games can be launched, but editing stays disabled until loading completes.
 
 - **Steam:** current-user/machine roots plus `libraryfolders.vdf`.
 - **Epic:** common-application-data manifests; requires game-category metadata and excludes identifiable DLC/engine entries.
 - **Xbox/Store:** current-user registered packages with readable `MicrosoftGame.config` and matching application IDs. Legacy, protected or unregistered Game Pass titles may be missing.
-- **Manual games:** **Add game (.exe)…** validates the selected executable header and stores it in `%LOCALAPPDATA%\GameShelf\manual-games.json` via atomic replacement. Shortcuts, scripts, DLLs, network paths, alternate data streams and paths through links/junctions are rejected.
+- **Manual games:** **Add game (.exe)…** validates the selected executable header and stores it in `%LOCALAPPDATA%\GameShelf\manual-games.json` via atomic replacement. In Library & sources, **Add game…** saves the entry immediately, and **Remove from library…** on its Games row removes it immediately without deleting its files. When adding from demo mode in Settings, Preview or Save **Show installed games** to see it. Shortcuts, scripts, DLLs, network paths, alternate data streams and paths through links/junctions are rejected.
 
 Override discovery roots for a session (repeat options for multiple roots):
 
@@ -133,8 +143,8 @@ Left-click an installed case, or focus it and press **Enter/Space**, to launch d
 - **Feedback:** the selected cover stays expanded with a cyan outline, spinner, progress line and **Launching…**, then shows green **Launch requested** or red **Launch failed**. Demos show **Demo only**. Terminal feedback clears after 2.4 seconds. Windows motion preferences and accessibility status are respected.
 - **Repeat protection:** the same game cannot dispatch while a launch is in flight or within two seconds after completion; different games can launch simultaneously with independent feedback. Each attempt has a 15-second watchdog; late completions from a timed-out attempt are reported as timed out.
 - **Executable override:** **Edit metadata… → Launch executable → Browse…** saves a trusted local `.exe` for a game; **Use default** restores the original method. The original installation must still pass discovery/validation. Overrides run directly with no arguments and with their containing folder as the working directory.
-- **Usage sorting:** Settings → Library & sources → Sort games by usage is on by default (Center out). Successful launch requests through Game Shelf increment saved counts, including while sorting is off. RTL places most-used games at the right, LTR at the left; Center out alternates from the middle (left middle first for even counts). Ties retain saved manual/catalog ranking. Hidden games do not occupy slots. Manual movement is disabled while enabled; turning it off restores saved manual order. External launches and play duration are not tracked; demo cases do not accrue usage.
-- **Metadata/order:** local title/notes survive refresh and restart; **Use original metadata** restores the discovered title and clears notes. Hidden cases remain in the library and keep their artwork/manual entries.
+- **Usage sorting:** **Library & sources → Games → Sort by** defaults to **Most used, center out**. Successful launch requests through Game Shelf increment saved counts, including while sorting is off. RTL places most-used games at the right, LTR at the left; Center out alternates from the middle (left middle first for even counts). Ties retain saved manual/catalog ranking. Hidden games do not occupy slots. Manual movement is disabled while enabled; choosing **Manual order** restores the saved order. External launches and play duration are not tracked; demo cases do not accrue usage. The re-sort after a launch waits until launch feedback/animation and open action menus end, and nothing is rebuilt if the order is unchanged.
+- **Metadata/order:** local title/notes survive refresh and restart; **Use original metadata** restores the discovered title and clears notes. Right-click a game in Shelf or Dock and choose **Remove from shelf** to hide it. To restore it, open **Settings → Library & sources → Games**, click the game's visibility icon and save. Hidden games retain their artwork and manual library entries.
 - **Safety limits:** executable-header checks are not signature verification; Game Shelf does not request elevation or bypass launcher updates, login or ownership checks. A successful status means Windows accepted the dispatch, not that the game loaded.
 
 Closing Game Shelf cancels pending validation but leaves already launched programs running.
@@ -163,11 +173,11 @@ Pages:
 - **General:** desktop/preview hosting, logon startup, Update check/download controls.
 - **Shelf options** (Shelf mode only): display, item size 50–150% with reset, horizontal position and bottom offset.
 - **Dock options** (Dock mode only): Dock style, background, shadow, placement, launch animation and visibility animation controls in collapsible animation sections.
-- **Library & sources:** installed-library toggle, source counts/errors and case order/visibility controls.
-- **Artwork:** shared SteamGridDB key/status, automatic fetching toggle, per-game artwork list and editor access.
-- **Appearance:** layout mode selector (Shelf and Dock selectable; Carousel disabled).
+- **Library & sources:** Sources shows discovery status and offers refresh and add-game actions. Games has search, a hidden-only filter, visibility and ordering controls, and a per-game menu for details, artwork and manual-game removal. Visibility, order and detail edits stay in the draft until Save.
+- **Artwork:** shared SteamGridDB connection, automatic fetching, and a searchable list with cached cover thumbnails, status filters and per-game editor access. The default **Attention first** sort puts games needing review and failed jobs near the top.
+- **Appearance:** layout choice (Shelf or Dock), shown as two picture tiles, plus the opt-in **Dynamic Ambient Lighting** section for both layouts.
 
-Appearance-only edits update existing views and keep a desktop attachment in place; same-display placement edits reposition in place. Layout, hosting or monitor changes rebuild/switch as needed. **Reset settings** archives existing files with `.preserved-<id>` suffixes before writing defaults; it keeps artwork, manual executables and the actual Windows startup registration. If reset succeeds on disk but live refresh fails, the dialog closes committed and tells you to restart Game Shelf.
+Appearance-only edits update existing views and keep a desktop attachment in place; same-display placement edits reposition in place. Layout, hosting or monitor changes rebuild/switch as needed. **Reset settings** archives existing files with `.preserved-<id>` suffixes before writing defaults; it keeps artwork, manual executables and the actual Windows startup registration. If reset succeeds on disk but live refresh fails, the dialog closes committed and tells you to restart Game Shelf. Windows setting-change notifications re-attach the desktop view only when a monitor, its bounds, work area or DPI changed (or the desktop surface was lost). Settings file reads and writes run off the UI thread, and scrolling the dialog does not recompute the draft.
 
 ### Data, preferences and command line
 
@@ -194,22 +204,23 @@ Session options override saved preferences for that run:
 --logon                        (registered startup entry)
 ```
 
-There is no periodic library polling or artwork scanning. Automatic artwork runs only after key validation or library changes, pauses with fullscreen suspension, and can be cancelled or retried in Settings.
+There is no periodic library polling or artwork scanning. Automatic artwork runs after key validation or library changes and pauses while Settings is open or the desktop widget is suspended. Cancelling a fetch keeps saved artwork. To retry, choose **Fetch missing** and close Settings so queued jobs can run.
 
 ## Artwork
 
 Open **Settings → Artwork** to save, test or remove a shared SteamGridDB key from [account preferences](https://www.steamgriddb.com/profile/preferences). A saved key is shown as a fixed asterisk mask without revealing it; validation states are shown as Connected, Connection failed or neutral checking/unverified.
 
-Without an artwork key, startup and refresh make no artwork network requests. With **Automatically fetch missing artwork** on (default) and a saved key, successful connection checks and startup/refresh fill missing artwork for real games, including hidden cases. Demo cases never trigger downloads.
+Without an artwork key, startup and refresh make no artwork network requests. With **Fetch missing artwork automatically** on (default) and a saved key, successful connection checks and startup/refresh fill missing artwork for real games, including hidden cases. Demo cases never trigger downloads.
 
 Automatic matching prefers installed Steam app IDs, then unique normalized exact titles and conservative spelling matches. Ambiguous titles/editions and missing covers appear for review. Requests are limited to two in flight (shared with manual requests), rate limits are honored up to one hour, and complete caches need no downloads.
 
-To override artwork, open **Artwork…** from a game menu, use **Settings → Artwork → Edit game artwork…**, or double-click/Enter a result in the artwork list. Covers supply a derived narrow spine with a readable vertical title; custom spines can be imported locally. Covers and spines can use aspect-preserving center crop or **Fit entire image**; **Refresh saved cover** redownloads a saved remote cover; **Reset this face** removes only that face's override. Manual selections take precedence over background downloads.
+To override artwork, open **Artwork…** from a game menu. In **Settings → Artwork**, use the game’s edit button, double-click the row, or select it and press Enter. In the editor, search SteamGridDB and choose a cover from the thumbnail grid. The preview shows the selected cover or spine before you save. **Fill** crops to fill the case and **Fit** displays the entire image. On the **Spine** tab in **Fill** mode, drag the preview (or use arrow keys, with **Shift** for fine steps) and zoom with the mouse wheel, **Zoom** slider or **+**/**−** keys to pick which edge or region of the cover or custom spine appears; **Reset** (or **Home**/**0**) recenters it, and the crop persists offline. Covers supply a derived narrow spine with a vertical title, and **Choose image…** saves a local cover or custom spine immediately. The more-actions menu offers **Refresh saved cover** for remote covers and **Reset this face** for the selected face. Manual selections take precedence over background downloads.
 
 Artwork storage and limits:
 
 - Cache lives under `%LOCALAPPDATA%\GameShelf\artwork` (or `--artwork-cache`), separately from secrets; selected images load offline after restart.
 - Maximum download size 8 MiB per image, 1 MiB metadata, 4096 pixels per side / 12 million pixels decoded, 20 seconds per request.
+- Cases decode artwork at the size needed for the layout, item/Dock size and highest monitor DPI; the artwork editor decodes at full size.
 - Redirects and unsupported image hosts/formats are rejected; rate limits stop requests until the indicated delay. There is no global disk quota or whole-library purge.
 - Unreadable cache entries fall back with an error; corrupt selection JSON is preserved and blocks edits until repaired or moved aside. Artwork data never changes discovery identity or launch instructions.
 
@@ -305,7 +316,7 @@ The [Windows workflow](.github/workflows/windows-build.yml) runs version checks,
 - `tests/` — independent smoke and contract checks (Core, Discovery, Artwork, Launching, App, Hosting, Settings, Dock and focused projects).
 - `scripts/` — launcher, test runner, packaging/release, capture and performance helpers.
 - `docs/REFERENCE.md` — Shelf visual contract, source measurements and comparison limits.
-- `docs/layout-modes/` — shared layout contract and Shelf/Dock/Carousel references.
+- `docs/layout-modes/` — shared layout contract and Shelf and Dock references.
 - `docs/releases/` — portable guide, release notes, notices and acceptance evidence.
 - `packaging/` — installer and portable package support files.
 - `AGENTS.md` — repository instructions for coding agents.
@@ -318,6 +329,7 @@ This README describes implemented behavior only. Recorded automated checks and b
 - Real Steam/Epic/GDK discovery and per-platform game launches, live SteamGridDB compatibility and real-library matching.
 - Explorer restart/power/display topology changes, physical tray activation, real exclusive games and reboot/logon behavior.
 - Dock actual Windows desktop acceptance: before/after screenshots of all 8 Liquid Dock mode/idle/hover states and morphs, physical input/focus/menu, real games and running/focus identity limits, multi-monitor/mixed DPI/topology/taskbar, live reduced-motion/high-contrast toggles, disjoint-window rebase wave continuity, fullscreen/hosting and presented GPU/frame measurements; background/offscreen passes do not replace them.
+- Dynamic Ambient Lighting actual Windows acceptance for both layouts (glow appearance, native-region clipping at supported DPI, High Contrast/reduced motion and desktop interaction). The background App suite covers general layout contracts. The live glow still needs visual acceptance.
 - Clean-machine installation/security prompts, unsigned-publisher behavior, actual installer handoff/restart and complete removal.
 - Repository source/binary redistribution licensing, recorded in [THIRD_PARTY_NOTICES.md](docs/releases/THIRD_PARTY_NOTICES.md).
 

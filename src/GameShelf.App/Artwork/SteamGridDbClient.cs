@@ -78,7 +78,10 @@ public sealed class SteamGridDbClient(HttpClient http, Func<string?> readKey) : 
                 if (!Uri.TryCreate(Text(item, "url", 2048), UriKind.Absolute, out var url) || !IsImageUrl(url)) continue;
                 var author = item.TryGetProperty("author", out var authorData) ? Text(authorData, "name", 200) : "Unknown";
                 var score = item.TryGetProperty("score", out var rating) && rating.TryGetInt32(out var parsed) ? parsed : 0;
-                candidates.Add(new(PositiveId(item, "id"), url, width, height, author, score));
+                // The thumbnail is optional: an unusable one falls back to the full image instead of dropping the cover.
+                var thumbnail = item.TryGetProperty("thumb", out var thumb) && thumb.ValueKind == JsonValueKind.String
+                    && thumb.GetString() is { Length: <= 2048 } address && Uri.TryCreate(address, UriKind.Absolute, out var small) && IsImageUrl(small) ? small : null;
+                candidates.Add(new(PositiveId(item, "id"), url, width, height, author, score, thumbnail));
             }
             return candidates.DistinctBy(candidate => candidate.Id).ToArray();
         }

@@ -25,6 +25,7 @@ try
     await CheckFreshSourcesAsync();
     await CheckRepeatAndCancellationAsync();
     await CheckRunningServiceAsync();
+    await CheckRunningPollingAsync();
     await CheckNativeExecutionAsync();
     Console.WriteLine("PASS: validated platform identities, fresh local sources, inert demos, manual PE/path checks, repeats/cancellation, sanitized errors and owned Windows process creation.");
 }
@@ -389,6 +390,75 @@ async Task CheckRunningServiceAsync()
     await idleService.RefreshAsync();
     Require(idleProbe.EnteredCount == 1 && idleService.RunningIds.SetEquals([steam.Id]),
         "GameRunningService did not resume polling after ObserveLaunch added an owned PID.");
+}
+
+async Task CheckRunningPollingAsync()
+{
+    var gamePath = Path.Combine(root, "Spawned game.exe");
+    var store = new GameEntry("xbox:fixture!game", "Store Fixture", "XBOX", "#000000",
+        Installation: new("xbox", "Fixture!Game", root, InstallationState.Installed));
+    var fast = TimeSpan.FromSeconds(2);
+    var idle = TimeSpan.FromSeconds(6);
+
+    var time = new TestTime();
+    var probe = new BlockingRunningProbe();
+    using var service = new GameRunningService(probe, new FakeWindowActivator(), time: time);
+    service.SetLibrary([store]);
+    service.SetActive(true);
+    Require(service.PollingInterval == idle, "Waiting service did not use the idle interval.");
+    service.ObserveLaunch(store, new LaunchProcessEvidence(10, null, 100));
+    Require(service.PollingInterval == fast, "A launch did not restore fast polling.");
+    probe.Snapshots = [new(10, null, 0x10, 100)];
+    await service.RefreshAsync();
+    time.Advance(TimeSpan.FromSeconds(61));
+    Require(service.RunningIds.Contains(store.Id) && service.PollingInterval == fast, "A running game was polled slowly.");
+    probe.Snapshots = [];
+    await service.RefreshAsync();
+    Require(service.PollingInterval == idle, "Polling did not back off after the launch window.");
+    probe.Snapshots = [new(10, null, 0x10, 100)];
+    await service.RefreshAsync();
+    Require(service.RunningIds.Contains(store.Id), "An empty (failed) snapshot pruned owned evidence.");
+    probe.Snapshots = [new(11, null, 0, null)];
+    await service.RefreshAsync();
+    var captures = probe.EnteredCount;
+    await service.RefreshAsync();
+    Require(service.RunningIds.Count == 0 && probe.EnteredCount == captures, "An exited owned PID kept polling alive.");
+
+    // A snapshot captured before ObserveLaunch must not prune the new observation.
+    service.ObserveLaunch(store, new LaunchProcessEvidence(20, null, 200));
+    probe.Snapshots = [new(11, null, 0, null)];
+    probe.BlockNext();
+    var stale = service.RefreshAsync();
+    await probe.Entered.WaitAsync(TimeSpan.FromSeconds(5));
+    service.ObserveLaunch(store, new LaunchProcessEvidence(30, null, 300));
+    probe.Snapshots = [new(30, null, 0x30, 300)];
+    probe.Release();
+    await stale;
+    await service.RefreshAsync();
+    Require(service.RunningIds.Contains(store.Id), "A stale snapshot pruned a newer launch observation.");
+
+    // The launcher exits after spawning the game: the validated path still matches.
+    service.ObserveLaunch(store, new LaunchProcessEvidence(40, gamePath, 400) { IsValidatedExecutableIdentity = true });
+    probe.Snapshots = [new(41, gamePath, 0x41, 410)];
+    await service.RefreshAsync();
+    Require(service.RunningIds.Contains(store.Id), "Pruning the launcher PID lost the observed game path.");
+    probe.Snapshots = [new(11, null, 0, null)];
+    time.Advance(TimeSpan.FromSeconds(61));
+    await service.RefreshAsync();
+    Require(service.RunningIds.Count == 0 && service.PollingInterval == idle, "Exited game did not return to idle polling.");
+
+    // Read-only native capture of this test process: facts are gathered only for tracked identities.
+    if (!OperatingSystem.IsWindows()) return;
+    IRunningProcessProbe native = new WindowsRunningProcessProbe();
+    var self = Environment.ProcessId;
+    var selfPath = Environment.ProcessPath!;
+    var byOwner = native.Capture(new HashSet<int> { self }, null);
+    Require(byOwner.Single(item => item.ProcessId == self) is { StartTimeUtcTicks: > 0, ExecutablePath: null }
+            && byOwner.Where(item => item.ProcessId != self).All(item => item.StartTimeUtcTicks is null && item.MainWindowHandle == 0),
+        "Owned-only native capture queried untracked processes or lost the owned start time.");
+    var byPath = native.Capture(new HashSet<int>(), path => string.Equals(path, selfPath, StringComparison.OrdinalIgnoreCase));
+    Require(byPath.Single(item => item.ProcessId == self) is { StartTimeUtcTicks: > 0, ExecutablePath: not null },
+        "Path-matched native capture did not report identity facts.");
 }
 
 async Task CheckNativeExecutionAsync()
