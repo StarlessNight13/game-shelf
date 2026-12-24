@@ -1193,6 +1193,11 @@ public partial class MainWindow : Window
             finally { _historyWindow = null; }
             return;
         }
+        if (request.Action == GameAction.OpenFolder)
+        {
+            await OpenInstallFolderAsync(original);
+            return;
+        }
         if (_settings?.Loaded.CanSave != true) return;
         if (request.Action == GameAction.ToggleFavorite)
         {

@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Threading;
 using GameShelf.App.Artwork;
+using GameShelf.App.Controls;
 using GameShelf.App.Details;
 using GameShelf.App.Hosting;
 using GameShelf.App.Views;
@@ -59,12 +60,26 @@ public partial class MainWindow
     /// <summary>Shelf never loads logos, so the panel reads the saved one itself.</summary>
     private async Task LoadLogoAsync(GameSpotlight spotlight)
     {
-        CachedGameArtwork artwork;
-        try { artwork = await _artworkCache.LoadAsync(spotlight.GameId, new ArtworkDecodeTarget(1, 1), _launchLifetime.Token); }
+        System.Windows.Media.Imaging.BitmapSource? logo;
+        try { logo = await _artworkCache.LoadLogoAsync(spotlight.GameId, _launchLifetime.Token); }
         catch (OperationCanceledException) { return; }
-        if (!ReferenceEquals(_spotlight, spotlight) || artwork.Logo?.Image is not { } logo) return;
+        if (!ReferenceEquals(_spotlight, spotlight) || logo is null) return;
         spotlight.Panel.ShowLogo(logo);
         spotlight.Rearrange();
+    }
+
+    private async Task OpenInstallFolderAsync(GameEntry game)
+    {
+        var opened = false;
+        try
+        {
+            // A sleeping drive can take seconds to answer.
+            var folder = await Task.Run(() => InstallFolder.Find(game));
+            if (_closing) return;
+            if (folder is not null) { InstallFolder.Open(folder); opened = true; }
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+        if (!opened) FluentDialog.Show(IsVisible ? this : null, "The game's folder could not be opened. It may have been moved or removed; refresh the library to check.", "Could not open folder");
     }
 
     private void CloseGameDetails(bool animate = true) => _spotlight?.Close(animate);

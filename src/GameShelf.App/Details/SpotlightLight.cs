@@ -5,6 +5,18 @@ using System.Windows.Media.Imaging;
 
 namespace GameShelf.App.Details;
 
+/// <summary>The still pictures of one light. They are frozen and may be drawn on any thread.</summary>
+internal sealed record SpotlightPictures(BitmapSource Shade, BitmapSource Glow, BitmapSource Beam, BitmapSource EvenRays, BitmapSource OddRays)
+{
+    /// <param name="layout">Already following the game's outline; see <see cref="SpotlightLayout.Along"/>.</param>
+    internal static SpotlightPictures Draw(SpotlightLayout layout, Color color)
+    {
+        var tint = SpotlightLight.Muted(color);
+        return new(SpotlightLight.Shade(layout), SpotlightLight.Glow(layout, tint), SpotlightLight.Beam(layout, tint),
+            SpotlightLight.RaySet(layout, tint, 0), SpotlightLight.RaySet(layout, tint, 1));
+    }
+}
+
 /// <summary>
 /// The still parts of the light, computed as small bitmaps that WPF scales up. That gives soft edges without
 /// blur effects, which would be redone for every frame of a transparent window.

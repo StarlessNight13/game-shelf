@@ -162,6 +162,8 @@ public sealed partial class DockView : UserControl, IGameDetailsSource
     }
 
     public bool CanEditGames { get; set; }
+    /// <summary>Development sample sessions also cover demo games, so their history can be opened.</summary>
+    internal bool ShowsSampleHistory { get; set; } = Application.Current is App { SamplePlaytime: true };
     public bool CanReorderGames { get; set; } = true;
 
     private double _dockWidthPercent = 100;
@@ -1398,7 +1400,8 @@ public sealed partial class DockView : UserControl, IGameDetailsSource
         Add("Details", () => Request(GameAction.Details));
         Add("Edit metadata…", () => Request(GameAction.EditMetadata), CanEditGames);
         Add("Artwork…", () => Request(GameAction.Artwork));
-        Add("Play history…", () => Request(GameAction.History), !game.IsDemo);
+        Add("Play history…", () => Request(GameAction.History), !game.IsDemo || ShowsSampleHistory);
+        Add("Open folder", () => Request(GameAction.OpenFolder), InstallFolder.IsOffered(game));
         Add("Toggle favorite", () => Request(GameAction.ToggleFavorite), CanEditGames);
         menu.Items.Add(new Separator());
         Add("Move left", () => Request(GameAction.MoveLeft), CanEditGames && CanReorderGames && index > 0);

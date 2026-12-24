@@ -501,7 +501,7 @@ public partial class LibrarySettingsView : UserControl
         Item("Edit details…", () => EditDetails(row));
         Item("Edit artwork…", () => _editArtwork?.Invoke(row.Id), _editArtwork is not null,
             "The artwork editor is not available here.");
-        Item("Play history…", () => ShowHistory(row), _playtime is not null && _games.GetValueOrDefault(row.Id) is { IsDemo: false },
+        Item("Play history…", () => ShowHistory(row), _playtime is not null && _games.GetValueOrDefault(row.Id) is { } game && (!game.IsDemo || _playtime.IsSample),
             "There is no play history for this entry.");
         menu.Items.Add(new Separator());
         var index = _view.IndexOf(row);

@@ -172,6 +172,8 @@ internal static partial class Program
                 var items = actions.Items.OfType<MenuItem>().ToArray();
                 Require(items.Select(item => item.Header).Contains("Edit metadata…") && items.Select(item => item.Header).Contains("Remove from shelf"), "Expected game actions are missing.");
                 Require(!items.Single(item => Equals(item.Header, "Move right")).IsEnabled, "Last case may not move beyond the shelf.");
+                Require(!items.Single(item => Equals(item.Header, "Open folder")).IsEnabled && !items.Single(item => Equals(item.Header, "Play history…")).IsEnabled,
+                    "A demo has no folder and, without sample data, no history.");
                 GameActionRequest? requested = null;
                 shelf.GameActionRequested += (_, request) => requested = request;
                 items.Single(item => Equals(item.Header, "Edit metadata…")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));

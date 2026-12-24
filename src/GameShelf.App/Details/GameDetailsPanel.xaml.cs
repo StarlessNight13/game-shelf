@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using GameShelf.Core.Playtime;
@@ -10,9 +11,10 @@ namespace GameShelf.App.Details;
 /// <summary>The details floating in the beam, without a card. It only displays and raises requests; it never launches anything.</summary>
 public partial class GameDetailsPanel : UserControl
 {
-    private const double ChartHeight = 46;
+    private const double ChartHeight = 46, ShortNotes = 56;
     private readonly bool _highContrast;
     private Brush _accent;
+    private bool _allNotes;
 
     internal GameDetailsPanel(Color light, bool highContrast)
     {
@@ -31,11 +33,13 @@ public partial class GameDetailsPanel : UserControl
             Frame.Visibility = Visibility.Collapsed;
             MessageFrame.BorderBrush = SystemColors.WindowTextBrush;
             CloseButton.Background = SystemColors.WindowBrush;
-            CloseButton.FocusVisualStyle = (Style)FindResource(SystemParameters.FocusVisualStyleKey);
+            NotesToggle.FocusVisualStyle = CloseButton.FocusVisualStyle = (Style)FindResource(SystemParameters.FocusVisualStyleKey);
         }
     }
 
     internal event EventHandler? CloseRequested;
+    /// <summary>The content wants another height.</summary>
+    internal event EventHandler? SizeRequested;
 
     internal void Show(GameDetails details)
     {
@@ -74,6 +78,15 @@ public partial class GameDetailsPanel : UserControl
     internal Size MeasureContent()
     {
         Height = double.NaN;
+        // At full length first: only notes that do not fit get the button.
+        Notes.MaxHeight = double.PositiveInfinity;
+        UpdateLayout();
+        Measure(new Size(Width, double.PositiveInfinity));
+        var isLong = Notes.DesiredSize.Height > ShortNotes;
+        NotesToggle.Visibility = isLong ? Visibility.Visible : Visibility.Collapsed;
+        NotesToggle.Content = _allNotes ? "Show less" : "Show more";
+        AutomationProperties.SetName(NotesToggle, _allNotes ? "Show less of the notes" : "Show all notes");
+        if (isLong && !_allNotes) Notes.MaxHeight = ShortNotes;
         UpdateLayout();
         Measure(new Size(Width, double.PositiveInfinity));
         return DesiredSize;
@@ -137,6 +150,36 @@ public partial class GameDetailsPanel : UserControl
     {
         block.Text = text ?? "";
         block.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void NotesToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _allNotes = !_allNotes;
+        SizeRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>The focus is usually outside the scrolling part, which then never sees these keys itself.</summary>
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (!e.Handled && Keyboard.Modifiers == ModifierKeys.None) e.Handled = Scroll(e.Key);
+    }
+
+    /// <summary>False when everything fits or the key does not scroll.</summary>
+    internal bool Scroll(Key key)
+    {
+        if (Scroller.ScrollableHeight <= 0) return false;
+        switch (key)
+        {
+            case Key.Up: Scroller.LineUp(); break;
+            case Key.Down: Scroller.LineDown(); break;
+            case Key.PageUp: Scroller.PageUp(); break;
+            case Key.PageDown: Scroller.PageDown(); break;
+            case Key.Home: Scroller.ScrollToTop(); break;
+            case Key.End: Scroller.ScrollToEnd(); break;
+            default: return false;
+        }
+        return true;
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);

@@ -79,6 +79,12 @@ public sealed class PlaytimeService : IDisposable
         return _tracker;
     }
 
+    /// <summary>Why this game's figures are not being updated, for display; null when they are.</summary>
+    internal string? Problem(GameEntry game) => Warning
+        ?? (!IsTracking ? "Playtime tracking is off. Turn it on under Settings → Library & sources."
+            : !IsSample && !CanObserve(game) ? "This game cannot be tracked by itself. Choose its launch executable under Edit metadata to record it."
+            : null);
+
     /// <summary>Epic games are recorded only when they have a launch executable.</summary>
     internal bool CanObserve(GameEntry game) => !PlaytimeTargets.Create([game], _settings().ExecutableOverrides).IsEmpty;
 

@@ -98,6 +98,8 @@ public partial class ShelfView : UserControl, IGameDetailsSource
     public event EventHandler<GameActionRequest>? GameActionRequested;
     public Action<ContextMenu>? PopulateAppActions { get; set; }
     public bool CanEditGames { get; set; }
+    /// <summary>Development sample sessions also cover demo games, so their history can be opened.</summary>
+    internal bool ShowsSampleHistory { get; set; } = Application.Current is App { SamplePlaytime: true };
     public bool CanReorderGames { get; set; } = true;
     public bool IsFilterActive { get; set; }
     internal bool IsSuspended { get; private set; }
@@ -704,7 +706,8 @@ public partial class ShelfView : UserControl, IGameDetailsSource
         Add("Details", () => Request(GameAction.Details));
         Add("Edit metadata…", () => Request(GameAction.EditMetadata), CanEditGames);
         Add("Artwork…", () => Request(GameAction.Artwork));
-        Add("Play history…", () => Request(GameAction.History), !game.IsDemo);
+        Add("Play history…", () => Request(GameAction.History), !game.IsDemo || ShowsSampleHistory);
+        Add("Open folder", () => Request(GameAction.OpenFolder), InstallFolder.IsOffered(game));
         Add("Toggle favorite", () => Request(GameAction.ToggleFavorite), CanEditGames);
         menu.Items.Add(new Separator());
         var index = _presentations.TryGetValue(game.Id, out var pres) ? Cases.Items.IndexOf(pres) : -1;

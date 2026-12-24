@@ -20,19 +20,18 @@ internal sealed class SpotlightBeam : Grid
     private readonly Grid _beam;
     private readonly ScaleTransform _spread;
 
-    internal SpotlightBeam(SpotlightLayout layout, Color color, Geometry? outline)
+    /// <param name="layout">The one <paramref name="pictures"/> were drawn for.</param>
+    internal SpotlightBeam(SpotlightLayout layout, Color color, Geometry? outline, SpotlightPictures pictures)
     {
-        layout = layout.Along(outline);
-        var tint = SpotlightLight.Muted(color);
         IsHitTestVisible = false;
         ClipToBounds = true;
-        _shade = Picture(SpotlightLight.Shade(layout));
-        _glow = Picture(SpotlightLight.Glow(layout, tint));
-        _evenRays = Picture(SpotlightLight.RaySet(layout, tint, 0));
-        _oddRays = Picture(SpotlightLight.RaySet(layout, tint, 1));
+        _shade = Picture(pictures.Shade);
+        _glow = Picture(pictures.Glow);
+        _evenRays = Picture(pictures.EvenRays);
+        _oddRays = Picture(pictures.OddRays);
         _dust = new(layout, color);
         _spread = new(1, 1, layout.Cover.Left + layout.Cover.Width / 2, layout.Cover.Top);
-        _beam = new() { RenderTransform = _spread, Children = { Picture(SpotlightLight.Beam(layout, tint)), _evenRays, _oddRays } };
+        _beam = new() { RenderTransform = _spread, Children = { Picture(pictures.Beam), _evenRays, _oddRays } };
         // A canvas, so that the lines are neither stretched nor aligned.
         _rim = new()
         {

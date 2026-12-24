@@ -28,6 +28,9 @@ internal sealed record SpotlightLayout(Rect Window, Rect Panel, Size Size, Rect 
         return Cover.Top + Edge[index] + (Edge[index + 1] - Edge[index]) * (position - index);
     }
 
+    /// <summary>True when the light would be drawn exactly the same, in the same place.</summary>
+    internal bool HasSameLight(SpotlightLayout other) => this with { Edge = other.Edge } == other && Edge.SequenceEqual(other.Edge);
+
     /// <summary>Takes the upper edge from a silhouette whose origin is the cover's top-left corner.</summary>
     internal SpotlightLayout Along(Geometry? outline)
     {

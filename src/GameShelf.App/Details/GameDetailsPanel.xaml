@@ -39,7 +39,7 @@
     <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <!-- The game itself, see-through and fading out on all sides: one mask per direction. -->
-      <Border x:Name="Artwork" Grid.Column="1" Width="250" MinHeight="330" Margin="-20,0,0,0" Opacity="0.8" IsHitTestVisible="False" Visibility="Collapsed">
+      <Border x:Name="Artwork" Grid.Column="1" Width="250" MinHeight="330" MaxHeight="520" Margin="-20,0,0,0" Opacity="0.8" IsHitTestVisible="False" Visibility="Collapsed">
         <Border.OpacityMask>
           <LinearGradientBrush EndPoint="1,0">
             <GradientStop Color="#00000000" Offset="0"/><GradientStop Color="#66000000" Offset="0.16"/><GradientStop Color="#FF000000" Offset="0.38"/>
@@ -55,7 +55,7 @@
           </Border.OpacityMask>
         </Border>
       </Border>
-      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+      <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
         <StackPanel x:Name="Texts" Margin="20">
           <StackPanel.Effect><DropShadowEffect ShadowDepth="0" BlurRadius="12" Opacity="1" Color="Black"/></StackPanel.Effect>
           <Grid Margin="0,0,36,0">
@@ -87,6 +87,16 @@
             <TextBlock x:Name="Message" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
           </Border>
           <TextBlock x:Name="Notes" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="56"/>
+          <Button x:Name="NotesToggle" HorizontalAlignment="Left" Margin="0,6,0,0" Cursor="Hand" Visibility="Collapsed" Click="NotesToggle_Click"
+                  FocusVisualStyle="{StaticResource ButtonFocus}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=UserControl}}">
+            <Button.Template>
+              <ControlTemplate TargetType="Button">
+                <Border Background="#01000000" Padding="0,2">
+                  <TextBlock Text="{TemplateBinding Content}" FontSize="12" FontWeight="SemiBold" TextDecorations="Underline"/>
+                </Border>
+              </ControlTemplate>
+            </Button.Template>
+          </Button>
         </StackPanel>
       </ScrollViewer>
       <!-- Holds the top together and dissolves into the light below. -->

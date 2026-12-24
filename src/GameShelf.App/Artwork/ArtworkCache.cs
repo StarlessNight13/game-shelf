@@ -110,6 +110,27 @@ public sealed class ArtworkCache(string root)
         return new CachedGameArtwork(null, null, true);
     }, cancellationToken);
 
+    /// <summary>Only the saved logo, without reading the other faces; null when there is none or it cannot be read.</summary>
+    internal Task<BitmapSource?> LoadLogoAsync(string gameId, CancellationToken cancellationToken = default) => Task.Run(async () =>
+    {
+        var directory = DirectoryFor(gameId);
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                // As in LoadAsync: the second try waits for a writer.
+                using var readLock = attempt == 1 && Directory.Exists(directory)
+                    ? await AcquireWriteLockAsync(directory, cancellationToken) : null;
+                var logo = await LoadFaceAsync(directory, (await ReadSelectionsAsync(directory, cancellationToken)).Logo,
+                    (ArtworkDecodeTarget.LogoMaximumWidth, ArtworkDecodeTarget.LogoMaximumHeight),
+                    cancellationToken, retryOnRace: attempt == 0, ArtworkFace.Logo);
+                return logo?.Image;
+            }
+            catch (Exception e) when (attempt == 0 && e is IOException or UnauthorizedAccessException && Directory.Exists(directory)) { }
+            catch (Exception e) when (IsStorageError(e)) { return null; }
+        }
+    }, cancellationToken);
+
     /// <summary>
     /// List thumbnail of the saved cover, decoded to fit the given pixel box off the calling thread. Strictly read-only:
     /// no lock file, repair, cleanup or network. Its brief open handle can still delay a concurrent atomic replace,
@@ -338,13 +359,16 @@ public sealed class ArtworkCache(string root)
         if (selection is null) return null;
         try
         {
+            var path = Path.Combine(directory, selection.Blob);
+            // The same blob decodes differently as a hero or logo, so those need their own cache entries.
+            var key = ((face switch { ArtworkFace.Hero => "hero:", ArtworkFace.Logo => "logo:", _ => "" }) + selection.Blob[..64], fill.Width, fill.Height);
+            // An unchanged file that was hashed before needs no second read while its pixels are still in use.
+            if (IsVerified(path) && TryGetDecodedCached(key) is { } shared) return new(shared, selection);
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
             Interlocked.Increment(ref ArtworkRefreshDiagnostics.BlobReads);
 #endif
-            var bytes = await ReadBlobAsync(Path.Combine(directory, selection.Blob), selection.Blob[..64], cancellationToken);
+            var bytes = await ReadBlobAsync(path, selection.Blob[..64], cancellationToken);
             if (bytes is null) return null;
-            // The same blob decodes differently as a hero or logo, so those need their own cache entries.
-            var key = ((face switch { ArtworkFace.Hero => "hero:", ArtworkFace.Logo => "logo:", _ => "" }) + selection.Blob[..64], fill.Width, fill.Height);
             var image = TryGetDecodedCached(key);
             if (image is null)
             {

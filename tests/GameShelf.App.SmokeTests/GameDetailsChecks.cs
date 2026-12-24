@@ -26,6 +26,7 @@ internal static partial class Program
         await CheckDetailsPanelAsync();
         CheckShelfDetailsGesture();
         CheckDockDetailsGesture();
+        CheckInstallFolder();
         Console.WriteLine("PASS: details placement, light, panel states and Ctrl/Shift gestures in Shelf and Dock (no windows shown).");
     }
 
@@ -107,10 +108,20 @@ internal static partial class Program
         Require(Math.Abs(widths[0] - layout.Cover.Width / 2) < 1 && widths.Zip(widths.Skip(1)).All(pair => Math.Abs(pair.Second - pair.First - (widths[10] - widths[0]) / 10) < 0.5),
             "The beam's sides must be straight down to the corners of a curved cover.");
 
-        var still = new SpotlightBeam(layout, blue, null);
+        // Drawn off the UI thread, and only again when something about the light changed.
+        var pictures = Task.Run(() => SpotlightPictures.Draw(layout, blue)).GetAwaiter().GetResult();
+        Require(new[] { pictures.Shade, pictures.Glow, pictures.Beam, pictures.EvenRays, pictures.OddRays }.All(picture => picture.IsFrozen),
+            "The light's pictures must be usable on the UI thread.");
+        const string arch = "M 0,60 L 147,0 L 294,60 L 294,430 L 0,430 Z";
+        Require(curved.HasSameLight(layout.Along(Geometry.Parse(arch))) && !curved.HasSameLight(layout)
+            && !layout.HasSameLight(SpotlightLayout.Calculate(new Rect(830, 610, 294, 430), new Rect(0, 0, 1920, 1080), new Rect(0, 0, 1920, 1040), 1, new Size(360, 330)))
+            && !layout.HasSameLight(SpotlightLayout.Calculate(new Rect(800, 610, 294, 430), new Rect(0, 0, 1920, 1080), new Rect(0, 0, 1920, 1040), 1, new Size(360, 380))),
+            "The light must be kept while nothing changed, and redrawn for another edge, place or panel size.");
+
+        var still = new SpotlightBeam(layout, blue, null, pictures);
         still.Start(motion: false);
         Require(!still.IsMoving && still.Children.Cast<UIElement>().All(item => item.Opacity == 1), "Reduced motion must show the finished light without movement.");
-        var moving = new SpotlightBeam(layout, blue, null);
+        var moving = new SpotlightBeam(layout, blue, null, pictures);
         moving.Start(motion: true);
         Require(moving.IsMoving, "The dust must drift while the light is on.");
         moving.Stop();
@@ -174,6 +185,28 @@ internal static partial class Program
             panel.Show(Of(demo));
             Require(panel.Figures.Visibility == Visibility.Collapsed && panel.MeasureContent().Height < full,
                 "A demo must collapse the figures.");
+            // Notes: short ones stand alone, long ones open on request and can be scrolled by keyboard.
+            panel.Show(details);
+            panel.MeasureContent();
+            Require(panel.NotesToggle.Visibility == Visibility.Collapsed, "Short notes must not offer more.");
+            panel.Show(details with { Notes = string.Join("\n", Enumerable.Range(1, 60).Select(i => "Line " + i)) });
+            var cut = panel.MeasureContent().Height;
+            var resized = 0;
+            panel.SizeRequested += (_, _) => resized++;
+            Require(panel.NotesToggle.Visibility == Visibility.Visible && panel.Notes.DesiredSize.Height <= 56, "Long notes must start short, with a way to open them.");
+            panel.NotesToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var open = panel.MeasureContent().Height;
+            Require(resized == 1 && open > cut + 500 && Equals(panel.NotesToggle.Content, "Show less"), $"Opening the notes must show all of them: {cut}, {open}.");
+            panel.Height = 400;
+            panel.Measure(new Size(panel.Width, 400));
+            panel.Arrange(new Rect(0, 0, panel.Width, 400));
+            panel.UpdateLayout();
+            Require(panel.Scroll(Key.End) && !panel.Scroll(Key.A), "Only scrolling keys may scroll the details.");
+            panel.UpdateLayout();
+            Require(panel.Scroller.VerticalOffset > 0, "The keyboard cannot reach the end of long details.");
+            panel.NotesToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Require(Math.Abs(panel.MeasureContent().Height - cut) < 1, "Closing the notes must restore the panel.");
+
             // Known only from Steam: its figures, and no claims about sessions.
             settings = settings with { TrackPlaytime = true, UseSteamPlaytime = true };
             IReadOnlyDictionary<string, SteamPlaytime>? figures = new Dictionary<string, SteamPlaytime> { ["1"] = new(360000, now, 0), ["7"] = new(7200, now.AddDays(-1), 3600) };
@@ -248,6 +281,31 @@ internal static partial class Program
             Require(Directory.GetFiles(folder).Length == files, "Samples must never be saved.");
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
+
+    /// <summary>Checks the path and the request only; Explorer is never started.</summary>
+    private static void CheckInstallFolder()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "GameShelf-folder-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var file = Path.Combine(folder, "game.exe");
+            File.WriteAllText(file, "");
+            GameEntry At(string path, InstallationState state = InstallationState.Installed) =>
+                new("steam:1", "Game", "STEAM", "#384F63", Installation: new("steam", "1", path, state));
+            Require(InstallFolder.Find(At(folder)) == folder + Path.DirectorySeparatorChar, "An existing folder must be found.");
+            foreach (var path in new[] { file, folder + "-missing", "game", @"\\server\share", "//server/share", @"\\?\" + folder, folder + ":stream", "https://example.com", "" })
+                Require(InstallFolder.Find(At(path)) is null, "Not a local folder, but accepted: " + path);
+            var missing = At(folder, InstallationState.Missing);
+            var demo = At(folder) with { IsDemo = true };
+            Require(!InstallFolder.IsOffered(missing) && InstallFolder.Find(missing) is null && !InstallFolder.IsOffered(demo) && InstallFolder.Find(demo) is null
+                && !InstallFolder.IsOffered(At(folder) with { Installation = null }) && InstallFolder.IsOffered(At(folder, InstallationState.Incomplete)),
+                "Demos and missing installs have no folder to open.");
+            Require(InstallFolder.CreateStartInfo(folder) is { UseShellExecute: true, Verb: "explore", Arguments: "" } start && start.FileName == folder,
+                "A folder may only be opened with the shell's folder verb.");
+        }
+        finally { Directory.Delete(folder, true); }
     }
 
     private static void CheckShelfDetailsGesture()

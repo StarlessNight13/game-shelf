@@ -194,6 +194,10 @@ internal static partial class Program
         Check((await cache.LoadAsync("verified")).Cover is not null, "Fixture did not load.");
         using (Lock()) Check(await OkAsync(new ArtworkCache(root)), "A verified blob was read again.");
 
+        var held = (await cache.LoadAsync("verified")).Cover!.Image;
+        using (Lock()) Check(ReferenceEquals((await cache.LoadAsync("verified")).Cover?.Image, held), "Pixels still in use were read from disk again.");
+        await CheckLogoOnlyAsync(Path.Combine(root, "logo-only"));
+
         File.SetLastWriteTimeUtc(blob, File.GetLastWriteTimeUtc(blob).AddSeconds(2));
         using (Lock()) Check(!await OkAsync(cache), "A new write time did not invalidate verification.");
         Check(await OkAsync(cache), "Unchanged content failed verification.");
@@ -202,6 +206,8 @@ internal static partial class Program
         var written = File.GetLastWriteTimeUtc(blob);
         File.WriteAllBytes(blob, tampered); File.SetLastWriteTimeUtc(blob, written.AddSeconds(2));
         Check(!await OkAsync(cache), "Same-length tampering was missed.");
+        Check(await cache.LoadAsync("verified") is { Cover: null, HasError: true }, "Pixels in use hid a tampered file.");
+        GC.KeepAlive(held);
         File.WriteAllBytes(blob, bytes);
         Check(await OkAsync(cache), "A restored blob stayed rejected.");
         written = File.GetLastWriteTimeUtc(blob);
@@ -209,6 +215,20 @@ internal static partial class Program
         Check(!await OkAsync(cache), "A length change was missed.");
         File.Delete(blob);
         Check(!await OkAsync(cache), "A missing blob was reported as cached.");
+    }
+
+    private static async Task CheckLogoOnlyAsync(string root)
+    {
+        var cache = new ArtworkCache(root);
+        Check(await cache.LoadLogoAsync("logo") is null, "A game without artwork has a logo.");
+        await cache.SaveAsync("logo", ArtworkFace.Cover, CreateImage(60, 90, 6), ArtworkFit.CenterCrop);
+        Check(await cache.LoadLogoAsync("logo") is null, "A cover was returned as the logo.");
+        var cover = Directory.GetFiles(root, "*.image", SearchOption.AllDirectories).Single();
+        await cache.SaveAsync("logo", ArtworkFace.Logo, CreateImage(64, 32, 7), ArtworkFit.CenterCrop);
+        using (new FileStream(cover, FileMode.Open, FileAccess.Read, FileShare.None))
+            Check(await cache.LoadLogoAsync("logo") is { PixelWidth: 64, PixelHeight: 32 }, "The logo was not loaded, or the cover was read for it.");
+        File.WriteAllBytes(Directory.GetFiles(root, "*.image", SearchOption.AllDirectories).Single(path => path != cover), [1]);
+        Check(await cache.LoadLogoAsync("logo") is null, "A damaged logo was returned.");
     }
 
     private static async Task CheckSizedRefreshAsync()

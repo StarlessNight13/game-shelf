@@ -26,6 +26,9 @@ internal sealed class GameSpotlight
     private Rect _bounds;
     private double _scale = 1;
     private bool _lit, _closed;
+    /// <summary>The light last asked for; it is on screen unless <see cref="_drawing"/>.</summary>
+    private SpotlightLayout? _asked;
+    private bool _drawing;
 
     internal GameSpotlight(IGameDetailsSource source, string gameId, Func<IReadOnlyList<DesktopMonitor>> monitors, bool motion, bool highContrast)
     {
@@ -33,6 +36,7 @@ internal sealed class GameSpotlight
         Light = SpotlightLight.FromCover(SpotlightLight.Sample(source.GetLitGame(gameId)?.Artwork));
         Panel = new(Light, highContrast);
         Panel.CloseRequested += (_, _) => Close();
+        Panel.SizeRequested += (_, _) => Rearrange();
         _timer.Tick += (_, _) => Track();
     }
 
@@ -54,9 +58,10 @@ internal sealed class GameSpotlight
         if (!_highContrast) _light = new("Game Shelf light", clickThrough: true);
         _window = new("Game details", clickThrough: false) { Content = Panel };
         Panel.Opacity = 0;
-        Arrange();
+        var layout = Arrange();
         if (_light is not null)
         {
+            _light.Place(layout.Window, _scale);
             _light.Show();
             _window.Owner = _light; // Keeps the light directly behind the panel.
         }
@@ -92,7 +97,6 @@ internal sealed class GameSpotlight
         _scale = DesktopNative.GetDpiScaleForPhysicalRect(monitor.Bounds) ?? 1;
         var layout = SpotlightLayout.Calculate(_bounds, monitor.Bounds, monitor.WorkArea, _scale, Panel.MeasureContent());
         Panel.Height = layout.Panel.Height / _scale;
-        _light?.Place(layout.Window, _scale);
         _window?.Place(layout.Panel, _scale);
         return layout;
     }
@@ -116,10 +120,10 @@ internal sealed class GameSpotlight
             _lit = true;
             _timer.Interval = TimeSpan.FromMilliseconds(100);
             ShowLight(Arrange());
-            _beam?.Start(_motion);
-            Reveal();
+            if (_light is null) Reveal();
             return;
         }
+        if (_drawing) return; // The light on screen still belongs to the previous position.
         if (moved > 24)
         {
             _bounds = game.Bounds;
@@ -129,14 +133,27 @@ internal sealed class GameSpotlight
             (game.Bounds.Top - _bounds.Top) / _scale));
     }
 
-    private void ShowLight(SpotlightLayout layout)
+    /// <summary>Draws the light in the background, then shows it; the first one also reveals the panel.</summary>
+    private async void ShowLight(SpotlightLayout layout)
     {
         if (_light is null) return;
+        var outline = _source.GetLitGame(GameId)?.Outline;
+        layout = layout.Along(outline);
+        if (_asked?.HasSameLight(layout) == true) return;
+        _asked = layout;
+        _drawing = true;
+        var pictures = await Task.Run(() => SpotlightPictures.Draw(layout, Light));
+        if (_closed || _light is null || !ReferenceEquals(_asked, layout)) return;
+        _drawing = false;
         var running = _beam is not null;
         _beam?.Stop();
-        _light.Content = _beam = new(layout, Light, _source.GetLitGame(GameId)?.Outline);
+        // Moved only now, or the old light would be stretched over the new place.
+        _light.Place(layout.Window, _scale);
+        _light.Content = _beam = new(layout, Light, outline, pictures);
         // Replacing a burning light must not ignite it again.
-        if (running && _motion) _beam.Resume();
+        if (running) { if (_motion) _beam.Resume(); return; }
+        _beam.Start(_motion);
+        Reveal();
     }
 
     private void Reveal()

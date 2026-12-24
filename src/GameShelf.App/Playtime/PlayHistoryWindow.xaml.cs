@@ -63,8 +63,7 @@ public partial class PlayHistoryWindow : Window
         Clear.IsEnabled = _playtime.Recorded(_game.Id) is not null;
         ShowStatus(_playtime.Warning
             ?? (_playtime.IsSample ? "Sample data for development. Nothing here was played or is saved."
-                : !_playtime.IsTracking ? "Playtime tracking is off. Turn it on under Settings → Library & sources."
-                : !_playtime.CanObserve(_game) ? "This game cannot be tracked by itself. Choose its launch executable under Edit metadata to record it."
+                : _playtime.Problem(_game) is { } problem ? problem
                 : _playtime.Steam(_game.Id) is not null ? "Total time and last played include Steam's own figures. The sessions are what Game Shelf recorded."
                 : null));
     }

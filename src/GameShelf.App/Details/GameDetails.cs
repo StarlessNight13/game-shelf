@@ -35,10 +35,8 @@ internal sealed record GameDetails(string Title, string Summary, PlaytimeStats? 
         };
         var message = game.IsDemo && !sample ? "Demo games are placeholders, so there is no playtime to show."
             : playtime is null ? "Playtime is not available yet."
-            : playtime.Warning
-                ?? (!playtime.IsTracking ? "Playtime tracking is off. Turn it on under Settings → Library & sources."
-                : !sample && !playtime.CanObserve(game) ? "This game cannot be tracked by itself. Choose its launch executable under Edit metadata to record it."
-                : stats is null ? NoSessions
+            : playtime.Problem(game)
+                ?? (stats is null ? NoSessions
                 : stats.Sessions == 0 ? OnlySteam
                 : null);
         return new(game.Title, string.Join(" · ", summary.Where(part => !string.IsNullOrWhiteSpace(part))), stats,

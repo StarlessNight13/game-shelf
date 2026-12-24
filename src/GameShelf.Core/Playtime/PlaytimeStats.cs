@@ -23,6 +23,9 @@ public sealed record PlaytimeStats(double TotalSeconds, int Sessions, DateTimeOf
         ArgumentNullException.ThrowIfNull(zone);
         if (SteamPlaytime.Combine(recorded, steam) is not { } total) return null;
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
+        // The start of each day, and the end of the last one.
+        var midnights = new DateTimeOffset[Days + 1];
+        for (var i = 0; i <= Days; i++) midnights[i] = Midnight(today.AddDays(i - Days + 1));
         var daily = new double[Days];
         var longest = 0.0;
         foreach (var session in sessions) Add(session.StartedUtc, session.EndedUtc, session.ActiveSeconds);
@@ -40,8 +43,7 @@ public sealed record PlaytimeStats(double TotalSeconds, int Sessions, DateTimeOf
             var length = (end - start).TotalSeconds;
             for (var i = 0; i < Days; i++)
             {
-                var day = today.AddDays(i - Days + 1);
-                var (from, to) = (Midnight(day), Midnight(day.AddDays(1)));
+                var (from, to) = (midnights[i], midnights[i + 1]);
                 if (length <= 0) { if (start >= from && start < to) daily[i] += active; continue; }
                 // Sleep has no recorded position inside a session, so active time is spread evenly over it.
                 var overlap = ((end < to ? end : to) - (start > from ? start : from)).TotalSeconds;
