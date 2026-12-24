@@ -32,6 +32,7 @@ public partial class ArtworkSettingsView : UserControl
     private string? _keyFailure;
     private readonly Dictionary<string, ArtworkRow> _rows = new(StringComparer.Ordinal);
     private readonly RowCollection _shown = new();
+    private HashSet<string> _hidden = new(StringComparer.Ordinal);
     private readonly FilterOption[] _filters = FilterStates.Select(state => new FilterOption(state)).ToArray();
     // XAML selections raise Changed handlers while InitializeComponent is still creating controls.
     private readonly bool _ready;
@@ -89,6 +90,15 @@ public partial class ArtworkSettingsView : UserControl
     public void Populate(UserSettings settings)
     {
         AutomaticArtwork.IsChecked = settings.AutomaticArtwork;
+        UpdateGames();
+    }
+
+    /// <summary>Leaves games out of the page that the settings draft hides. Their artwork is still fetched.</summary>
+    public void SetHiddenGames(IEnumerable<string> ids)
+    {
+        var hidden = ids.ToHashSet(StringComparer.Ordinal);
+        if (_hidden.SetEquals(hidden)) return;
+        _hidden = hidden;
         UpdateGames();
     }
 
@@ -290,13 +300,13 @@ public partial class ArtworkSettingsView : UserControl
     internal void UpdateGames()
     {
         if (!_ready || _session is null) return;
-        var results = _artworkQueue?.Results ?? [];
+        var results = (_artworkQueue?.Results ?? []).Where(result => !_hidden.Contains(result.GameId)).ToArray();
         var saved = _session.Current.AutomaticArtwork;
         var draft = AutomaticArtwork.IsChecked == true;
         var fetchable = _connection?.CanRequest == true && saved;
         var canEdit = _editArtwork is not null;
 
-        var ids = new HashSet<string>(results.Count, StringComparer.Ordinal);
+        var ids = new HashSet<string>(results.Length, StringComparer.Ordinal);
         foreach (var result in results)
         {
             ids.Add(result.GameId);
@@ -308,16 +318,15 @@ public partial class ArtworkSettingsView : UserControl
         foreach (var option in _filters)
         {
             var name = option.State switch { null => "All", "Queued" when !fetchable => "Not fetched", var state => state };
-            var count = option.State is null ? results.Count : results.Count(result => result.State == option.State);
+            var count = option.State is null ? results.Length : results.Count(result => result.State == option.State);
             option.Label = $"{name} ({count:N0})";
         }
         ApplyQuery();
-        UpdateHeader(fetchable, saved, draft);
+        UpdateHeader(ArtworkQueueCounts.Of(results), fetchable, saved, draft);
     }
 
-    private void UpdateHeader(bool fetchable, bool saved, bool draft)
+    private void UpdateHeader(ArtworkQueueCounts counts, bool fetchable, bool saved, bool draft)
     {
-        var counts = _artworkQueue?.Counts ?? default;
         var parts = new List<string>();
         void Add(int count, string text) { if (count > 0) parts.Add($"{count:N0} {text}"); }
         Add(counts.Ready, "ready");
@@ -329,7 +338,8 @@ public partial class ArtworkSettingsView : UserControl
         Add(counts.Missing, "missing");
         SetLine(ArtworkSummary, string.Join(" · ", parts));
 
-        var working = _artworkQueue?.IsRunning == true || _artworkQueue?.HasQueued == true;
+        // Work on hidden games alone is not shown.
+        var working = counts.Queued + counts.Fetching > 0 && (_artworkQueue?.IsRunning == true || _artworkQueue?.HasQueued == true);
         var pause = counts.Total == 0 ? null : PauseReason(saved, draft, working);
         SetLine(ArtworkPause, pause);
 
@@ -339,7 +349,7 @@ public partial class ArtworkSettingsView : UserControl
         RetryArtwork.Visibility = counts.Total == 0 || fetchable && working && !retryable ? Visibility.Collapsed : Visibility.Visible;
         RetryArtwork.IsEnabled = fetchable;
 
-        var progressing = _artworkQueue is { IsRunning: true, IsPreviewPaused: false, IsSuspended: false } && counts.Total > 0;
+        var progressing = _artworkQueue is { IsRunning: true, IsPreviewPaused: false, IsSuspended: false } && working;
         ArtworkProgress.Visibility = progressing ? Visibility.Visible : Visibility.Collapsed;
         ArtworkProgress.Value = progressing ? (counts.Total - counts.Queued - counts.Fetching) / (double)counts.Total : 0;
         PageScroll.InvalidateMeasure();

@@ -692,6 +692,37 @@
             </UniformGrid>
             <TextBlock Text="Both layouts share the same library and artwork. Each has its own options page." Style="{StaticResource CaptionText}"/>
             <DockPanel Margin="0,24,0,8">
+              <Button x:Name="ResetTitleFontOptions" DockPanel.Dock="Right" Style="{StaticResource SectionReset}" Tag="TitleFont" Click="ResetOptions_Click" ToolTip="Reset game titles to defaults" AutomationProperties.Name="Reset game titles to defaults"/>
+              <TextBlock Text="Game titles" Style="{StaticResource SectionHeading}" Margin="0" VerticalAlignment="Center"/>
+            </DockPanel>
+            <Border Style="{StaticResource SettingsGroup}">
+              <StackPanel>
+                <settings:SettingsRow Header="Font" Description="Used for game titles in both Shelf and Dock. Applies on Preview; Save keeps it.">
+                  <controls:AnimationSelectorComboBox x:Name="TitleFontSelector" Width="260" MinHeight="32" ItemContainerStyle="{StaticResource AnimationSelectorItemStyle}" TextSearch.TextPath="Label" AutomationProperties.Name="Game title font">
+                    <controls:AnimationSelectorComboBox.ItemsPanel>
+                      <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
+                    </controls:AnimationSelectorComboBox.ItemsPanel>
+                    <controls:AnimationSelectorComboBox.ItemTemplate>
+                      <DataTemplate>
+                        <DockPanel>
+                          <TextBlock DockPanel.Dock="Right" Text="Aa" FontFamily="{Binding Sample}" FontSize="15" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                          <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                        </DockPanel>
+                      </DataTemplate>
+                    </controls:AnimationSelectorComboBox.ItemTemplate>
+                  </controls:AnimationSelectorComboBox>
+                </settings:SettingsRow>
+                <Border Style="{StaticResource GroupDivider}"/>
+                <settings:SettingsRow Header="Size" Description="Relative to each layout's own title size. Also scales logos in the Dock.">
+                  <StackPanel Orientation="Horizontal">
+                    <Button x:Name="ResetTitleSizeSlider" Style="{StaticResource SliderReset}" Tag="{Binding ElementName=TitleSizeSlider}" Click="ResetSlider_Click" AutomationProperties.Name="Reset game title size"/>
+                    <Slider x:Name="TitleSizeSlider" Style="{StaticResource RowSlider}" Minimum="75" Maximum="200" TickFrequency="5" IsSnapToTickEnabled="True" Value="100" AutomationProperties.Name="Game title size" AutomationProperties.HelpText="Size percent, 75 to 200 percent."/>
+                    <TextBlock Style="{StaticResource SliderValue}" Text="{Binding ElementName=TitleSizeSlider, Path=Value, StringFormat={}{0:0}%}"/>
+                  </StackPanel>
+                </settings:SettingsRow>
+              </StackPanel>
+            </Border>
+            <DockPanel Margin="0,20,0,8">
               <Button x:Name="ResetDynamicAmbientLightingOptions" DockPanel.Dock="Right" Style="{StaticResource SectionReset}" Tag="AmbientLighting" Click="ResetOptions_Click" ToolTip="Reset Dynamic Ambient Lighting to defaults" AutomationProperties.Name="Reset Dynamic Ambient Lighting to defaults"/>
               <TextBlock Text="Dynamic Ambient Lighting" Style="{StaticResource SectionHeading}" Margin="0" VerticalAlignment="Center"/>
             </DockPanel>

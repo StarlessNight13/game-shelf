@@ -21,6 +21,7 @@ internal static class DockChecks
 {
     internal static void Run()
     {
+        CheckTitleAndCursorContracts();
         var dock = new DockView { AvailableWidth = 640, IsHitTestVisible = false };
         var traySurface = (Border)dock.FindName("TraySurface");
         var trayOutline = (Border)dock.FindName("TrayOutline");
@@ -1050,6 +1051,86 @@ internal static class DockChecks
         }
         Require(firstButton is not null && !string.IsNullOrWhiteSpace(firstAutomationName),
             "Narrow stage regression must inspect the first accessible icon host.");
+    }
+
+    private static void CheckTitleAndCursorContracts()
+    {
+        var games = Enumerable.Range(0, 6)
+            .Select(i => new GameEntry($"title-{i}", $"Title {i}", "Fixture", "#384F63"))
+            .ToArray();
+        var dock = new DockView { AvailableWidth = 640, IsHitTestVisible = false };
+        SetDockField(dock, "_highContrast", false);
+        dock.SetGames(games);
+        LayoutDock(dock);
+        var cover = new Point(dock.CurrentRenderSnapshot!.Items[2].CenterX, dock.ActualHeight - 10);
+        InvokeDock(dock, "LiquidUpdatePointer", cover);
+        dock.SettleLiquidForTesting();
+        InvokeDock(dock, "ApplyLiquidSnapshot");
+        var plain = CaptureDockPixels(dock);
+        Require(FindRenderItem(dock, games[2].Id) is { TitleVisibility: > 0.9, IsFocused: false },
+            "The title fixture must show the hovered game's title.");
+
+        // Clicking a game to launch it also focuses it.
+        SetDockField(dock, "_focusId", games[2].Id);
+        InvokeDock(dock, "ApplyLiquidSnapshot");
+        Require(FindRenderItem(dock, games[2].Id) is { IsFocused: true } && plain.SequenceEqual(CaptureDockPixels(dock)),
+            "Focusing a clicked game must not draw an outline around its title.");
+
+        dock.SetTitleFont("Courier New", 100);
+        Require(!plain.SequenceEqual(CaptureDockPixels(dock)), "A chosen title font must change the drawn title.");
+        foreach (var size in new[] { 75.0, 200.0 })
+        {
+            dock.SetTitleFont(null, size);
+            Require(!plain.SequenceEqual(CaptureDockPixels(dock)), $"A {size}% title size must change the drawn title.");
+        }
+        dock.SetTitleFont(null, 100);
+        Require(plain.SequenceEqual(CaptureDockPixels(dock)), "Clearing the title font must restore the Dock's own font and size.");
+
+        // A saved logo replaces the title text; High Contrast keeps the text.
+        var logoBits = new RenderTargetBitmap(300, 100, 96, 96, PixelFormats.Pbgra32);
+        var logoVisual = new DrawingVisual();
+        using (var context = logoVisual.RenderOpen()) context.DrawRectangle(Brushes.Lime, null, new Rect(0, 0, 300, 100));
+        logoBits.Render(logoVisual);
+        logoBits.Freeze();
+        int LimePixels()
+        {
+            var pixels = CaptureDockPixels(dock);
+            var count = 0;
+            for (var i = 0; i + 3 < pixels.Length; i += 4)
+                if (pixels[i] < 20 && pixels[i + 1] > 200 && pixels[i + 2] < 20) count++;
+            return count;
+        }
+        void ShowLogo(BitmapSource? image) => dock.UpdateArtwork(new Dictionary<string, Artwork.CachedGameArtwork>
+        {
+            [games[2].Id] = new(null, null, Logo: image is null ? null
+                : new(image, new(new string('a', 64) + ".image", GameShelf.Core.Artwork.ArtworkFit.Fit, "Local image")))
+        });
+        Require(LimePixels() == 0, "The logo fixture color must be unique.");
+        ShowLogo(logoBits);
+        var logoArea = LimePixels();
+        Require(logoArea > 0, "A saved logo must be drawn for the hovered game.");
+        dock.SetTitleFont("Courier New", 100);
+        Require(LimePixels() == logoArea, "The title font must not affect a logo.");
+        dock.SetTitleFont(null, 75);
+        Require(LimePixels() is > 0 and var smaller && smaller < logoArea, "The title size must scale the logo.");
+        dock.SetTitleFont(null, 100);
+        var logoRect = LiquidDockRenderer.ComputeLogoRect(logoBits, 5, 100, 60, 640, 4, 1, 2);
+        Require(logoRect.Left == 4 && logoRect.Bottom == 100 && Math.Abs(logoRect.Width - 3 * logoRect.Height) < 1e-9
+            && logoRect.Height <= 80 && logoRect.Width <= 240, "A logo must keep its shape inside the Dock.");
+        logoRect = LiquidDockRenderer.ComputeLogoRect(logoBits, 200, 300, 395, 1280, 4, 1.6, 2);
+        Require(logoRect.Left > 2.5 && logoRect.Right < 397.5 && Math.Abs(logoRect.Left + logoRect.Width / 2 - 200) < 1e-9,
+            "A larger title size must keep the logo centered inside its own cover.");
+        var logoRenderer = (LiquidDockRenderer)dock.FindName("LiquidRenderer")!;
+        logoRenderer.HighContrastOverride = true;
+        Require(LimePixels() == 0, "High Contrast must show the title text instead of a logo.");
+        logoRenderer.HighContrastOverride = false;
+        ShowLogo(null);
+        Require(plain.SequenceEqual(CaptureDockPixels(dock)), "Removing a logo must restore the title text.");
+
+        InvokeDock(dock, "UpdateGameCursor", cover);
+        Require(dock.Cursor == System.Windows.Input.Cursors.Hand, "The whole cover must show the hand cursor.");
+        InvokeDock(dock, "UpdateGameCursor", new Point(cover.X, 0));
+        Require(dock.Cursor is null, "Empty space above the covers must keep the normal cursor.");
     }
 
     internal static void CheckIdleAnimationContracts()

@@ -134,6 +134,7 @@ public partial class SettingsWindow : Window
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
         {
             _saveRefreshQueued = false;
+            ArtworkView.SetHiddenGames(LibraryView.HiddenGameIds);
             RefreshSaveState();
         }));
     }
@@ -175,6 +176,10 @@ public partial class SettingsWindow : Window
             DockVisibilityAnimationSettingsHelper.TrySelectAppearance(DockAppearanceAnimationSelector, current.DockAppearanceAnimation);
             DockVisibilityAnimationSettingsHelper.TrySelectDisappearance(DockDisappearanceAnimationSelector, current.DockDisappearanceAnimation);
             DockIdleAnimationSettingsHelper.TrySelectByTag(DockIdleAnimationSelector, current.DockIdleAnimation);
+            var titleFonts = GameTitleFont.Choices(current.TitleFontFamily);
+            TitleFontSelector.ItemsSource = titleFonts;
+            TitleFontSelector.SelectedItem = GameTitleFont.Find(titleFonts, current.TitleFontFamily);
+            TitleSizeSlider.Value = current.TitleSizePercent;
             var ambient = DynamicAmbientLightingValues.From(current);
             DynamicAmbientLightingEnabled.IsChecked = ambient.Enabled;
             DynamicAmbientLightingIntensitySlider.Value = ambient.IntensityPercent;
@@ -207,6 +212,7 @@ public partial class SettingsWindow : Window
             Monitors.SelectedItem = selectedMonitor;
             DockMonitors.SelectedItem = selectedMonitor;
             LibraryView.Populate(current, _games);
+            ArtworkView.SetHiddenGames(LibraryView.HiddenGameIds);
             Status.Text = _session.Loaded.Warning ?? "Preview shows unsaved preferences; Save keeps them. Artwork and manual executables keep their own saved choices.";
             try
             {
@@ -254,6 +260,7 @@ public partial class SettingsWindow : Window
             (ResetDockVisibilityAnimationIntensitySlider, DockVisibilityAnimationIntensitySlider),
             (ResetDockAuroraBrightnessSlider, DockAuroraBrightnessSlider),
             (ResetDockAuroraGlowHeightSlider, DockAuroraGlowHeightSlider),
+            (ResetTitleSizeSlider, TitleSizeSlider),
             (ResetDynamicAmbientLightingIntensitySlider, DynamicAmbientLightingIntensitySlider),
             (ResetDynamicAmbientLightingRadiusSlider, DynamicAmbientLightingRadiusSlider),
             (ResetDynamicAmbientLightingTransitionSpeedSlider, DynamicAmbientLightingTransitionSpeedSlider)
@@ -282,6 +289,7 @@ public partial class SettingsWindow : Window
         "DockAuroraBrightnessSlider" => Defaults.DockAuroraBrightness,
         "DockAuroraGlowHeightSlider" => Defaults.DockAuroraGlowHeight,
         "DockAuroraMorphIntensitySlider" => Defaults.DockAuroraMorphIntensity,
+        "TitleSizeSlider" => Defaults.TitleSizePercent,
         "DynamicAmbientLightingIntensitySlider" => Defaults.DynamicAmbientLightingIntensityPercent,
         "DynamicAmbientLightingRadiusSlider" => Defaults.DynamicAmbientLightingRadiusDip,
         "DynamicAmbientLightingTransitionSpeedSlider" => Defaults.DynamicAmbientLightingTransitionSpeedPercent,
@@ -314,6 +322,10 @@ public partial class SettingsWindow : Window
                 case "Library": LibraryView.ResetToDefaults(); break;
                 case "Artwork": ArtworkView.ResetToDefaults(); break;
                 case "Layout": LayoutShelf.IsChecked = true; break;
+                case "TitleFont":
+                    TitleFontSelector.SelectedIndex = 0;
+                    TitleSizeSlider.Value = Defaults.TitleSizePercent;
+                    break;
                 case "AmbientLighting":
                     var ambientDefaults = DynamicAmbientLightingValues.Default;
                     DynamicAmbientLightingEnabled.IsChecked = ambientDefaults.Enabled;
@@ -941,6 +953,8 @@ public partial class SettingsWindow : Window
             DockVisibilityAnimationIntensityPercent = DockVisibilityAnimationIntensitySlider.Value,
             DockRespectReducedMotion = DockRespectReducedMotion.IsChecked == true,
             DockIdleAnimation = SelectedDockIdleAnimationKind(),
+            TitleFontFamily = (TitleFontSelector.SelectedItem as GameTitleFontChoice)?.Name,
+            TitleSizePercent = TitleSizeSlider.Value,
             MonitorDevice = monitor,
             HorizontalPosition = Horizontal.Value,
             BottomOffset = Bottom.Value,

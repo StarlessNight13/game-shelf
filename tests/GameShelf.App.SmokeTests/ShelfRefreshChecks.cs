@@ -52,6 +52,17 @@ internal static partial class Program
         ArrangeDetached(shelf, size);
         var source = shelf.Cases.ItemsSource;
         var cases = Descendants<GameCase>(shelf).ToArray();
+        string TitleFontOf(string part) => ((TextBlock)cases[0].Template.FindName(part, cases[0])).FontFamily.Source;
+        var statusFont = TitleFontOf("LaunchText");
+        Require(TitleFontOf("SpineTitle") == "Segoe UI", "Shelf titles must keep Segoe UI by default.");
+        double TitleSizeOf(string part) => ((TextBlock)cases[0].Template.FindName(part, cases[0])).FontSize;
+        Require(TitleSizeOf("SpineTitle") == 19 && TitleSizeOf("CoverTitle") == 30, "Shelf titles must keep their sizes by default.");
+        shelf.SetTitleFont("Courier New", 150);
+        Require(TitleSizeOf("SpineTitle") == 28.5 && TitleSizeOf("CoverTitle") == 45, "The title size must reach live Shelf titles.");
+        Require(TitleFontOf("SpineTitle").StartsWith("Courier New", StringComparison.Ordinal)
+            && TitleFontOf("LaunchText") == statusFont, "The title font must reach live Shelf titles and nothing else.");
+        shelf.SetTitleFont(null, 100);
+        Require(TitleSizeOf("SpineTitle") == 19 && TitleFontOf("SpineTitle") == "Segoe UI", "Clearing the title font must restore Segoe UI at its own size.");
         shelf.ShowLaunchFeedback(RefreshGames[1].Id, CaseLaunchState.Launching);
 
         var artwork = ArtworkFixture(70);

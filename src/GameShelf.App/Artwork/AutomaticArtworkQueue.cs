@@ -12,6 +12,26 @@ public readonly record struct ArtworkQueueCounts(int Queued, int Fetching, int C
 {
     public int Ready => Completed + Cached;
     public int Total => Queued + Fetching + Ready + NeedsReview + Failed + Cancelled + Missing;
+
+    public static ArtworkQueueCounts Of(IEnumerable<ArtworkJobResult> results)
+    {
+        int queued = 0, fetching = 0, completed = 0, cached = 0, needsReview = 0, failed = 0, cancelled = 0, missing = 0;
+        foreach (var result in results)
+        {
+            switch (result.State)
+            {
+                case "Queued": queued++; break;
+                case "Fetching": fetching++; break;
+                case "Completed": completed++; break;
+                case "Cached": cached++; break;
+                case "Needs review": needsReview++; break;
+                case "Failed": failed++; break;
+                case "Cancelled": cancelled++; break;
+                case "Missing": missing++; break;
+            }
+        }
+        return new(queued, fetching, completed, cached, needsReview, failed, cancelled, missing);
+    }
 }
 
 /// <summary>Why the queue stopped taking work on its own until the next retry.</summary>
@@ -34,28 +54,7 @@ public sealed class AutomaticArtworkQueue(ArtworkCache cache, ArtworkConnection 
     public bool IsRunning => _pump is { IsCompleted: false };
     public bool HasQueued => _pending.Count > 0;
 
-    public ArtworkQueueCounts Counts
-    {
-        get
-        {
-            int queued = 0, fetching = 0, completed = 0, cached = 0, needsReview = 0, failed = 0, cancelled = 0, missing = 0;
-            foreach (var result in _results.Values)
-            {
-                switch (result.State)
-                {
-                    case "Queued": queued++; break;
-                    case "Fetching": fetching++; break;
-                    case "Completed": completed++; break;
-                    case "Cached": cached++; break;
-                    case "Needs review": needsReview++; break;
-                    case "Failed": failed++; break;
-                    case "Cancelled": cancelled++; break;
-                    case "Missing": missing++; break;
-                }
-            }
-            return new(queued, fetching, completed, cached, needsReview, failed, cancelled, missing);
-        }
-    }
+    public ArtworkQueueCounts Counts => ArtworkQueueCounts.Of(_results.Values);
     public bool IsSuspended => _suspended;
     public bool IsPreviewPaused => _previewPaused;
     public ArtworkQueueStop StopReason { get; private set; }

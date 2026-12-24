@@ -140,6 +140,12 @@ public partial class ShelfView : UserControl
     public ShelfMenu? Menu { get => (ShelfMenu?)GetValue(MenuProperty); set => SetValue(MenuProperty, value); }
     public double ItemScale { get => (double)GetValue(ItemScaleProperty); set => SetValue(ItemScaleProperty, value); }
 
+    internal void SetTitleFont(string? name, double sizePercent)
+    {
+        GameCase.SetTitleFontFamily(this, GameTitleFont.Resolve(name, GameTitleFont.ShelfDefault));
+        GameCase.SetTitleScale(this, sizePercent / 100);
+    }
+
     internal void ShowLaunchFeedback(string gameId, CaseLaunchState state)
     {
         if (IsSuspended) return;

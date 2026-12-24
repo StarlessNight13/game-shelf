@@ -113,6 +113,9 @@ public partial class LibrarySettingsView : UserControl
         RefreshPage();
     }
 
+    /// <summary>The games the draft hides.</summary>
+    public IEnumerable<string> HiddenGameIds => _rows.Where(row => !row.Visible).Select(row => row.Id);
+
     public UserSettings ApplyTo(UserSettings draft)
     {
         var metadata = draft.Metadata;
@@ -141,7 +144,7 @@ public partial class LibrarySettingsView : UserControl
             UsageSortingEnabled = SortBy.SelectedIndex != 0,
             UsageSortDirection = _direction,
             GameOrder = order,
-            HiddenGames = _rows.Where(row => !row.Visible).Select(row => row.Id).ToArray(),
+            HiddenGames = HiddenGameIds.ToArray(),
             Metadata = metadata,
             ExecutableOverrides = executables
         };
@@ -195,14 +198,7 @@ public partial class LibrarySettingsView : UserControl
             row.Source = LibraryGameRow.SourceOf(game);
             row.IsManual = LibraryGameRow.IsManualEntry(game);
             row.Title = DraftMetadata(row.Id)?.Title ?? game.Title;
-            return;
         }
-        // Keep the name a game had when it disappeared while the dialog was open.
-        var (title, source) = LibraryGameRow.Absent(row.Id);
-        if (DraftMetadata(row.Id) is { } metadata) row.Title = metadata.Title;
-        else if (row.Title == row.Id) row.Title = title;
-        if (row.Source.Length == 0) row.Source = source;
-        row.IsManual = row.Id.StartsWith("manual:", StringComparison.Ordinal);
     }
 
     /// <summary>Folds a new library into the rows: existing rows keep their place, new games go to the end.</summary>
@@ -211,15 +207,20 @@ public partial class LibrarySettingsView : UserControl
     {
         IndexGames(games);
         var selected = Games.SelectedItem;
+        var listingChanged = false;
         for (var index = _rows.Count - 1; index >= 0; index--)
         {
             var row = _rows[index];
-            // A vanished game stays only when something about it was saved or edited here.
+            // A vanished game keeps its unlisted row only when something about it was saved or edited here.
             var keep = !_removed.Contains(row.Id) && (_games.ContainsKey(row.Id)
                 || _savedIds.Contains(row.Id) || _reordered || !row.Visible || _detailEdits.ContainsKey(row.Id));
+            var found = row.IsFound;
             if (keep) Describe(row);
             else _rows.RemoveAt(index);
+            listingChanged |= row.IsFound != found;
         }
+        // The view does not watch the rows for a change that its filter depends on.
+        if (listingChanged) ApplyFilter();
         var known = _rows.Select(row => row.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var game in games)
             if (!_removed.Contains(game.Id) && known.Add(game.Id)) _rows.Add(NewRow(game.Id, true));
@@ -316,6 +317,8 @@ public partial class LibrarySettingsView : UserControl
     private bool Matches(object item)
     {
         var row = (LibraryGameRow)item;
+        // Uninstalled games and unread sources: the row only carries the saved place and choices.
+        if (!row.IsFound) return false;
         if (HiddenOnly.IsChecked == true && row.Visible) return false;
         var query = Search.Text.Trim();
         return query.Length == 0 || row.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase)
@@ -358,18 +361,16 @@ public partial class LibrarySettingsView : UserControl
 
     private void UpdateCount()
     {
-        var hidden = _rows.Count(row => !row.Visible);
-        var missing = _rows.Count(row => row.Visible && !row.IsFound);
-        var shown = _rows.Count - hidden - missing;
-        Count.Text = Search.Text.Trim().Length > 0 ? $"{_view.Count} of {_rows.Count} match"
-            : $"{shown} shown · {hidden} hidden" + (missing > 0 ? $" · {missing} not found" : "");
+        var found = _rows.Count(row => row.IsFound);
+        var hidden = _rows.Count(row => row.IsFound && !row.Visible);
+        Count.Text = Search.Text.Trim().Length > 0 ? $"{_view.Count} of {found} match" : $"{found - hidden} shown · {hidden} hidden";
         SearchHint.Visibility = Search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var empty = _view.Count == 0;
         EmptyState.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         if (!empty) return;
         var query = Search.Text.Trim();
-        if (_rows.Count == 0)
+        if (found == 0)
             ShowEmpty("\uE7FC", "No games yet", "Add a game, or turn on installed games under Sources.", "Add game…", "Add");
         else if (query.Length > 0)
             ShowEmpty("\uE721", HiddenOnly.IsChecked == true ? "No hidden games match" : "No games match", "“" + query + "”", "Clear search", "Clear");
@@ -398,19 +399,20 @@ public partial class LibrarySettingsView : UserControl
 
     // ---- row actions ----
 
+    /// <param name="delta">Counts listed rows, so a move passes any unlisted ones in between.</param>
     internal bool CanMove(LibraryGameRow row, int delta)
     {
-        var index = _rows.IndexOf(row);
+        var index = _view.IndexOf(row);
         return SortBy.SelectedIndex == 0 && !Filtering && index >= 0 && delta != 0
-            && index + delta >= 0 && index + delta < _rows.Count;
+            && index + delta >= 0 && index + delta < _view.Count;
     }
 
     internal bool Move(LibraryGameRow row, int delta)
     {
         if (!CanMove(row, delta)) return false;
-        var index = _rows.IndexOf(row);
+        var target = (LibraryGameRow)_view.GetItemAt(_view.IndexOf(row) + delta);
         _reordered = true;
-        _rows.Move(index, index + delta);
+        _rows.Move(_rows.IndexOf(row), _rows.IndexOf(target));
         Games.SelectedItem = row;
         Games.ScrollIntoView(row);
         // The moved row gets a new container, and a closing menu restores focus on its own: focus after both.
@@ -423,15 +425,6 @@ public partial class LibrarySettingsView : UserControl
         Games.ScrollIntoView(row);
         Games.UpdateLayout();
         (Games.ItemContainerGenerator.ContainerFromItem(row) as ListBoxItem)?.Focus();
-    }
-
-    /// <summary>Drops a game that was not found from the saved order and hidden list. The catalog is not touched.</summary>
-    internal void Forget(LibraryGameRow row)
-    {
-        if (row.IsFound) return;
-        _savedIds.Remove(row.Id);
-        _rows.Remove(row);
-        RefreshList();
     }
 
     internal ContextMenu BuildMenu(LibraryGameRow row)
@@ -450,21 +443,15 @@ public partial class LibrarySettingsView : UserControl
             return item;
         }
 
-        Item("Edit details…", () => EditDetails(row), row.IsFound, "This game is not in the current library.");
-        Item("Edit artwork…", () => _editArtwork?.Invoke(row.Id), row.IsFound && _editArtwork is not null,
-            row.IsFound ? "The artwork editor is not available here." : "This game is not in the current library.");
+        Item("Edit details…", () => EditDetails(row));
+        Item("Edit artwork…", () => _editArtwork?.Invoke(row.Id), _editArtwork is not null,
+            "The artwork editor is not available here.");
         menu.Items.Add(new Separator());
-        var index = _rows.IndexOf(row);
-        Item("Move to top", () => Move(row, -_rows.IndexOf(row)), CanMove(row, -index), row.MoveBlocked);
+        var index = _view.IndexOf(row);
+        Item("Move to top", () => Move(row, -_view.IndexOf(row)), CanMove(row, -index), row.MoveBlocked);
         Item("Move up", () => Move(row, -1), CanMove(row, -1), row.MoveBlocked, "Alt+Up");
         Item("Move down", () => Move(row, 1), CanMove(row, 1), row.MoveBlocked, "Alt+Down");
-        if (!row.IsFound)
-        {
-            menu.Items.Add(new Separator());
-            // While sources are unread, "not found" may only mean "not read yet".
-            Item("Remove from list", () => Forget(row), !_partial, "Not every source has been read yet.");
-        }
-        else if (row.IsManual)
+        if (row.IsManual)
         {
             menu.Items.Add(new Separator());
             Item("Remove from library…", () => _ = RemoveAsync(row), _library is not null && !Working,
@@ -617,7 +604,7 @@ public partial class LibrarySettingsView : UserControl
         _busy = true;
         ShowNotice(null);
         UpdateActions();
-        var index = _rows.IndexOf(row);
+        var index = _view.IndexOf(row);
         // Marked first so the refresh that follows the catalog change drops the row.
         _removed.Add(row.Id);
         try

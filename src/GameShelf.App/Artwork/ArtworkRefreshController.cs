@@ -74,8 +74,8 @@ internal sealed class ArtworkRefreshController : IDisposable
     private bool NeedsResize(string id, CachedGameArtwork artwork)
     {
         var loaded = _loadedFor.GetValueOrDefault(id);
-        // A load without heroes cannot tell whether the game has one, so entering Dock reads every game again.
-        return (artwork.Cover is not null || artwork.Spine is not null || artwork.Hero is not null) && loaded != _target
+        // A load without heroes and logos cannot tell whether the game has them, so entering Dock reads every game again.
+        return (artwork.Cover is not null || artwork.Spine is not null || artwork.Hero is not null || artwork.Logo is not null) && loaded != _target
             || _target.IncludesHero && !loaded.IncludesHero;
     }
 

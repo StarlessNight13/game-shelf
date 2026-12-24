@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Windows;
 using System.Windows.Media;
+using GameShelf.App.Presentation;
 
 namespace GameShelf.App.Presentation.LiquidDock;
 
@@ -20,7 +21,8 @@ internal readonly record struct LiquidDockPalette
     public required Brush TitleBrush { get; init; }
     public required Brush? TitleHighContrastBackdropBrush { get; init; }
     public required Brush TitleFocusBackdropBrush { get; init; }
-    public required Pen TitleFocusBorderPen { get; init; }
+    /// <summary>Focus outline around the title; High Contrast only.</summary>
+    public required Pen? TitleFocusBorderPen { get; init; }
     public required Color TitleColor { get; init; }
     public required Brush RunningPillFill { get; init; }
     public required Brush RunningHaloInnerFill { get; init; }
@@ -37,12 +39,7 @@ internal sealed class LiquidDockVisualResources
 {
     private const int MaxFormattedTextCacheEntries = 128;
 
-    private static readonly FontFamily TitleFontFamily = new("Inter, Segoe UI");
-    private static readonly Typeface TitleTypeface = new(
-        TitleFontFamily,
-        FontStyles.Normal,
-        FontWeights.Medium,
-        FontStretches.Normal);
+    private Typeface _titleTypeface = CreateTitleTypeface(null);
 
     // Normal dark obsidian palette matching the authoritative HTML reference exactly.
     // Note: Liquid Bleed has zero white shadow, glow, rim, or specular overlay brushes.
@@ -54,7 +51,6 @@ internal sealed class LiquidDockVisualResources
     private static readonly SolidColorBrush ArtworkFallback = FrozenSolid(Color.FromRgb(0x14, 0x17, 0x20));
     private static readonly SolidColorBrush TitleBrushNormal = FrozenSolid(TitleColorNormal);
     private static readonly SolidColorBrush TitleFocusBackdropNormal = FrozenSolid(Color.FromArgb(0xC8, 0x09, 0x0A, 0x0D));
-    private static readonly SolidColorBrush FocusAccentBrushNormal = FrozenSolid(Color.FromArgb(0xCC, 0xE1, 0x14, 0x21));
     private static readonly SolidColorBrush RunningPillNormal = FrozenSolid(RunningEmerald);
 
     // Subtle concentric emerald halo (strictly #34D399, zero white, zero blur shader).
@@ -69,11 +65,6 @@ internal sealed class LiquidDockVisualResources
         LiquidDockRenderMetrics.DividerThickness,
         PenLineCap.Flat);
 
-    private static readonly Pen TitleFocusBorderPenNormal = FrozenPen(
-        FocusAccentBrushNormal,
-        1.0,
-        PenLineCap.Round);
-
     private static readonly SolidColorBrush?[] BleedVeilAlphaFills = new SolidColorBrush?[256];
 
     private static readonly LiquidDockPalette NormalPalette = new()
@@ -87,7 +78,7 @@ internal sealed class LiquidDockVisualResources
         TitleBrush = TitleBrushNormal,
         TitleHighContrastBackdropBrush = null,
         TitleFocusBackdropBrush = TitleFocusBackdropNormal,
-        TitleFocusBorderPen = TitleFocusBorderPenNormal,
+        TitleFocusBorderPen = null,
         TitleColor = TitleColorNormal,
         RunningPillFill = RunningPillNormal,
         RunningHaloInnerFill = RunningHaloInner,
@@ -243,7 +234,7 @@ internal sealed class LiquidDockVisualResources
             safeTitle,
             resolvedCulture,
             flowDirection,
-            TitleTypeface,
+            _titleTypeface,
             safeFontSize,
             palette.TitleBrush,
             safePixelsPerDip)
@@ -307,6 +298,19 @@ internal sealed class LiquidDockVisualResources
 
         return FlowDirection.LeftToRight;
     }
+
+    /// <summary>Null restores the Dock's own title font.</summary>
+    public void SetTitleFont(string? name)
+    {
+        _titleTypeface = CreateTitleTypeface(name);
+        ClearTextCache();
+    }
+
+    private static Typeface CreateTitleTypeface(string? name) => new(
+        GameTitleFont.Resolve(name, GameTitleFont.DockDefault),
+        FontStyles.Normal,
+        FontWeights.Medium,
+        FontStretches.Normal);
 
     public void ClearTextCache()
     {

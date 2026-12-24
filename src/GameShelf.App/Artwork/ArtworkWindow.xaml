@@ -73,14 +73,24 @@
         </ControlTemplate></Setter.Value></Setter>
       </Style>
       <DataTemplate x:Key="CoverImage">
-        <Grid Width="{Binding TileWidth}" Height="{Binding TileHeight}" Background="{DynamicResource ControlAltFillColorSecondaryBrush}">
-          <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-            <TextBlock Style="{StaticResource GlyphText}" Text="&#xEB9F;" FontSize="24" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+        <Grid x:Name="Tile" Width="{Binding TileWidth}" Height="{Binding TileHeight}" Background="{DynamicResource ControlAltFillColorSecondaryBrush}">
+          <StackPanel x:Name="Placeholder" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center">
+            <TextBlock x:Name="PlaceholderGlyph" Style="{StaticResource GlyphText}" Text="&#xEB9F;" FontSize="24" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
             <TextBlock x:Name="Unavailable" Style="{StaticResource CaptionText}" Text="No preview" Margin="0,4,0,0" Visibility="Collapsed"/>
           </StackPanel>
-          <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+          <Image x:Name="Thumbnail" Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
         </Grid>
         <DataTemplate.Triggers>
+          <!-- A transparent logo would show the placeholder through it. -->
+          <DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}"><Setter TargetName="Placeholder" Property="Visibility" Value="Visible"/></DataTrigger>
+          <!-- Most logos are light and are drawn over dark artwork in the Dock. -->
+          <DataTrigger Binding="{Binding IsLogo}" Value="True">
+            <Setter TargetName="Tile" Property="Background" Value="#17191D"/>
+            <Setter TargetName="PlaceholderGlyph" Property="Foreground" Value="#BFFFFFFF"/>
+            <Setter TargetName="Unavailable" Property="Foreground" Value="#BFFFFFFF"/>
+            <Setter TargetName="Thumbnail" Property="Stretch" Value="Uniform"/>
+            <Setter TargetName="Thumbnail" Property="Margin" Value="10"/>
+          </DataTrigger>
           <DataTrigger Binding="{Binding Failed}" Value="True"><Setter TargetName="Unavailable" Property="Visibility" Value="Visible"/></DataTrigger>
         </DataTemplate.Triggers>
       </DataTemplate>
@@ -116,6 +126,8 @@
           <RadioButton x:Name="SpineTab" Style="{StaticResource Segment}" GroupName="Face" Content="Spine" Checked="Face_Changed"/>
           <RadioButton x:Name="HeroTab" Style="{StaticResource Segment}" GroupName="Face" Content="Hero" Checked="Face_Changed"
                        ToolTip="Wide image shown in the Dock instead of the cover"/>
+          <RadioButton x:Name="LogoTab" Style="{StaticResource Segment}" GroupName="Face" Content="Logo" Checked="Face_Changed"
+                       ToolTip="Logo shown in the Dock instead of the title text"/>
         </StackPanel>
       </Border>
       <Button x:Name="SettingsLink" Grid.Column="2" Style="{StaticResource SubtleIconButton}" Content="&#xE713;" Margin="8,0,0,0"

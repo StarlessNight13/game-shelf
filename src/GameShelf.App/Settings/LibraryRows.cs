@@ -33,7 +33,8 @@ internal sealed class LibraryGameRow(string id) : LibraryBindable
     public string Id { get; } = id;
     public string Title { get => _title; set { if (Set(ref _title, value)) NotifyText(); } }
     public string Source { get => _source; set { if (Set(ref _source, value)) NotifyText(); } }
-    public bool IsFound { get => _isFound; set { if (Set(ref _isFound, value)) NotifyText(); } }
+    /// <summary>The current library has the game. Rows without one are kept for their saved values but not listed.</summary>
+    public bool IsFound { get => _isFound; set => Set(ref _isFound, value); }
     public bool IsManual { get => _isManual; set => Set(ref _isManual, value); }
     public bool Visible { get => _visible; set { if (Set(ref _visible, value)) NotifyText(); } }
     /// <summary>Why the row cannot be moved right now; null when it can.</summary>
@@ -52,14 +53,13 @@ internal sealed class LibraryGameRow(string id) : LibraryBindable
     public bool CanMove => MoveBlocked is null;
     public string MoveUpToolTip => MoveBlocked ?? "Move up (Alt+Up)";
     public string MoveDownToolTip => MoveBlocked ?? "Move down (Alt+Down)";
-    public string Detail => string.Join(" · ", new[] { Source, IsFound ? null : "Not found", Visible ? null : "Hidden" }
+    public string Detail => string.Join(" · ", new[] { Source, Visible ? null : "Hidden" }
         .Where(part => !string.IsNullOrEmpty(part)));
     public string EyeGlyph => Visible ? "\uE7B3" : "\uED1A";
     public string EyeToolTip => Visible ? "Shown on the shelf. Hide (Space)" : "Hidden from the shelf. Show (Space)";
     public string EyeName => (Visible ? "Hide " : "Show ") + Title;
     public string AutomationName => Title + ", " + Detail;
-    /// <summary>The internal id is only useful when the game is gone and has no better name.</summary>
-    public string ToolTip => IsFound ? Title : Title + "\n" + Id;
+    public string ToolTip => Title;
 
     private void NotifyText()
     {
@@ -89,22 +89,6 @@ internal sealed class LibraryGameRow(string id) : LibraryBindable
 
     public static bool IsManualEntry(GameEntry game) =>
         game.Installation?.SourceId == "manual" || game.Id.StartsWith("manual:", StringComparison.Ordinal);
-
-    /// <summary>Name and source for a saved id that no current game has.</summary>
-    public static (string Title, string Source) Absent(string id)
-    {
-        if (id.StartsWith("demo-", StringComparison.Ordinal)) return ("Demo case " + id[5..], "Demo shelf");
-        var colon = id.IndexOf(':');
-        if (colon <= 0 || colon == id.Length - 1) return (id, "");
-        var source = SourceName(id[..colon]);
-        var rest = id[(colon + 1)..];
-        // Hashes say nothing to a person; a store number, code name or package name can.
-        if (id.StartsWith("xbox:", StringComparison.Ordinal)) rest = rest.Split('_', '!')[0];
-        var hashed = id.StartsWith("manual:", StringComparison.Ordinal) || rest.Length > 40
-            || (rest.Length >= 16 && rest.All(char.IsAsciiHexDigit));
-        if (hashed) return ("Unknown game", source);
-        return (rest.All(char.IsAsciiDigit) ? source + " game " + rest : rest, source);
-    }
 }
 
 /// <summary>One source in the Sources group: a name, one status line and any further messages.</summary>

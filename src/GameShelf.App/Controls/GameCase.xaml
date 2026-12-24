@@ -21,9 +21,9 @@
                     </Style.Triggers>
                   </Style>
                 </Grid.Style>
-                <TextBlock Text="{Binding Title}" Margin="22" TextWrapping="Wrap"
+                <TextBlock x:Name="CoverTitle" Text="{Binding Title}" Margin="22" TextWrapping="Wrap"
                            TextAlignment="Center" VerticalAlignment="Center"
-                           FontFamily="Segoe UI" FontSize="30" FontWeight="Bold" Foreground="#F2F0E9"/>
+                           FontFamily="{TemplateBinding controls:GameCase.TitleFontFamily}" FontWeight="Bold" Foreground="#F2F0E9"/>
                 <TextBlock Text="{Binding CoverLabel}" FontSize="10" Foreground="#BFFFFFFF"
                            HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,18"/>
               </Grid>
@@ -40,7 +40,7 @@
                 </Border.Style>
               </Border>
               <TextBlock x:Name="SpineTitle" Text="{Binding Title}" Foreground="#F2F0E9"
-                         FontFamily="Segoe UI" FontWeight="Bold" FontSize="19"
+                         FontFamily="{TemplateBinding controls:GameCase.TitleFontFamily}" FontWeight="Bold"
                          TextTrimming="CharacterEllipsis" MaxWidth="360"
                          HorizontalAlignment="Center" VerticalAlignment="Center">
                 <TextBlock.Style>

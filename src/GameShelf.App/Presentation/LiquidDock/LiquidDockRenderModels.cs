@@ -22,6 +22,9 @@ public static class LiquidDockRenderMetrics
 
     public const double TitleFontSize = 11.0;
     public const double MinimumReadableTitleFontSize = 9.0;
+    /// <summary>Largest box for a logo at 100% title size; the width grows with a wider cover.</summary>
+    public const double LogoMaximumWidth = 120.0;
+    public const double LogoMaximumHeight = 40.0;
     public const double TitleBaselineOffset = 10.0;
     public const double TitleHiddenSlideOffset = 4.0;
 
@@ -136,6 +139,9 @@ public sealed record LiquidDockItemRenderState
 
     /// <summary>True for a wide hero, which fills the slot's own shape instead of the square used for covers.</summary>
     public bool IsHero { get; init; }
+
+    /// <summary>Optional transparent image drawn in place of <see cref="Title"/>, except in High Contrast.</summary>
+    public ImageSource? Logo { get; init; }
 
     /// <summary>Left edge of this item's horizontal slot in stage space.</summary>
     public required double SlotLeft { get; init; }

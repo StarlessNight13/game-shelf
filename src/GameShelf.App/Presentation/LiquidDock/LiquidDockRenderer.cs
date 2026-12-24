@@ -58,6 +58,21 @@ public sealed class LiquidDockRenderer : FrameworkElement
     private bool _idleSheenRequested;
     private LinearGradientBrush? _idleSheenBrush;
 
+    private string? _titleFont;
+
+    private double _titleScale = 1.0;
+
+    /// <summary>Installed font for game titles (null keeps the Dock's own) and their size relative to 100%.</summary>
+    internal void SetTitleFont(string? name, double scale)
+    {
+        if (_titleFont == name && _titleScale == scale) return;
+        _titleFont = name;
+        _titleScale = scale;
+        _resources.SetTitleFont(name);
+        _labelDrawing = null;
+        InvalidateVisual();
+    }
+
     internal int TitleCacheCount => _resources.TitleCacheCount;
     internal bool IsIdleSheenAnimating => _idleSheenBrush is not null;
 
@@ -603,8 +618,10 @@ public sealed class LiquidDockRenderer : FrameworkElement
             snapshot.TitleBaselineOffset,
             LiquidDockRenderMetrics.TitleBaselineOffset * visualScale);
         var rawFontSize = LiquidDockRenderMetrics.TitleFontSize * visualScale;
-        var fontSize = Math.Max(LiquidDockRenderMetrics.MinimumReadableTitleFontSize, rawFontSize);
-        var isClampedFont = fontSize > rawFontSize + 1e-6;
+        var baseFontSize = Math.Max(LiquidDockRenderMetrics.MinimumReadableTitleFontSize, rawFontSize);
+        var fontSize = baseFontSize * _titleScale;
+        // Text larger than the Dock's own proportions needs its descenders kept clear of the running pill.
+        var isClampedFont = Math.Max(baseFontSize, fontSize) > rawFontSize + 1e-6;
         var fontLayoutScale = fontSize / LiquidDockRenderMetrics.TitleFontSize;
         var useNarrowReadabilityBacking = visualScale < 0.70;
         var runningPillTopOffset = SanitizeNonNegative(
@@ -624,6 +641,25 @@ public sealed class LiquidDockRenderer : FrameworkElement
 
             var edgeMargin = Math.Min(4.0, stageW * 0.02);
             var usableStageW = Math.Max(16.0, stageW - edgeMargin * 2.0);
+            var slideOffset = reducedMotion
+                ? 0.0
+                : (1.0 - visibility) * LiquidDockRenderMetrics.TitleHiddenSlideOffset * visualScale;
+
+            if (item.Logo is { } logo && !palette.HighContrast)
+            {
+                var bottomOffset = Math.Max(baselineOffset, pillTopFromBottom + 3.0 * visualScale);
+                var logoRect = ComputeLogoRect(logo, item.CenterX, itemBottomY - bottomOffset + slideOffset,
+                    item.SlotWidth, stageW, edgeMargin, visualScale, _titleScale);
+                if (!logoRect.IsEmpty)
+                {
+                    // Logos are drawn well below their own size, where the default scaling looks jagged.
+                    var drawing = new DrawingGroup { Opacity = visibility, Children = { new ImageDrawing(logo, logoRect) } };
+                    RenderOptions.SetBitmapScalingMode(drawing, BitmapScalingMode.HighQuality);
+                    dc.DrawDrawing(drawing);
+                    continue;
+                }
+            }
+
             var maxWidth = Math.Clamp(
                 Math.Max(item.SlotWidth + 48.0 * visualScale, 140.0 * fontLayoutScale),
                 Math.Max(16.0, 48.0 * fontLayoutScale),
@@ -637,11 +673,8 @@ public sealed class LiquidDockRenderer : FrameworkElement
                 fontSize: fontSize);
             var layoutWidth = formatted.MaxTextWidth > 0.0 ? formatted.MaxTextWidth : maxWidth;
 
-            var slideOffset = reducedMotion
-                ? 0.0
-                : (1.0 - visibility) * LiquidDockRenderMetrics.TitleHiddenSlideOffset * visualScale;
-
-            var hasFocusChip = item.IsFocused;
+            // The enlarged cover and its title already mark the focused game; only High Contrast outlines it.
+            var hasFocusChip = item.IsFocused && palette.TitleFocusBorderPen is not null;
             var hasHcBackdrop = !hasFocusChip && palette.TitleHighContrastBackdropBrush is not null;
             var hasNarrowBacking = !hasFocusChip && !hasHcBackdrop && useNarrowReadabilityBacking;
             var padX = (hasFocusChip || hasHcBackdrop || hasNarrowBacking) ? 5.0 * fontLayoutScale : 0.0;
@@ -689,9 +722,9 @@ public sealed class LiquidDockRenderer : FrameworkElement
                     var bgLeft = Math.Max(edgeMargin, textCenterX - textHalfW - padX);
                     var bgRight = Math.Min(stageW - edgeMargin, textCenterX + textHalfW + padX);
                     var bgRect = new Rect(bgLeft, bgTop, Math.Max(1.0, bgRight - bgLeft), bgBottom - bgTop);
-                    if (hasFocusChip)
+                    if (hasFocusChip && palette.TitleFocusBorderPen is { } focusBorder)
                     {
-                        var focusPen = _resources.GetScaledPen(palette.TitleFocusBorderPen, fontLayoutScale);
+                        var focusPen = _resources.GetScaledPen(focusBorder, fontLayoutScale);
                         dc.DrawRoundedRectangle(palette.TitleFocusBackdropBrush, focusPen, bgRect, radius, radius);
                     }
                     else if (hasHcBackdrop)
@@ -710,6 +743,23 @@ public sealed class LiquidDockRenderer : FrameworkElement
             if (pushOpacity)
                 dc.Pop();
         }
+    }
+
+    /// <summary>The whole logo at its own shape, standing on <paramref name="bottomY"/> and kept inside the stage.</summary>
+    internal static Rect ComputeLogoRect(ImageSource logo, double centerX, double bottomY, double slotWidth, double stageWidth,
+        double edgeMargin, double visualScale, double titleScale)
+    {
+        if (!(logo.Width > 0.0) || !(logo.Height > 0.0) || !(bottomY > 0.0)) return Rect.Empty;
+        var usableWidth = Math.Max(16.0, stageWidth - edgeMargin * 2.0);
+        var baseWidth = LiquidDockRenderMetrics.LogoMaximumWidth * visualScale;
+        // A larger title size grows the logo only up to its own cover, so it never runs onto the neighbouring game.
+        var maximumWidth = Math.Min(usableWidth,
+            Math.Min(Math.Max(slotWidth * 0.8, baseWidth) * titleScale, Math.Max(slotWidth * 0.92, baseWidth)));
+        var maximumHeight = Math.Min(bottomY, LiquidDockRenderMetrics.LogoMaximumHeight * visualScale * titleScale);
+        var scale = Math.Min(maximumWidth / logo.Width, maximumHeight / logo.Height);
+        var (width, height) = (logo.Width * scale, logo.Height * scale);
+        var left = Math.Clamp(centerX - width * 0.5, edgeMargin, Math.Max(edgeMargin, stageWidth - edgeMargin - width));
+        return new Rect(left, bottomY - height, width, height);
     }
 
     private static void DrawRunningPillsLayer(

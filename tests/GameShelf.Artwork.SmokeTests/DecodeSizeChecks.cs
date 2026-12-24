@@ -110,6 +110,29 @@ internal static partial class Program
         Check((await cache.LoadAsync("separate", shelf)).Spine!.Image.PixelHeight == 856, "Spine zoom was ignored.");
     }
 
+    private static async Task CheckLogoCacheAsync(string root)
+    {
+        var cache = new ArtworkCache(root);
+        var dock = new ArtworkDecodeTarget(256, 256);
+        var bytes = CreateImage(1280, 400, 3);
+        await cache.SaveAsync("logo", ArtworkFace.Cover, CreateImage(600, 900, 3), ArtworkFit.CenterCrop);
+        await cache.SaveAsync("logo", ArtworkFace.Hero, bytes, ArtworkFit.CenterCrop);
+        await cache.SaveAsync("logo", ArtworkFace.Logo, bytes, ArtworkFit.Fit,
+            new ArtworkCandidate(5, new Uri("https://cdn2.steamgriddb.com/logo/fixture.png"), 1280, 400, "Fixture author"));
+        var drawn = await new ArtworkCache(root).LoadAsync("logo", dock);
+        Check(drawn is { HasError: false, Cover: not null, Spine: not null, Logo.Selection.GridId: 5, Logo.Image.PixelWidth: 640, Logo.Image.PixelHeight: 200 }
+            && drawn.Hero!.Image.PixelHeight == 256, "A logo must decode whole, apart from a hero with the same image.");
+        Check((await cache.LoadAsync("logo", ArtworkDecodeSizing.Shelf(1, 1))) is { Logo: null, HasError: false, Cover: not null }, "Shelf loaded a logo.");
+        await cache.SaveAsync("logo", ArtworkFace.Cover, CreateImage(600, 900, 4), ArtworkFit.CenterCrop); // Cleans up unreferenced blobs.
+        await cache.ResetAsync("logo", ArtworkFace.Hero);
+        Check((await cache.LoadAsync("logo", dock)) is { Logo: not null, Hero: null, HasError: false }, "Changing another face dropped the logo.");
+        await cache.ResetAsync("logo", ArtworkFace.Logo);
+        Check((await cache.LoadAsync("logo", dock)) is { Logo: null, Cover: not null, HasError: false }, "Logo reset failed.");
+        await cache.SaveAsync("damaged", ArtworkFace.Logo, bytes, ArtworkFit.Fit);
+        File.WriteAllBytes(Directory.GetFiles(root, "*.image", SearchOption.AllDirectories).MaxBy(File.GetLastWriteTimeUtc)!, [1]);
+        Check((await cache.LoadAsync("damaged", dock)).HasError && (await cache.InspectAsync("damaged")).HasError, "A damaged logo was not reported.");
+    }
+
     private static async Task CheckHeroCacheAsync(string root)
     {
         var cache = new ArtworkCache(root);

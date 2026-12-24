@@ -43,6 +43,7 @@ internal static partial class Program
                 CheckDecodeSizing();
                 await CheckSizedCacheAsync(Path.Combine(root, "sized"));
                 await CheckHeroCacheAsync(Path.Combine(root, "hero-cache"));
+                await CheckLogoCacheAsync(Path.Combine(root, "logo-cache"));
                 await CheckBlobVerificationAsync(Path.Combine(root, "verified"));
                 await CheckSizedRefreshAsync();
                 await CheckCredentialsAsync();
@@ -98,6 +99,13 @@ internal static partial class Program
             return Task.FromResult(Json("{\"success\":true,\"data\":[{\"id\":1,\"width\":600,\"height\":900,\"url\":\"https://cdn2.steamgriddb.com/hero/portrait.png\"},{\"id\":2,\"width\":1920,\"height\":620,\"url\":\"https://cdn2.steamgriddb.com/hero/wide.png\"},{\"id\":3,\"width\":1920,\"height\":620,\"url\":\"https://example.org/untrusted.png\"}]}"));
         };
         Check((await client.GetHeroesAsync(12)).Single().Id == 2, "Unsafe/portrait heroes must be omitted.");
+        handler.Respond = (request, _) =>
+        {
+            Check(request.RequestUri!.AbsolutePath.EndsWith("/logos/game/12", StringComparison.Ordinal) && request.RequestUri.Query.Contains("mimes=image/png&types=static")
+                && request.RequestUri.Query.Contains("nsfw=false"), "Logo endpoint/filter is wrong.");
+            return Task.FromResult(Json("{\"success\":true,\"data\":[{\"id\":1,\"width\":300,\"height\":400,\"url\":\"https://cdn2.steamgriddb.com/logo/tall.png\"},{\"id\":2,\"width\":1280,\"height\":400,\"url\":\"https://cdn2.steamgriddb.com/logo/wide.png\"},{\"id\":3,\"width\":1280,\"height\":400,\"mime\":\"image/webp\",\"url\":\"https://cdn2.steamgriddb.com/logo/other.webp\"},{\"id\":4,\"width\":1280,\"height\":400,\"url\":\"https://example.org/untrusted.png\"}]}"));
+        };
+        Check((await client.GetLogosAsync(12)).Select(logo => logo.Id).SequenceEqual([1, 2]), "Logos of any shape must be listed, without unsafe ones.");
         const string cover = "\"width\":600,\"height\":900,\"url\":\"https://cdn2.steamgriddb.com/grid/fixture.png\"";
         handler.Respond = (_, _) => Task.FromResult(Json("{\"success\":true,\"data\":[{\"id\":1," + cover + ",\"thumb\":\"https://cdn2.steamgriddb.com/thumb/fixture.jpg\"},"
             + "{\"id\":2," + cover + ",\"thumb\":\"https://example.org/thumb.jpg\"},{\"id\":3," + cover + "},{\"id\":4," + cover + ",\"thumb\":17},{\"id\":5," + cover + ",\"thumb\":\"not an address\"}]}"));
@@ -600,6 +608,17 @@ internal static partial class Program
         Check(key.Password.Length == 0 && Part<FrameworkElement>("KeyEditor").Visibility == Visibility.Collapsed && keys.Read() == TestKey,
             "Cancel kept typed key text or changed the stored key.");
 
+        // Hidden games are left out of the rows and every count, and return when shown again.
+        view.SetHiddenGames(["b", "z1"]);
+        Check(Ids().SequenceEqual(new[] { "a", "u", "z2" }) && summary.Text == "3 queued"
+            && Part<ComboBox>("ArtworkFilter").Items[0]!.ToString() == "All (3)" && queue.Counts.Total == 5,
+            "Hidden games appeared on the artwork page: " + summary.Text);
+        view.SetHiddenGames(games.Select(game => game.Id));
+        Check(list.Items.Count == 0 && Part<FrameworkElement>("ArtworkEmpty").Visibility == Visibility.Visible
+            && summary.Text.Length == 0 && Part<Button>("CancelArtwork").Visibility == Visibility.Collapsed, "An all-hidden library still showed artwork work.");
+        view.SetHiddenGames([]);
+        Check(Ids().Length == 5 && summary.Text == "5 queued", "Games shown again did not return to the artwork page.");
+
         // Pause reasons.
         queue.SetEnabled(true); queue.SetSuspended(false); queue.SetPreviewPaused(true); await SettleAsync();
         Check(pause.Text.Contains("after you close it") && summary.Text == "5 queued"
@@ -755,6 +774,24 @@ internal static partial class Program
         Check(largeList.Items.Count == 1000 && Descendants<ListBoxItem>(largeList).Count() is > 0 and < 30, "Large list is not virtualized.");
         largeView.Detach();
 
+        // The dialog passes the draft's visibility on: saved choices when it opens, then unsaved changes.
+        queue.SetLibrary(games);
+        var hiddenSession = new GameShelf.App.Settings.SettingsSession(new GameShelf.Core.Settings.JsonSettingsStore(Path.Combine(root, "page-hidden.json")), new FixtureStartup());
+        await hiddenSession.LoadAsync();
+        await hiddenSession.SaveAsync(hiddenSession.Current with { HiddenGames = ["b"] }, updateStartup: false);
+        var dialog = new GameShelf.App.Settings.SettingsWindow(hiddenSession, games, [], () => Task.CompletedTask, connection, queue, artworkPage: true);
+        string[] Listed() => ((ListBox)ArtworkControl(dialog, "ArtworkResults")).Items.Cast<GameShelf.App.Settings.ArtworkRow>().Select(row => row.GameId).Order().ToArray();
+        Check(Listed().SequenceEqual(new[] { "a", "u", "z1", "z2" }), "A saved hidden game is listed under Artwork: " + string.Join(",", Listed()));
+        var libraryRows = ((GameShelf.App.Settings.LibrarySettingsView)dialog.FindName("LibraryView")).Rows;
+        libraryRows.Single(row => row.Id == "a").Visible = false;
+        libraryRows.Single(row => row.Id == "b").Visible = true;
+        await SettleAsync();
+        Check(Listed().SequenceEqual(new[] { "b", "u", "z1", "z2" }), "Artwork did not follow an unsaved visibility change: " + string.Join(",", Listed()));
+        var dialogClosed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        dialog.Closed += (_, _) => dialogClosed.TrySetResult();
+        dialog.Close();
+        await dialogClosed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
         // Thumbnail memory is bounded, and a late result never lands on a recycled row.
         var pending = new Dictionary<string, TaskCompletionSource<BitmapSource?>>();
         var thumbnails = new GameShelf.App.Settings.ArtworkThumbnails((id, _) => (pending[id] = new()).Task, 2);
@@ -814,6 +851,8 @@ internal static partial class Program
             requests.Add(path);
             if (request.RequestUri.Host == ImageUrl.Host)
                 return path == "/hero/wide.png" ? Task.FromResult(Image(wide)) : path == "/grid/fixture.png" && gate is { } held ? Held(held, token) : Task.FromResult(Image(full));
+            if (path.Contains("/logos/"))
+                return Task.FromResult(Json("{\"success\":true,\"data\":[{\"id\":8,\"width\":1920,\"height\":620,\"author\":{\"name\":\"Owned fixture\"},\"url\":\"https://cdn2.steamgriddb.com/hero/wide.png\"}]}"));
             if (path.Contains("/heroes/"))
                 return Task.FromResult(Json("{\"success\":true,\"data\":[{\"id\":7,\"width\":1920,\"height\":620,\"author\":{\"name\":\"Owned fixture\"},\"url\":\"https://cdn2.steamgriddb.com/hero/wide.png\"}]}"));
             if (path.Contains("autocomplete"))
@@ -861,7 +900,7 @@ internal static partial class Program
             Layout(width, height);
             var content = (FrameworkElement)window.Content;
             var area = new Rect(-1, -1, content.ActualWidth + 2, content.ActualHeight + 2);
-            foreach (var name in new[] { "GamePicker", "SpineTab", "HeroTab", "SearchButton", "FillChoice", "FitChoice", "SaveButton", "ImportButton", "MoreButton", "CloseButton", "Status" })
+            foreach (var name in new[] { "GamePicker", "SpineTab", "HeroTab", "LogoTab", "SearchButton", "FillChoice", "FitChoice", "SaveButton", "ImportButton", "MoreButton", "CloseButton", "Status" })
             {
                 var control = Named<FrameworkElement>(name);
                 var bounds = control.TransformToAncestor(content).TransformBounds(new Rect(control.RenderSize));
@@ -1051,6 +1090,27 @@ internal static partial class Program
                 "Refreshing a hero wrote another face.");
             Click(window, "ResetButton"); await ReadyAsync(window);
             Check((await cache.LoadAsync(game.Id)).Hero is null, "Hero reset failed.");
+
+            // The Logo tab does the same for logos.
+            Named<RadioButton>("LogoTab").IsChecked = true; await ReadyAsync(window);
+            Check(covers.Items.Count == 1 && requests.Any(path => path.EndsWith("/logos/game/12", StringComparison.Ordinal))
+                && Named<TextBlock>("MatchCaption").Text == "Logos for", "The Logo tab did not list logos for the chosen match.");
+            CheckUnclipped(760, 560); CheckUnclipped(980, 700);
+            covers.SelectedIndex = 0; await ReadyAsync(window);
+            Check(save.IsEnabled && (string)save.Content == "Save logo" && !Named<RadioButton>("FillChoice").IsEnabled
+                && preview.Stretch == Stretch.Uniform, "Logo preview state is wrong.");
+            Click(window, "SaveButton"); await ReadyAsync(window);
+            Check((await cache.LoadAsync(game.Id)) is { Hero: null, Logo.Selection: { GridId: 8, GameId: 12, Fit: ArtworkFit.Fit } } withLogo
+                && withLogo.Cover?.Selection == beforeHero.Cover?.Selection && !save.IsEnabled
+                && Named<TextBlock>("BadgeText").Text == "Used in the Dock", "Saving a logo failed or changed another face.");
+            Click(window, "RefreshArtwork"); await ReadyAsync(window);
+            Check((await cache.LoadAsync(game.Id)) is { Hero: null, Logo.Selection.GridId: 8 }, "Refreshing a logo wrote another face.");
+            Click(window, "ResetButton"); await ReadyAsync(window);
+            Check((await cache.LoadAsync(game.Id)).Logo is null, "Logo reset failed.");
+            window.SetTitleFont(null, 150);
+            Named<RadioButton>("CoverTab").IsChecked = true; await ReadyAsync(window);
+            Check(Named<TextBlock>("PlaceholderTitle").FontSize == 45, "The editor preview lost the chosen title size.");
+            window.SetTitleFont(null, 100);
             changes = changesBeforeHero;
             Named<RadioButton>("CoverTab").IsChecked = true; await ReadyAsync(window);
             Check(covers.Items.Count == 2 && Named<TextBlock>("MatchCaption").Text == "Covers for", "Returning to Cover left heroes listed.");

@@ -53,6 +53,22 @@ public partial class GameCase : Button
         nameof(LaunchState), typeof(CaseLaunchState), typeof(GameCase),
         new PropertyMetadata(CaseLaunchState.None, (sender, _) => ((GameCase)sender).UpdateLaunchVisual()));
 
+    /// <summary>Set on the owning view; every case below it inherits the value for its titles only.</summary>
+    public static readonly DependencyProperty TitleFontFamilyProperty = DependencyProperty.RegisterAttached(
+        "TitleFontFamily", typeof(FontFamily), typeof(GameCase),
+        new FrameworkPropertyMetadata(GameTitleFont.Resolve(null, GameTitleFont.ShelfDefault), FrameworkPropertyMetadataOptions.Inherits));
+    public static FontFamily GetTitleFontFamily(DependencyObject element) => (FontFamily)element.GetValue(TitleFontFamilyProperty);
+    public static void SetTitleFontFamily(DependencyObject element, FontFamily value) => element.SetValue(TitleFontFamilyProperty, value);
+
+    /// <summary>Title size relative to 100%; set and inherited like the title font.</summary>
+    public static readonly DependencyProperty TitleScaleProperty = DependencyProperty.RegisterAttached(
+        "TitleScale", typeof(double), typeof(GameCase),
+        new FrameworkPropertyMetadata(1.0, FrameworkPropertyMetadataOptions.Inherits,
+            (sender, _) => (sender as GameCase)?.UpdateTitleSize()));
+    public static double GetTitleScale(DependencyObject element) => (double)element.GetValue(TitleScaleProperty);
+    public static void SetTitleScale(DependencyObject element, double value) => element.SetValue(TitleScaleProperty, value);
+
+    private TextBlock? _coverTitle, _spineTitle;
     private FrameworkElement? _coverFace;
     private FrameworkElement? _spineFace;
     private ContentPresenter? _itemContainer;
@@ -125,6 +141,9 @@ public partial class GameCase : Button
         base.OnApplyTemplate();
         _coverFace = GetTemplateChild("CoverFace") as FrameworkElement;
         _spineFace = GetTemplateChild("SpineFace") as FrameworkElement;
+        _coverTitle = GetTemplateChild("CoverTitle") as TextBlock;
+        _spineTitle = GetTemplateChild("SpineTitle") as TextBlock;
+        UpdateTitleSize();
         StopLaunchAnimation();
         _launchRing = GetTemplateChild("LaunchRing") as Border;
         _launchPanel = GetTemplateChild("LaunchPanel") as Border;
@@ -151,6 +170,13 @@ public partial class GameCase : Button
         _itemContainer = VisualTreeHelper.GetParent(this) as ContentPresenter;
         if (_itemContainer is not null && Panel.GetZIndex(_itemContainer) != _appliedLayer)
             Panel.SetZIndex(_itemContainer, _appliedLayer);
+    }
+
+    private void UpdateTitleSize()
+    {
+        var scale = GetTitleScale(this);
+        if (_coverTitle is not null) _coverTitle.FontSize = GameTitleFont.ShelfCoverSize * scale;
+        if (_spineTitle is not null) _spineTitle.FontSize = GameTitleFont.ShelfSpineSize * scale;
     }
 
     private void StopLaunchAnimation()

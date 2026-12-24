@@ -149,6 +149,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         Shelf.ApplyAmbientLightingSettings(Preferences);
+        Shelf.SetTitleFont(Preferences.TitleFontFamily, Preferences.TitleSizePercent);
         _layoutMode = EffectiveLayout(Preferences.Layout, out var unsupportedLayout);
         _dockHorizontalPosition = Preferences.DockHorizontalPosition;
         if (unsupportedLayout) _settingsStatus = "Saved layout is planned and currently unavailable; showing Shelf.";
@@ -318,7 +319,7 @@ public partial class MainWindow : Window
             _previewDock.IsHitTestVisible = !desktop && !waitingForDesktop && !_host.IsSuspended;
             _previewDock.SetSuspended(desktop || waitingForDesktop || _host.IsSuspended);
         }
-        ApplyAmbientLightingToViews();
+        ApplySharedAppearanceToViews();
         Title = desktop ? "Game Shelf - Desktop controls" : "Game Shelf - Preview";
         _automaticArtwork.SetSuspended(_host.IsSuspended || _host.IsAttaching || _initializing);
         _artworkRefresh.SetSuspended(_host.IsSuspended);
@@ -395,18 +396,29 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Fans the current previewed or saved Dynamic Ambient Lighting settings out to every live
-    /// Shelf/Dock view. Appearance-only: callers do not rebuild views for a lighting change.
+    /// Fans the current previewed or saved title font and Dynamic Ambient Lighting settings out to
+    /// every live Shelf/Dock view. Appearance-only: callers do not rebuild views for these changes.
     /// </summary>
-    private void ApplyAmbientLightingToViews()
+    private void ApplySharedAppearanceToViews()
     {
         var settings = Preferences;
         Shelf.ApplyAmbientLightingSettings(settings);
-        _previewDock?.ApplyAmbientLightingSettings(settings);
+        Shelf.SetTitleFont(settings.TitleFontFamily, settings.TitleSizePercent);
+        if (_previewDock is not null)
+        {
+            _previewDock.ApplyAmbientLightingSettings(settings);
+            _previewDock.SetTitleFont(settings.TitleFontFamily, settings.TitleSizePercent);
+        }
         if (_desktopShelf?.TryGetTarget(out var desktopShelf) == true)
+        {
             desktopShelf.ApplyAmbientLightingSettings(settings);
+            desktopShelf.SetTitleFont(settings.TitleFontFamily, settings.TitleSizePercent);
+        }
         if (_desktopDock?.TryGetTarget(out var desktopDock) == true)
+        {
             desktopDock.ApplyAmbientLightingSettings(settings);
+            desktopDock.SetTitleFont(settings.TitleFontFamily, settings.TitleSizePercent);
+        }
     }
 
     private async Task ChangeModeAsync(DesktopHostMode mode)
@@ -669,7 +681,7 @@ public partial class MainWindow : Window
             _host = CreateDesktopHost((Application.Current as App)?.SampleArtworkDirectory);
             _host.StateChanged += Host_StateChanged;
         }
-        ApplyAmbientLightingToViews();
+        ApplySharedAppearanceToViews();
 
         var placementChanged = false;
         if (_host is WindowsDesktopHost host)
@@ -1094,6 +1106,7 @@ public partial class MainWindow : Window
         if (allGames.Length == 0 || _artworkWindow is not null || _metadataWindow is not null) return;
         CloseShelfFilterPanel();
         _artworkWindow = new ArtworkWindow(allGames, _artworkCache, _artworkConnection, gameId, face) { Owner = (Window?)_settingsWindow ?? this };
+        _artworkWindow.SetTitleFont(Preferences.TitleFontFamily, Preferences.TitleSizePercent);
         _artworkWindow.ArtworkChanged += Artwork_Changed;
         var settingsRequested = false;
         _artworkWindow.SettingsRequested += (_, _) => { settingsRequested = true; _artworkWindow.Close(); };
@@ -1385,6 +1398,7 @@ public partial class MainWindow : Window
         };
         ConfigureDockView(view);
         view.ApplyAmbientLightingSettings(Preferences);
+        view.SetTitleFont(Preferences.TitleFontFamily, Preferences.TitleSizePercent);
         view.SetRunningGames(_runningService?.RunningIds);
         AttachAuroraPresenter(view);
         view.PreferredSizeChanged += (_, _) =>
@@ -1450,6 +1464,7 @@ public partial class MainWindow : Window
                 };
                 ConfigureDockView(view);
                 view.ApplyAmbientLightingSettings(Preferences);
+                view.SetTitleFont(Preferences.TitleFontFamily, Preferences.TitleSizePercent);
                 view.SetRunningGames(_runningService?.RunningIds);
                 AttachAuroraPresenter(view);
                 if (_desktopDock?.TryGetTarget(out var previousDock) == true && !ReferenceEquals(previousDock, view))
@@ -1465,6 +1480,7 @@ public partial class MainWindow : Window
         {
             var view = new ShelfView { CanReorderGames = !Preferences.UsageSortingEnabled, CanEditGames = _settings?.Loaded.CanSave == true, ItemScale = Preferences.ShelfItemScale };
             view.ApplyAmbientLightingSettings(Preferences);
+            view.SetTitleFont(Preferences.TitleFontFamily, Preferences.TitleSizePercent);
             view.ClearFiltersRequested += (_, _) => ClearShelfFilters();
             view.LaunchFeedbackEnded += (_, _) => QueueUsageReprojection();
             view.ActionsClosed += (_, _) => QueueUsageReprojection();

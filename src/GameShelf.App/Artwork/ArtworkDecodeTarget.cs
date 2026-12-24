@@ -11,6 +11,9 @@ public readonly record struct ArtworkDecodeTarget
     public const int MaximumHeight = 930;
     /// <summary>Width cap for hero images, which are about three times as wide as tall.</summary>
     public const int HeroMaximumWidth = 1920;
+    /// <summary>Box a logo is decoded to fit; larger than Dock draws one at the largest size and common DPI scales.</summary>
+    public const int LogoMaximumWidth = 640;
+    public const int LogoMaximumHeight = 320;
     private readonly bool _reduced;
     private readonly int _coverWidth, _coverHeight, _spineWidth, _spineHeight;
 
@@ -34,7 +37,7 @@ public readonly record struct ArtworkDecodeTarget
     public static ArtworkDecodeTarget Full => default;
     /// <summary>Cover and spine at full size, without the hero that Shelf never draws.</summary>
     public static ArtworkDecodeTarget ShelfFull => new(MaximumWidth, MaximumHeight, MaximumWidth, MaximumHeight);
-    /// <summary>True when hero images are loaded: for Dock targets and the full decode.</summary>
+    /// <summary>True when hero and logo images are loaded: for Dock targets and the full decode.</summary>
     public bool IncludesHero => !_reduced || _spineWidth == 0;
     public int CoverWidth => _reduced ? _coverWidth : MaximumWidth;
     public int CoverHeight => _reduced ? _coverHeight : MaximumHeight;

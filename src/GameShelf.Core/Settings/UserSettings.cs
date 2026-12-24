@@ -67,6 +67,9 @@ public sealed record UserSettings
     public const string DefaultDockAuroraCustomColor1 = "#FF4D6D";
     public const string DefaultDockAuroraCustomColor2 = "#4D8BFF";
     public const string DefaultDockAuroraCustomColor3 = "#45E0B0";
+    public const double MinimumTitleSizePercent = 75;
+    public const double MaximumTitleSizePercent = 200;
+    public const double DefaultTitleSizePercent = 100;
     public const int MaximumBoardImagePathLength = 1024;
     public int Version { get; init; } = 1;
     public bool InstalledLibrary { get; init; }
@@ -170,6 +173,10 @@ public sealed record UserSettings
 
     /// <summary>Retired Dock visibility animation numeric values kept only for safe migration on load.</summary>
     public static bool IsRetiredDockVisibilityAnimation(int rawValue) => rawValue is 4 or 7 or 9 or 10 or 11;
+    /// <summary>Installed font for game titles in both layouts; null keeps each layout's own font.</summary>
+    public string? TitleFontFamily { get; init; }
+    /// <summary>Game title size in both layouts, as percent of each layout's own size.</summary>
+    public double TitleSizePercent { get; init; } = DefaultTitleSizePercent;
     public bool LaunchAtLogon { get; init; }
     public bool UsageSortingEnabled { get; init; } = true;
     public UsageSortDirection UsageSortDirection { get; init; } = UsageSortDirection.CenterOut;
@@ -214,6 +221,8 @@ public sealed record UserSettings
             || !double.IsFinite(DynamicAmbientLightingIntensityPercent) || DynamicAmbientLightingIntensityPercent is < MinimumDynamicAmbientLightingIntensityPercent or > MaximumDynamicAmbientLightingIntensityPercent
             || !double.IsFinite(DynamicAmbientLightingRadiusDip) || DynamicAmbientLightingRadiusDip is < MinimumDynamicAmbientLightingRadiusDip or > MaximumDynamicAmbientLightingRadiusDip
             || !double.IsFinite(DynamicAmbientLightingTransitionSpeedPercent) || DynamicAmbientLightingTransitionSpeedPercent is < MinimumDynamicAmbientLightingTransitionSpeedPercent or > MaximumDynamicAmbientLightingTransitionSpeedPercent
+            || (TitleFontFamily is not null && !IsFontFamilyName(TitleFontFamily))
+            || !double.IsFinite(TitleSizePercent) || TitleSizePercent is < MinimumTitleSizePercent or > MaximumTitleSizePercent
             || MonitorDevice is { Length: > 128 } || MonitorDevice?.Any(char.IsControl) == true)
             throw new InvalidDataException("Unsupported settings values.");
         if (!Enum.IsDefined(DockBackground) || !IsHexColor(DockBackgroundCustomColor) || !IsHexColor(DockBackgroundCustomTintColor)
@@ -256,6 +265,10 @@ public sealed record UserSettings
         BoardWidgets?.Validate();
         if (BoardWidgets is null) throw new InvalidDataException("Invalid board widget preferences.");
     }
+
+    /// <summary>A plain family name; path and URI characters could make WPF load a font from elsewhere.</summary>
+    public static bool IsFontFamilyName(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 128
+        && !value.Any(char.IsControl) && value.AsSpan().IndexOfAny("/\\:#") < 0;
 
     /// <summary>#RRGGBB or #AARRGGBB.</summary>
     public static bool IsHexColor(string? value) => value is { Length: 7 or 9 } && value[0] == '#'

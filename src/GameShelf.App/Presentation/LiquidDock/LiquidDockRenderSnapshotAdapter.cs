@@ -103,7 +103,8 @@ public readonly record struct LiquidDockRenderItem(
     string Id,
     string Title,
     ImageSource? Artwork,
-    bool IsHero = false);
+    bool IsHero = false,
+    ImageSource? Logo = null);
 
 /// <summary>
 /// Adapter options shared by the live Dock surface and the Settings illustration.
@@ -188,6 +189,7 @@ public static class LiquidDockRenderSnapshotAdapter
                 Title = meta.Title ?? string.Empty,
                 Artwork = meta.Artwork,
                 IsHero = meta.IsHero,
+                Logo = meta.Logo,
                 SlotLeft = item.Bounds.Left + offsetX,
                 SlotRight = item.Bounds.Right + offsetX,
                 CenterX = item.CenterX + offsetX,

@@ -5,17 +5,17 @@ using GameShelf.Core.Artwork;
 namespace GameShelf.App.Artwork;
 
 /// <summary>One cover tile. The thumbnail is only for browsing; saving always downloads the full image.</summary>
-internal sealed class CoverItem(ArtworkCandidate candidate) : INotifyPropertyChanged
+internal sealed class CoverItem(ArtworkCandidate candidate, ArtworkFace face = ArtworkFace.Cover) : INotifyPropertyChanged
 {
     private BitmapSource? _thumbnail;
     private bool _failed;
     public event PropertyChangedEventHandler? PropertyChanged;
     public ArtworkCandidate Candidate { get; } = candidate;
-    public string Label => $"{(IsWide ? "Hero" : "Cover")} by {Candidate.Author}, {Candidate.Width} × {Candidate.Height}";
-    private bool IsWide => Candidate.Width > Candidate.Height;
-    public double TileWidth => IsWide ? 280 : 100;
-    public double TileHeight => IsWide ? 92 : 150;
-    public (int Width, int Height) DecodeSize => IsWide ? (560, 360) : (240, 360);
+    public string Label => $"{face} by {Candidate.Author}, {Candidate.Width} × {Candidate.Height}";
+    public bool IsLogo => face == ArtworkFace.Logo;
+    public double TileWidth => face switch { ArtworkFace.Hero => 280, ArtworkFace.Logo => 180, _ => 100 };
+    public double TileHeight => face switch { ArtworkFace.Hero => 92, ArtworkFace.Logo => 100, _ => 150 };
+    public (int Width, int Height) DecodeSize => face switch { ArtworkFace.Hero => (560, 360), ArtworkFace.Logo => (320, 160), _ => (240, 360) };
     public bool Requested { get; set; }
     public BitmapSource? Thumbnail { get => _thumbnail; set { _thumbnail = value; PropertyChanged?.Invoke(this, new(nameof(Thumbnail))); } }
     public bool Failed { get => _failed; set { _failed = value; PropertyChanged?.Invoke(this, new(nameof(Failed))); } }

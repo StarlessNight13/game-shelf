@@ -670,7 +670,7 @@ public sealed partial class DockView
             var game = _games[_windowStart + i];
             var presentation = EnsurePresentation(game);
             _windowItems[i] = new LiquidDockRenderItem(game.Id, game.Title, presentation.DockArtwork,
-                IsHero: presentation.Hero is not null);
+                IsHero: presentation.Hero is not null, Logo: presentation.Logo);
         }
         _windowItemsStart = _windowStart;
         _windowItemsCount = _windowCount;

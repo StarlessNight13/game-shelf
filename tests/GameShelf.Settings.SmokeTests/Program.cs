@@ -1912,6 +1912,17 @@ internal static class Program
                 && animationDraft.DockAnchorMode == DockAnchorMode.Floating
                 && session.Current == saved && runtimePreviews == 0,
                 "Animation preview must forward the unsaved draft to the live Dock without saving or applying preferences.");
+            var titleFont = (GameShelf.App.Controls.AnimationSelectorComboBox)editor.FindName("TitleFontSelector");
+            var fonts = titleFont.Items.OfType<GameTitleFontChoice>().ToArray();
+            Check(titleFont.SelectedIndex == 0 && fonts[0].Name is null && fonts.Length > 1,
+                "The title font selector must start on Default and list installed fonts.");
+            titleFont.SelectedItem = fonts.Single(font => font.Name == "Courier New");
+            var titleSize = (Slider)editor.FindName("TitleSizeSlider");
+            titleSize.Value = 150;
+            ((Button)editor.FindName("ResetTitleFontOptions")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(titleFont.SelectedIndex == 0 && titleSize.Value == 100, "Resetting game titles must restore the default font and size.");
+            titleSize.Value = 150;
+            titleFont.SelectedItem = fonts.Single(font => font.Name == "Courier New");
             var preview = (Button)editor.FindName("Apply");
             Check(Equals(preview.Content, "Preview"), "The runtime preview action must be labeled Preview.");
             preview.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -1919,6 +1930,7 @@ internal static class Program
                 && session.Current.DockAnchorMode == DockAnchorMode.Floating
                 && session.Current.DockLaunchAnimation == DockLaunchAnimationKind.Ripple
                 && session.Current.DockIdleAnimation == DockIdleAnimationKind.Liquid
+                && session.Current is { TitleFontFamily: "Courier New", TitleSizePercent: 150 }
                 && session.Current.DockStyle == saved.DockStyle
                 && session.Current.DockBackground == saved.DockBackground
                 && session.Current.DockBottomOffset == saved.DockBottomOffset,
@@ -2311,9 +2323,15 @@ internal static class Program
         UserSettings Draft() => view.ApplyTo(session.Current);
         LibraryGameRow Row(string id) => view.Rows.Single(row => row.Id == id);
         string Order() => string.Join(",", view.Rows.Select(row => row.Id));
+        string Listed() => string.Join(",", view.ShownRows.Select(row => row.Id));
+        string Count() => ((TextBlock)view.FindName("Count")).Text;
         await SettleAsync();
         Check(!Dirty(dialog), "Opening the library page dirtied the draft.");
         Check(Order() == "steam:20,epic:gone,steam:10,steam:30", "Rows must follow the saved order with new games last.");
+
+        // A saved game that is no longer installed is not listed or counted, but keeps its place.
+        Check(Listed() == "steam:20,steam:10,steam:30" && Count() == "2 shown · 1 hidden"
+            && Draft().GameOrder.Contains("epic:gone"), "A game missing from the library is listed or lost its place: " + Listed() + " / " + Count());
 
         // Sorting: one selector, both directions, manual keeps the direction.
         Check(sort.SelectedIndex == 2, "Saved usage sorting was not selected.");
@@ -2331,10 +2349,12 @@ internal static class Program
         Check(!view.Move(Row("steam:10"), -1) && !Row("steam:10").CanMove, "Usage sorting must disable moving.");
         sort.SelectedIndex = 0;
 
-        // Moving and its limits.
+        // Moving and its limits. Moves count listed rows and pass the unlisted one.
+        Check(view.Move(Row("steam:20"), 1) && Listed() == "steam:10,steam:20,steam:30"
+            && view.Move(Row("steam:20"), -1) && Listed() == "steam:20,steam:10,steam:30", "An unlisted game took up a move: " + Listed());
         Check(!view.Move(Row("steam:20"), -1) && !view.Move(Row("steam:30"), 1), "A move left the list.");
-        Check(view.Move(Row("steam:30"), -3) && Order() == "steam:30,steam:20,epic:gone,steam:10", "Move to top failed.");
-        Check(view.Move(Row("steam:30"), 1) && Order() == "steam:20,steam:30,epic:gone,steam:10"
+        Check(view.Move(Row("steam:30"), -2) && Listed() == "steam:30,steam:20,steam:10", "Move to top failed.");
+        Check(view.Move(Row("steam:30"), 1) && Listed() == "steam:20,steam:30,steam:10"
             && Draft().GameOrder.SequenceEqual(view.Rows.Select(row => row.Id)), "Move down did not reach the draft.");
         search.Text = "brass";
         Check(view.ShownRows.Single().Id == "steam:20" && !view.Move(Row("steam:20"), 1) && Row("steam:20").MoveBlocked is not null,
@@ -2353,31 +2373,28 @@ internal static class Program
         Row("steam:10").Visible = true;
         Check(Draft().HiddenGames.SequenceEqual(["steam:20"]), "Showing did not reach the draft.");
 
-        // Not-found rows.
-        var gone = Row("epic:gone");
-        Check(!gone.IsFound && gone.Title == "gone" && gone.Detail.Contains("Not found", StringComparison.Ordinal)
-            && gone.ToolTip.Contains("epic:gone", StringComparison.Ordinal), "A missing game lost its label or id.");
         static string[] Headers(ContextMenu menu) => menu.Items.OfType<MenuItem>().Select(item => (string)item.Header).ToArray();
-        var goneMenu = view.BuildMenu(gone);
-        goneMenu.PlacementTarget = new Button { FontFamily = (FontFamily)view.FindResource("GlyphFontFamily") };
-        Check(goneMenu.Items.OfType<MenuItem>().All(item => item.FontFamily.Equals(SystemFonts.MenuFontFamily)),
+        var menu = view.BuildMenu(Row("steam:20"));
+        menu.PlacementTarget = new Button { FontFamily = (FontFamily)view.FindResource("GlyphFontFamily") };
+        Check(menu.Items.OfType<MenuItem>().All(item => item.FontFamily.Equals(SystemFonts.MenuFontFamily)),
             "The game menu inherited its trigger's icon font.");
-        Check(Headers(goneMenu).Contains("Remove from list")
-            && !Headers(view.BuildMenu(Row("steam:20"))).Any(header => header.StartsWith("Remove", StringComparison.Ordinal))
-            && !view.BuildMenu(gone).Items.OfType<MenuItem>().First().IsEnabled, "Menu actions do not match the row.");
-        view.Forget(gone);
-        Check(!Draft().GameOrder.Contains("epic:gone") && !Draft().HiddenGames.Contains("epic:gone"), "Remove from list kept the id.");
+        Check(!Headers(menu).Any(header => header.StartsWith("Remove", StringComparison.Ordinal)), "Menu actions do not match the row.");
 
         // A library change keeps unsaved order, visibility and selection.
         var games = (ListBox)view.FindName("Games");
         games.SelectedItem = Row("steam:20");
         var edited = Order();
         fixture.Games.Add(new("steam:40", "Dune Lantern", "STEAM", "#556677", Installation: new("steam", "40", folder, InstallationState.Installed)));
-        fixture.Games.RemoveAll(game => game.Id == "steam:30");
+        var uninstalled = fixture.Games.Single(game => game.Id == "steam:30");
+        fixture.Games.Remove(uninstalled);
         await view.RefreshLibraryAsync();
-        Check(Order() == edited + ",steam:40" && !Row("steam:30").IsFound && Row("steam:30").Title == "Cinder Vale"
+        Check(Order() == edited + ",steam:40" && Listed() == "steam:20,steam:10,steam:40" && Count() == "2 shown · 1 hidden"
             && !Row("steam:20").Visible && ReferenceEquals(games.SelectedItem, Row("steam:20")),
-            "Merging a refreshed library lost unsaved edits.");
+            "Merging a refreshed library lost unsaved edits or still lists an uninstalled game: " + Listed() + " / " + Count());
+        fixture.Games.Add(uninstalled);
+        await view.RefreshLibraryAsync();
+        Check(Listed() == "steam:20,steam:30,steam:10,steam:40" && ReferenceEquals(games.SelectedItem, Row("steam:20")),
+            "A reinstalled game did not return to its place: " + Listed());
 
         // Adding uses a real executable header but never runs the file.
         var executable = Path.Combine(folder, "Owned Fixture Game.exe");

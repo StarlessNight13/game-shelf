@@ -1282,3 +1282,27 @@ A Settings animation preview passes through a fully hidden frame. The desktop ho
 Release build and `GameShelf.App.SmokeTests --background` passed. The new preview check fails without the fix. Hosting checks were not run because a secondary display was not confirmed.
 
 - [ ] On the Explorer desktop, change the Appearance and Disappearance animations several times, including during playback. The Dock returns each time and accepts clicks.
+
+## Hidden games on the Artwork page (2026-12-24)
+
+Settings → Artwork leaves out games hidden in the current draft, from rows, filter counts, the summary and progress. Automatic fetching still covers hidden games. Release builds plus `GameShelf.Artwork.SmokeTests --background` and `GameShelf.Settings.SmokeTests --background` passed, including saved and unsaved visibility changes.
+
+- [ ] In Settings, hide and show a game under Library & sources and confirm Artwork follows before and after Save.
+
+## Uninstalled games in Library & sources (2026-12-24)
+
+Settings → Library & sources lists and counts only games in the current library. Before, an uninstalled game with a saved place stayed as "Steam game <id> · Not found". Its saved place, visibility and details are kept and return on reinstall. This replaces the not-found rows and **Remove from list**. Release builds plus `GameShelf.Settings.SmokeTests --background` and `GameShelf.App.SmokeTests --background --shelf-refresh-only` passed, covering uninstall, reinstall and moving past an unlisted game.
+
+- [ ] Uninstall a real game, refresh, and confirm it leaves the list; reinstall it and confirm it returns to its place.
+
+## Game title font, Dock title outline and cursor (2026-12-24)
+
+**Settings → Appearance → Game titles** picks the title font and size (75–200%) for Shelf and Dock. The Dock no longer draws a red outline around a focused title, including after a click; High Contrast keeps its outline. The hand cursor now covers the whole clickable Dock cover instead of only its center.
+
+- [ ] Pending an authorized Windows desktop session: choose fonts and sizes, including 200%, in both layouts through Preview, Save and Cancel, launch a Dock game and return to the desktop, and confirm the hand cursor across Edge-Connected and Floating covers. Capture before/after.
+
+## Dock logo artwork (2026-12-24)
+
+The artwork editor has a **Logo** tab. A saved logo replaces the title text in the Dock only; High Contrast keeps the text. SteamGridDB logos were checked against its published API description and fixtures, not the live service.
+
+- [ ] Pending an authorized Windows desktop session and a SteamGridDB key: list logos for a real match, save light, dark, wide and tall ones, and capture the Dock before/after with covers and heroes at 100% and 200% title size, at rest, hovered, at both ends and during a launch animation. Confirm **Reset this face** returns the title text and the Shelf is unchanged.

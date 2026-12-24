@@ -246,6 +246,8 @@ public sealed partial class DockView : UserControl
         set => _auroraPresenter.Inner = value;
     }
 
+    internal void SetTitleFont(string? name, double sizePercent) => LiquidRenderer.SetTitleFont(name, sizePercent / 100);
+
     internal CaseLaunchState LaunchStateFor(string gameId) =>
         _launchStates.GetValueOrDefault(gameId, CaseLaunchState.None);
     internal bool HasLaunchFeedback(string gameId) => _launchStates.ContainsKey(gameId);
@@ -992,8 +994,12 @@ public sealed partial class DockView : UserControl
         var global = LiquidUpdatePointer(point);
         _pointerActive = _simulation.PointerActive;
         _hoverId = global >= 0 && global < _games.Count ? _games[global].Id : null;
+        UpdateGameCursor(point);
         RetargetLiquidMotion(coalesceIfAnimating: true);
     }
+
+    /// <summary>The covers are drawn, not elements, so the hand follows the same hit test as a click.</summary>
+    private void UpdateGameCursor(Point point) => Cursor = LiquidHitTest(point) >= 0 ? Cursors.Hand : null;
 
     private void DockView_MouseLeave(object sender, MouseEventArgs e)
     {
@@ -1001,6 +1007,7 @@ public sealed partial class DockView : UserControl
         _pointer = null;
         _pointerActive = false;
         _hoverId = null;
+        Cursor = null;
         _simulation.ClearPointer();
         RetargetLiquidMotion();
     }

@@ -254,7 +254,9 @@ try
         DockVisibilityAnimationSpeedPercent = 150,
         DockVisibilityAnimationIntensityPercent = 75,
         DockRespectReducedMotion = false,
-        DockIdleAnimation = DockIdleAnimationKind.Liquid
+        DockIdleAnimation = DockIdleAnimationKind.Liquid,
+        TitleFontFamily = "Courier New",
+        TitleSizePercent = 145
     };
     await visStore.SaveAsync(visSaved);
     var visLoaded = (await visStore.LoadAsync()).Settings;
@@ -263,8 +265,10 @@ try
         && Math.Abs(visLoaded.DockVisibilityAnimationSpeedPercent - 150) < 0.0001
         && Math.Abs(visLoaded.DockVisibilityAnimationIntensityPercent - 75) < 0.0001
         && !visLoaded.DockRespectReducedMotion
-        && visLoaded.DockIdleAnimation == DockIdleAnimationKind.Liquid,
-        "Dock visibility and idle animation settings must round-trip.");
+        && visLoaded.DockIdleAnimation == DockIdleAnimationKind.Liquid
+        && visLoaded.TitleFontFamily == "Courier New" && visLoaded.TitleSizePercent == 145
+        && new UserSettings() is { TitleFontFamily: null, TitleSizePercent: 100 },
+        "Title font, Dock visibility and idle animation settings must round-trip.");
     foreach (var kind in Enum.GetValues<DockIdleAnimationKind>())
     {
         await visStore.SaveAsync(visSaved with { DockIdleAnimation = kind });
@@ -306,6 +310,12 @@ try
         visSaved with { DockAppearanceAnimation = (DockVisibilityAnimationKind)999 },
         visSaved with { DockDisappearanceAnimation = (DockVisibilityAnimationKind)999 },
         visSaved with { DockAppearanceAnimation = (DockVisibilityAnimationKind)4 },
+        visSaved with { TitleFontFamily = " " },
+        visSaved with { TitleSizePercent = 74 },
+        visSaved with { TitleSizePercent = 201 },
+        visSaved with { TitleSizePercent = double.NaN },
+        visSaved with { TitleFontFamily = "file:///C:/fonts/#Other" },
+        visSaved with { TitleFontFamily = new string('a', 129) },
         visSaved with { DockIdleAnimation = (DockIdleAnimationKind)(-1) },
         visSaved with { DockIdleAnimation = (DockIdleAnimationKind)5 },
         visSaved with { DockIdleAnimation = (DockIdleAnimationKind)99 },
