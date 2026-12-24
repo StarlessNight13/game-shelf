@@ -1459,7 +1459,7 @@ internal static class DockChecks
         }
     }
 
-    private static byte[] CaptureDockPixels(DockView dock)
+    internal static byte[] CaptureDockPixels(DockView dock)
     {
         LayoutDock(dock);
         var width = Math.Max(1, (int)Math.Ceiling(dock.PreferredWindowSize.Width));

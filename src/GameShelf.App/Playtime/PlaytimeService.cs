@@ -14,49 +14,86 @@ public sealed class PlaytimeService : IDisposable
 {
     internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(10);
     internal static readonly TimeSpan SaveInterval = TimeSpan.FromSeconds(60);
-    private readonly PlaytimeStore _store;
+    internal static readonly TimeSpan SteamInterval = TimeSpan.FromSeconds(60);
+    private readonly PlaytimeStore? _store;
     private readonly IPlaytimeProbe _probe;
     private readonly Func<IReadOnlyList<GameEntry>?> _games;
     private readonly Func<UserSettings> _settings;
     private readonly TimeProvider _time;
     private readonly Func<TimeSpan> _awake;
+    private readonly Func<Task<IReadOnlyDictionary<string, SteamPlaytime>?>>? _readSteam;
+    private IReadOnlyDictionary<string, SteamPlaytime>? _steam;
+    private TimeSpan? _steamReadAt;
     private PlaytimeTracker _tracker = new();
     private DispatcherTimer? _timer;
     private Task? _polling;
     private TimeSpan _savedAt;
     private int _saving;
     private bool _dirty, _wasOff, _canSave, _loaded, _disposed;
+    private readonly HashSet<string> _sampled = new(StringComparer.Ordinal);
+    private bool _samplesCleared;
 
+    /// <param name="store">Null shows invented sessions and saves nothing.</param>
     /// <param name="games">The complete library, or null while it is not known yet.</param>
     /// <param name="settings">Saved preferences; an unsaved dialog preview must not end sessions.</param>
-    internal PlaytimeService(PlaytimeStore store, IPlaytimeProbe probe, Func<IReadOnlyList<GameEntry>?> games,
-        Func<UserSettings> settings, TimeProvider? time = null, Func<TimeSpan>? awake = null)
+    /// <param name="steam">Steam's own figures by app ID, or null while they cannot be read.</param>
+    internal PlaytimeService(PlaytimeStore? store, IPlaytimeProbe probe, Func<IReadOnlyList<GameEntry>?> games,
+        Func<UserSettings> settings, TimeProvider? time = null, Func<TimeSpan>? awake = null,
+        Func<Task<IReadOnlyDictionary<string, SteamPlaytime>?>>? steam = null)
     {
         (_store, _probe, _games, _settings) = (store, probe, games, settings);
         _time = time ?? TimeProvider.System;
         _awake = awake ?? AwakeTime;
+        _readSteam = steam;
     }
 
-    /// <summary>A session started or ended, history was removed, or <see cref="Warning"/> changed.</summary>
+    /// <summary>A session started or ended, history was removed, Steam's figures changed, or <see cref="Warning"/> changed.</summary>
     public event EventHandler? Changed;
     public string? Warning { get; private set; }
     public bool IsTracking => _canSave && _settings().TrackPlaytime;
+    /// <summary>The history is invented for development and is never written.</summary>
+    public bool IsSample => _store is null;
     public bool CanClear => _loaded && !_disposed;
 
-    public PlaytimeTotal? Total(string gameId) => _tracker.Total(gameId);
-    public OpenPlaySession? Current(string gameId) => _tracker.Current(gameId);
-    public IReadOnlyList<PlaySession> Sessions(string gameId) => _tracker.Sessions(gameId);
+    /// <summary>The figures to show: what was recorded, or Steam's own where they are higher or later.</summary>
+    public PlaytimeTotal? Total(string gameId) => SteamPlaytime.Combine(Recorded(gameId), Steam(gameId));
+    /// <summary>Only what Game Shelf recorded itself.</summary>
+    public PlaytimeTotal? Recorded(string gameId) => Sampled(gameId).Total(gameId);
+    /// <summary>Steam's own figures for one of its games, unless they are turned off.</summary>
+    public SteamPlaytime? Steam(string gameId) => !IsSample && _settings().UseSteamPlaytime && gameId.StartsWith("steam:", StringComparison.Ordinal)
+        ? _steam?.GetValueOrDefault(gameId["steam:".Length..]) : null;
+    public OpenPlaySession? Current(string gameId) => Sampled(gameId).Current(gameId);
+    public IReadOnlyList<PlaySession> Sessions(string gameId) => Sampled(gameId).Sessions(gameId);
+
+    /// <summary>The tracker, after inventing this game's sessions once when samples are shown.</summary>
+    private PlaytimeTracker Sampled(string gameId)
+    {
+        if (!IsSample || _samplesCleared || _sampled.Contains(gameId) || _games() is not { } games) return _tracker;
+        for (var index = 0; index < games.Count; index++)
+        {
+            if (games[index].Id != gameId) continue;
+            _sampled.Add(gameId);
+            foreach (var session in SamplePlaytime.Create(gameId, games[index].Title, index, _time.GetUtcNow())) _tracker.Add(session);
+            break;
+        }
+        return _tracker;
+    }
 
     /// <summary>Epic games are recorded only when they have a launch executable.</summary>
     internal bool CanObserve(GameEntry game) => !PlaytimeTargets.Create([game], _settings().ExecutableOverrides).IsEmpty;
 
     internal async Task LoadAsync()
     {
-        var result = await _store.LoadAsync();
-        _tracker = new(result.History);
-        _canSave = result.CanSave;
-        Warning = result.Warning;
+        if (_store is null) _canSave = true;
+        else
+        {
+            var result = await _store.LoadAsync();
+            _tracker = new(result.History);
+            _canSave = result.CanSave;
+            Warning = result.Warning;
+        }
         _savedAt = _awake();
+        await RefreshSteamAsync();
         _loaded = true;
     }
 
@@ -71,9 +108,23 @@ public sealed class PlaytimeService : IDisposable
     /// <summary>One look at the running games. Overlapping calls share the one in progress.</summary>
     internal Task PollAsync() => _polling is { IsCompleted: false } running ? running : _polling = PollCoreAsync();
 
+    /// <summary>Returns true when Steam's figures changed. An unreadable file keeps the last good ones.</summary>
+    private async Task<bool> RefreshSteamAsync()
+    {
+        if (_readSteam is null || IsSample) return false;
+        if (!_settings().UseSteamPlaytime) { _steamReadAt = null; return false; }
+        if (_steamReadAt is { } at && _awake() - at < SteamInterval) return false;
+        _steamReadAt = _awake();
+        if (await _readSteam() is not { } figures || ReferenceEquals(figures, _steam)) return false;
+        _steam = figures;
+        return true;
+    }
+
     private async Task PollCoreAsync()
     {
-        if (_disposed || !_loaded || !_canSave) return;
+        if (_disposed || !_loaded) return;
+        if (await RefreshSteamAsync() && !_disposed) Changed?.Invoke(this, EventArgs.Empty);
+        if (_disposed || !_canSave) return;
         var changed = false;
         if (!_settings().TrackPlaytime)
         {
@@ -107,6 +158,7 @@ public sealed class PlaytimeService : IDisposable
     {
         _dirty = false;
         _savedAt = _awake();
+        if (_store is null) return true;
         var warning = Warning;
         _saving++;
         try
@@ -139,8 +191,9 @@ public sealed class PlaytimeService : IDisposable
     public async Task<bool> ClearAllAsync()
     {
         if (!CanClear) return false;
-        try { await _store.ResetAsync(); }
+        try { if (_store is not null) await _store.ResetAsync(); }
         catch (Exception exception) when (PlaytimeStore.IsStorageError(exception)) { return false; }
+        _samplesCleared = true;
         _tracker.ClearAll(_time.GetUtcNow());
         _canSave = true;
         _dirty = false;
@@ -156,9 +209,9 @@ public sealed class PlaytimeService : IDisposable
         _disposed = true;
         _timer?.Stop();
         // A save already under way could be cut off by the exit, so wait for one behind it.
-        if ((!_dirty && _saving == 0) || !_canSave) return;
+        if ((!_dirty && _saving == 0) || !_canSave || _store is not { } store) return;
         var history = _tracker.ToHistory();
-        try { Task.Run(() => _store.SaveAsync(history)).Wait(TimeSpan.FromSeconds(3)); }
+        try { Task.Run(() => store.SaveAsync(history)).Wait(TimeSpan.FromSeconds(3)); }
         catch (AggregateException) { /* The last periodic save remains. */ }
     }
 

@@ -13,6 +13,7 @@ param(
     [string]$DataDirectory,
     [switch]$NoPause,
     [string]$SampleArtwork,
+    [switch]$RealPlaytime,
     [switch]$NoWatch,
     [ValidateRange(100, 10000)]
     [int]$WatchDebounceMs = 600,
@@ -137,6 +138,8 @@ try {
     if ($DataDirectory) {
         $appArguments += @('--data-directory', $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataDirectory))
     }
+    # Invented play sessions to review the details and history; nothing is saved.
+    if (!$RealPlaytime) { $appArguments += '--sample-playtime' }
     if ($SampleArtwork) {
         $appArguments += @('--sample-artwork', $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SampleArtwork))
     }

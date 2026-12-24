@@ -83,7 +83,7 @@ public sealed class GameCasePresentation : INotifyPropertyChanged
     public GameEntry Game { get; }
     public string Title => Game.Title;
     public string Platform => Game.Platform;
-    public string InvocationHelp => "Left-click, Enter or Space checks the local installation and launches. Right-click opens game actions."
+    public string InvocationHelp => "Left-click, Enter or Space checks the local installation and launches. With Ctrl or Shift, shows the game's details instead. Right-click opens game actions."
         + (Game.IsDemo ? " Demo cases never launch games." : " " + Game.Installation?.State);
     public string CoverLabel => Game.IsDemo ? "DEMO ART" : "PLACEHOLDER ART";
     public string SpineLabel => Game.IsDemo ? "DEMO" : "NO ART";

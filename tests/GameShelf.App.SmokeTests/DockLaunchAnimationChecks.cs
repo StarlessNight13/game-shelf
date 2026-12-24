@@ -33,7 +33,7 @@ internal static class DockLaunchAnimationChecks
     internal static void Run()
     {
         DockLaunchAnimationCatalog.ValidateComplete();
-        var dock = new DockView { AvailableWidth = 640, IsHitTestVisible = false };
+        var dock = new DockView { AvailableWidth = 640, IsHitTestVisible = false, DetailsKeyHeld = () => false }; // Not the real keys.
         dock.ApplyLaunchReducedMotion(false); // Deterministic fixture state, independent of host preference.
         dock.SetGames(Games);
         Layout(dock);

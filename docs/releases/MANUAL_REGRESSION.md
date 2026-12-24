@@ -1,5 +1,23 @@
 # Windows release acceptance checklist
 
+## Steam playtime (2026-12-24)
+
+Steam games show the total and last played date from the local Steam client next to Game Shelf's own sessions. **Settings → Library & sources → Playtime → Use Steam playtime** turns it off.
+
+- Release solution build passed with zero warnings and errors in an isolated copy. Core, Discovery, Settings `--background`, App `--background` and App `--background --dock-only` passed on Windows. They use invented Steam folders: account choice, ambiguous accounts, damaged and unknown files, placeholder dates, refresh, the switch, and never adding both totals.
+- One read-only look at a real Steam client's file on the development PC parsed all of its games with playtime. The figures were not compared with Steam's own window.
+- [ ] Pending an authorized Windows desktop session: compare several games with Steam's library page, before and after playing one; switch Steam accounts; check Game details, **Play history…** and the Games list in Settings.
+
+## Game details (2026-12-24)
+
+**Ctrl or Shift + left-click** on a game in Shelf or Dock lights its cover and shows its details above it, floating in the light without a card, beside a see-through picture of the game. The default Shelf and Dock are unchanged until the gesture is used.
+
+- Release solution build passed with zero warnings and errors in an isolated copy. Core, App `--background` and App `--background --dock-only` passed on Windows. They cover the figures, panel placement at several scales, the light following a curved Dock cover, the gesture and Enter equivalents, holding the cover open, toggling, and closing for a launch. They also cover the development sample history (`--sample-playtime`), which is never saved. They never open the light or panel windows.
+- Offscreen renders of the real views, light and panel were reviewed with placeholder artwork, and once with locally cached covers and logos: Shelf on dark and bright backgrounds and on a 1280×680 screen, and Dock in the middle and at the right end. These are not desktop captures.
+- [ ] Pending an authorized Windows desktop session, in preview and Explorer-hosted Shelf and Dock: Ctrl+click, Shift+click, Ctrl/Shift+Enter and menu **Details** open the panel without launching; a plain click still launches. **Esc**, **✕**, an outside click, the same gesture and launching the game close it, and the cover returns to rest. The panel takes focus above other windows, and clicks pass through the light.
+- [ ] Pending visual acceptance: before/after captures on dark and bright wallpapers with permitted artwork; text legibility without a card, especially small captions on bright wallpapers; the faded game picture; ignition, beam, dust and fade smoothness and CPU/GPU use; alignment with the cover while the Shelf expands and the Dock morphs; animations off and High Contrast.
+- [ ] Pending hardware: 125%/150% and mixed DPI, a secondary monitor with a negative origin, and all taskbar edges.
+
 ## Sound effects (2026-12-24)
 
 **Settings → General → Sound** adds opt-in hover, launch and failure sounds for Shelf and Dock, off by default.

@@ -184,6 +184,8 @@ public sealed record UserSettings
     public bool LaunchAtLogon { get; init; }
     /// <summary>Record play sessions on this PC. The history itself is stored apart from settings.</summary>
     public bool TrackPlaytime { get; init; } = true;
+    /// <summary>Show the total and last played date that the local Steam client keeps for its games.</summary>
+    public bool UseSteamPlaytime { get; init; } = true;
     public bool UsageSortingEnabled { get; init; } = true;
     /// <summary>Opt-in hover, launch and failure sounds for every layout.</summary>
     public bool SoundEffectsEnabled { get; init; }

@@ -52,7 +52,7 @@ _Historical first-version plan: the 2.25× proximity magnification/outward-neigh
 - Continuous distance-based magnification: center target 2.25×, neighbors progressively smaller and pushed outward. Bottom-center transform origin supplies the rise naturally. Remove the old proposed additional fixed 12-DIP lift.
 - Spring motion follows sweeps and reverses from current position/velocity. Leaving returns to rest. No perpetual animation at idle.
 - Readable, work-area-clamped title above the hovered or focused icon; accessible name/status available without hovering.
-- Click, Enter/Space and menu Play use existing validated launch; demos remain inert. Right-click and Apps/Shift+F10 open actions without launching.
+- Click, Enter/Space and menu Play use existing validated launch; demos remain inert. Ctrl or Shift with click or Enter, and menu Details, open [Game details](../../README.md#game-details) instead. Right-click and Apps/Shift+F10 open actions without launching.
 - Shared library ordering/visibility, metadata, artwork changes, refresh/cancel, manual additions and tray commands remain available.
 - Horizontal scrolling for large libraries, with visible navigation controls and keyboard access to every entry. No silently dropped entries or indefinitely shrinking icons.
 - Empty libraries show a small Settings/add-game affordance and useful text; tray Settings remains reachable.

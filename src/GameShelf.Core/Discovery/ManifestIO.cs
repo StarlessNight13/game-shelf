@@ -17,18 +17,18 @@ internal static class ManifestIO
 {
     internal const int MaximumBytes = 1024 * 1024;
 
-    internal static async Task<string> ReadAsync(string path, CancellationToken token)
+    internal static async Task<string> ReadAsync(string path, CancellationToken token, int maximumBytes = MaximumBytes)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
             FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous);
-        if (stream.Length > MaximumBytes) throw new InvalidDataException("Manifest exceeds size limit.");
+        if (stream.Length > maximumBytes) throw new InvalidDataException("Manifest exceeds size limit.");
         using var reader = new StreamReader(stream, Encoding.UTF8, true);
         var buffer = new char[4096];
         var text = new StringBuilder();
         int count;
         while ((count = await reader.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) > 0)
         {
-            if (text.Length + count > MaximumBytes) throw new InvalidDataException("Manifest exceeds size limit.");
+            if (text.Length + count > maximumBytes) throw new InvalidDataException("Manifest exceeds size limit.");
             text.Append(buffer, 0, count);
         }
         return text.ToString();

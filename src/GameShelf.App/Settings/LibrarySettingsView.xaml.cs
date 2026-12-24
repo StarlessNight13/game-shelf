@@ -108,6 +108,7 @@ public partial class LibrarySettingsView : UserControl
         _updating = true;
         Installed.IsChecked = settings.InstalledLibrary;
         TrackPlaytime.IsChecked = settings.TrackPlaytime;
+        UseSteamPlaytime.IsChecked = settings.UseSteamPlaytime;
         _direction = settings.UsageSortDirection;
         SortBy.SelectedIndex = SortIndex(settings.UsageSortingEnabled, settings.UsageSortDirection);
         _updating = false;
@@ -150,6 +151,7 @@ public partial class LibrarySettingsView : UserControl
         {
             InstalledLibrary = Installed.IsChecked == true,
             TrackPlaytime = TrackPlaytime.IsChecked == true,
+            UseSteamPlaytime = UseSteamPlaytime.IsChecked == true,
             UsageSortingEnabled = SortBy.SelectedIndex != 0,
             UsageSortDirection = _direction,
             GameOrder = order,
@@ -240,7 +242,7 @@ public partial class LibrarySettingsView : UserControl
     internal async Task ClearHistoryAsync()
     {
         if (_playtime is null || _detached) return;
-        const string message = "Delete the play time and session history of every game? This happens now, even if you cancel Settings, and cannot be undone.";
+        const string message = "Delete the play time and session history of every game? Figures kept by Steam stay. This happens now, even if you cancel Settings, and cannot be undone.";
         var confirmed = ConfirmClearHistory?.Invoke(message)
             ?? FluentDialog.Show(Window.GetWindow(this), message, "Clear all history", "Clear", cancellable: true);
         if (!confirmed || _detached) return;

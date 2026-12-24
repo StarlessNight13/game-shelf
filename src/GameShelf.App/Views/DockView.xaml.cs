@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using GameShelf.App.Artwork;
+using GameShelf.App.Details;
 using GameShelf.App.Hosting;
 using GameShelf.App.Presentation;
 using GameShelf.App.Presentation.DockVisibilityAnimations;
@@ -23,7 +24,7 @@ namespace GameShelf.App.Views;
 /// bounded <see cref="LiquidDockSimulation"/> snapshots; buttons remain transparent focus,
 /// automation, launch-animation and menu hosts over the shared visual. It never starts a process.
 /// </summary>
-public sealed partial class DockView : UserControl
+public sealed partial class DockView : UserControl, IGameDetailsSource
 {
     private const double DockPeakScale = 2.25;
     private const double RestCornerRadiusFraction = 0.5;
@@ -77,6 +78,10 @@ public sealed partial class DockView : UserControl
     private string? _titleId;
     private string? _pressedId;
     private int _pressedIndex = -1;
+    private bool _pressedForDetails;
+    /// <summary>The game whose details are open; its cover stays enlarged.</summary>
+    private string? _heldId;
+    internal Func<bool> DetailsKeyHeld { get; set; } = DetailsGesture.IsHeld;
     private Point _pressPoint;
     private bool _releasingCapture;
     private ContextMenu? _actions;
@@ -416,6 +421,7 @@ public sealed partial class DockView : UserControl
         Dispatcher.VerifyAccess();
         CloseActions();
         CancelPress();
+        _heldId = null;
         _artworkDirectory = artworkDirectory;
         if (cachedArtwork is not null) _cachedArtwork = cachedArtwork;
 
@@ -547,6 +553,7 @@ public sealed partial class DockView : UserControl
         {
             CloseActions();
             CancelPress();
+            _heldId = null;
             StopLiquidFrames();
             ResetIdleVisualState();
             _pointer = null;
@@ -994,6 +1001,7 @@ public sealed partial class DockView : UserControl
 
     private void MovePointer(Point point)
     {
+        if (_heldId is not null) return;
         // Layout raises MouseMove under a stationary pointer too.
         var byUser = !_menuJustClosed && (_lastMove is not { } last || (point - last).Length >= 0.5);
         _menuJustClosed = false;
@@ -1022,7 +1030,7 @@ public sealed partial class DockView : UserControl
     private void DockView_MouseLeave(object sender, MouseEventArgs e)
     {
         _lastMove = null;
-        if (_actions?.IsOpen == true) return;
+        if (_actions?.IsOpen == true || _heldId is not null) return;
         _pointer = null;
         _pointerActive = false;
         _hoverId = null;
@@ -1059,6 +1067,7 @@ public sealed partial class DockView : UserControl
 
         _pressedId = _games[index].Id;
         _pressedIndex = index;
+        _pressedForDetails = DetailsKeyHeld(); // Read now: the key may be up again before the button is.
         _pressPoint = point;
         _pointer = point;
         _pointerActive = true;
@@ -1077,6 +1086,7 @@ public sealed partial class DockView : UserControl
         if (_pressedId is null) return;
         var id = _pressedId;
         var index = _pressedIndex;
+        var details = _pressedForDetails;
         var point = e.GetPosition(this);
         CancelPress(releaseCapture: true);
         e.Handled = true;
@@ -1086,7 +1096,8 @@ public sealed partial class DockView : UserControl
                 SystemParameters.MinimumVerticalDragDistance)) return;
         var hit = LiquidHitTest(point);
         if (hit != index) return;
-        RequestLaunch(index);
+        if (details) RequestDetails(index);
+        else RequestLaunch(index);
     }
 
     private void DockView_LostMouseCapture(object sender, MouseEventArgs e)
@@ -1156,6 +1167,58 @@ public sealed partial class DockView : UserControl
         if (!_reducedMotion && _loaded && !_simulation.IsSettled) StartLiquidFrames();
     }
 
+    private void RequestDetails(int index)
+    {
+        if (_suspended || AuroraBlocksInput || VisibilityBlocksInput || index < 0 || index >= _games.Count) return;
+        GameActionRequested?.Invoke(this, new GameActionRequest(_games[index], GameAction.Details));
+    }
+
+    LitGame? IGameDetailsSource.GetLitGame(string gameId)
+    {
+        if (_suspended || !IsVisible || PresentationSource.FromVisual(IconLayer) is null
+            || !_presentations.TryGetValue(gameId, out var presentation)
+            || GetLiquidCover(gameId) is not { } cover) return null;
+        var outline = cover.Outline.CloneCurrentValue();
+        outline.Transform = new MatrixTransform(outline.Transform.Value * new Matrix(1, 0, 0, 1, -cover.Bounds.Left, -cover.Bounds.Top));
+        outline.Freeze();
+        return new(new Rect(IconLayer.PointToScreen(cover.Bounds.TopLeft), IconLayer.PointToScreen(cover.Bounds.BottomRight)),
+            outline, presentation.DockArtwork);
+    }
+
+    void IGameDetailsSource.HoldGame(string? gameId)
+    {
+        if (_heldId == gameId) return;
+        _heldId = gameId;
+        if (_suspended) return;
+        if (gameId is not null && !_keyboardMode)
+        {
+            // The click also focused the game. Drop that, or its cover would stay enlarged once the details close.
+            _focusId = null;
+            if (IsKeyboardFocusWithin)
+            {
+                FocusManager.SetFocusedElement(FocusManager.GetFocusScope(this), null);
+                Keyboard.ClearFocus();
+            }
+        }
+        else if (gameId is null && !IsKeyboardFocusWithin)
+        {
+            // Focus went to the details or another window meanwhile. If it returns, it enlarges its game again.
+            _focusId = null;
+            _keyboardMode = false;
+        }
+        // Like an open game menu: the cover stays up without a pointer over it.
+        _hoverId = gameId;
+        _pointer = null;
+        _pointerActive = false;
+        _simulation.ClearPointer();
+        var id = gameId ?? _focusId;
+        if (id is not null && LiquidLocalFromGlobal(IndexOf(id)) is var local and >= 0) _simulation.SetFocus(local);
+        else _simulation.ClearFocus();
+        if (gameId is null) _menuJustClosed = true; // The next move only restores hover; it is not a new highlight.
+        RetargetLiquidMotion();
+        SyncIdlePlayback();
+    }
+
     private void InjectLiquidRipple(int globalIndex)
     {
         var local = LiquidLocalFromGlobal(globalIndex);
@@ -1191,7 +1254,8 @@ public sealed partial class DockView : UserControl
                 var launchId = _keyboardMode ? _focusId : _hoverId ?? _focusId;
                 var launchIndex = launchId is null ? -1 : IndexOf(launchId);
                 if (launchIndex < 0) return;
-                RequestLaunch(launchIndex);
+                if (DetailsKeyHeld()) RequestDetails(launchIndex);
+                else RequestLaunch(launchIndex);
                 e.Handled = true;
                 return;
             case Key.Apps:
@@ -1294,7 +1358,7 @@ public sealed partial class DockView : UserControl
 
     private void DockView_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
-        if (_actions?.IsOpen == true) return;
+        if (_actions?.IsOpen == true || _heldId is not null) return;
         if (e.NewFocus is DependencyObject target && IsAncestorOf(target)) return;
         _focusId = null;
         if (!_pointerActive) _keyboardMode = false;
@@ -1331,6 +1395,7 @@ public sealed partial class DockView : UserControl
         menu.Items.Add(new MenuItem { Header = game.Title, IsEnabled = false });
         menu.Items.Add(new Separator());
         Add("Play", () => RequestLaunch(IndexOf(game.Id)));
+        Add("Details", () => Request(GameAction.Details));
         Add("Edit metadata…", () => Request(GameAction.EditMetadata), CanEditGames);
         Add("Artwork…", () => Request(GameAction.Artwork));
         Add("Play history…", () => Request(GameAction.History), !game.IsDemo);

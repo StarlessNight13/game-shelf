@@ -52,7 +52,7 @@ public partial class PlayHistoryWindow : Window
         var total = _playtime.Total(_game.Id);
         TotalTime.Text = total is null ? "None" : PlaytimeText.Duration(total.ActiveSeconds);
         var current = _playtime.Current(_game.Id);
-        LastPlayed.Text = current is not null ? "Now" : total is null ? "Never" : total.LastPlayedUtc.ToLocalTime().ToString("d");
+        LastPlayed.Text = current is not null ? "Now" : total is null ? "Never" : total.LastPlayedUtc == default ? "Unknown" : total.LastPlayedUtc.ToLocalTime().ToString("d");
         SessionCount.Text = (total?.Sessions ?? 0).ToString();
         var rows = _playtime.Sessions(_game.Id).Select(PlaySessionRow.Of);
         if (current is not null) rows = rows.Prepend(PlaySessionRow.Of(current));
@@ -60,10 +60,12 @@ public partial class PlayHistoryWindow : Window
         SessionList.ItemsSource = rows.ToArray();
         if (index >= 0 && SessionList.Items.Count > 0) SessionList.SelectedIndex = Math.Min(index, SessionList.Items.Count - 1);
         Empty.Visibility = SessionList.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        Clear.IsEnabled = total is not null;
+        Clear.IsEnabled = _playtime.Recorded(_game.Id) is not null;
         ShowStatus(_playtime.Warning
-            ?? (!_playtime.IsTracking ? "Playtime tracking is off. Turn it on under Settings → Library & sources."
+            ?? (_playtime.IsSample ? "Sample data for development. Nothing here was played or is saved."
+                : !_playtime.IsTracking ? "Playtime tracking is off. Turn it on under Settings → Library & sources."
                 : !_playtime.CanObserve(_game) ? "This game cannot be tracked by itself. Choose its launch executable under Edit metadata to record it."
+                : _playtime.Steam(_game.Id) is not null ? "Total time and last played include Steam's own figures. The sessions are what Game Shelf recorded."
                 : null));
     }
 

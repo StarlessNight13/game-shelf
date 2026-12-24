@@ -99,6 +99,8 @@ internal static partial class Program
                 DockChecks.Run();
                 DockLaunchAnimationChecks.Run();
                 DockVisibilityAnimationChecks.Run();
+                // Last: it slows rendering, and the launch checks above race one-second animations.
+                await CheckGameDetailsAsync();
                 Console.WriteLine("PASS: background library/artwork/Dock contracts. SKIP: visible controller, focus, keyboard, popup and physical interaction checks.");
                 result = 0;
             }

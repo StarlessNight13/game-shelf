@@ -20,10 +20,35 @@ internal static class PlaytimeChecks
         Sessions();
         Restarts();
         Removal();
+        Stats();
+        await SteamAsync();
         await StorageAsync();
         Require(PlaytimeText.Duration(59) == "Under 1 m" && PlaytimeText.Duration(2700) == "45 m"
             && PlaytimeText.Duration(45000) == "12 h 30 m" && PlaytimeText.Duration(7200) == "2 h", "Durations are written wrong.");
         Console.WriteLine("PASS: play sessions, sleep, restarts, removal and history storage.");
+    }
+
+    private static void Stats()
+    {
+        var zone = TimeZoneInfo.CreateCustomTimeZone("test+2", TimeSpan.FromHours(2), "test", "test");
+        var now = new DateTimeOffset(2026, 12, 24, 20, 0, 0, TimeSpan.Zero);
+        Require(PlaytimeStats.Create(null, [], null, now, zone) is null, "A game without history has no statistics.");
+        PlaySession Session(DateTimeOffset start, double hours, double active) => new("g", "G", start, start.AddHours(hours), active, PlaySessionEnd.Exited);
+        // 23:00 to 01:00 local time across midnight, half of it asleep; one session outside the chart; one of no length.
+        var sessions = new[]
+        {
+            Session(new(2026, 12, 22, 21, 0, 0, TimeSpan.Zero), 2, 3600), Session(new(2026, 11, 1, 12, 0, 0, TimeSpan.Zero), 5, 18000),
+            Session(new(2026, 12, 12, 12, 0, 0, TimeSpan.Zero), 0, 120)
+        };
+        var open = new OpenPlaySession("g", "G", now.AddMinutes(-30), now, 1800, 0);
+        // The total also covers sessions that are no longer kept.
+        var stats = PlaytimeStats.Create(new(36000, 8, now), sessions, open, now, zone)!;
+        Require(stats is { TotalSeconds: 36000, Sessions: 8, IsPlaying: true } && Near(stats.AverageSeconds, 4500) && Near(stats.LongestSeconds, 18000),
+            "Totals, average or longest session are wrong.");
+        Require(stats.DailySeconds.Count == PlaytimeStats.Days && Near(stats.DailySeconds[^1], 1800) && Near(stats.DailySeconds[^2], 1800)
+            && Near(stats.DailySeconds[^3], 1800) && Near(stats.DailySeconds[1], 120) && Near(stats.DailySeconds.Sum(), 5520),
+            "Sessions must be split at local midnight: " + string.Join(",", stats.DailySeconds));
+        Require(Near(stats.WeekSeconds, 5400), "The last seven days are wrong.");
     }
 
     private static bool Look(PlaytimeTracker tracker, Clock clock, params GameSighting[] seen) =>
@@ -174,6 +199,58 @@ internal static class PlaytimeChecks
         full.ToHistory().Validate();
         Require(full.Sessions("manual:2").Count == PlaytimeHistory.MaximumSessions && full.Total("manual:2")!.Sessions == PlaytimeHistory.MaximumSessions + 1
             && Near(full.Total("manual:2")!.ActiveSeconds, 600.0 * many.Length + 100), "Trimming lowered the total.");
+    }
+
+    /// <summary>Invented Steam folders; the real client is never read here.</summary>
+    private static async Task SteamAsync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "GameShelf-steam-playtime-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string Config(uint account) => Path.Combine(root, "userdata", account.ToString(), "config", "localconfig.vdf");
+            void Write(uint account, string apps)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Config(account))!);
+                File.WriteAllText(Config(account), "\"UserLocalConfigStore\" { \"x\" \"1\" \"x\" \"2\" \"Software\" { \"valve\" { \"Steam\" { \"Apps\" { " + apps + " } } } } }");
+            }
+            static string App(string id, string minutes, string last, string weeks = "0") =>
+                $"\"{id}\" {{ \"LastPlayed\" \"{last}\" \"Playtime\" \"{minutes}\" \"Playtime2wks\" \"{weeks}\" }} ";
+            var reader = new SteamPlaytimeReader();
+            Require(await reader.ReadAsync([root]) is { Count: 0 }, "A PC without Steam must have no figures.");
+
+            Write(11, App("20", "90", "1700000000", "30") + App("30", "0", "1700000000") + App("40", "5", "86400") + App("oops", "5", "5") + App("50", "-3", "x"));
+            var games = (await reader.ReadAsync([root]))!;
+            Require(games.Count == 2 && games["20"] == new SteamPlaytime(5400, DateTimeOffset.FromUnixTimeSeconds(1700000000), 1800)
+                && games["40"] == new SteamPlaytime(300, null, 0), "Steam's figures were read wrong.");
+            Require(ReferenceEquals(games, await reader.ReadAsync([root])), "An unchanged file must not be parsed again.");
+
+            // Several accounts: never a guess, never another account's hours.
+            Write(22, App("20", "600", "1700000000"));
+            Require(await reader.ReadAsync([root]) is { Count: 0 }, "Two accounts without a sign-in list are ambiguous.");
+            Require((await reader.ReadAsync([root], 11))!["20"].Seconds == 5400 && await reader.ReadAsync([root], 33) is { Count: 0 }, "The signed-in account must win.");
+            Directory.CreateDirectory(Path.Combine(root, "config"));
+            void Users(string first, string second) => File.WriteAllText(Path.Combine(root, "config", "loginusers.vdf"),
+                $"\"users\" {{ \"{76561197960265728 + 11}\" {{ {first} }} \"{76561197960265728 + 22}\" {{ {second} }} }}");
+            Users("\"timestamp\" \"100\"", "\"timestamp\" \"200\"");
+            Require((await reader.ReadAsync([root]))!["20"].Seconds == 36000, "The latest sign-in must win while Steam is closed.");
+            Users("\"MostRecent\" \"1\" \"timestamp\" \"100\"", "\"MostRecent\" \"0\" \"timestamp\" \"200\"");
+            Require((await reader.ReadAsync([root]))!["20"].Seconds == 5400, "Steam's own mark must win over the time.");
+            File.WriteAllText(Config(11), "\"UserLocalConfigStore\" { \"Soft");
+            Require(await reader.ReadAsync([root]) is null, "A half-written file must count as unreadable, not as no play time.");
+            File.WriteAllText(Config(11), "\"Other\" { }");
+            Require(await reader.ReadAsync([root]) is null, "An unknown format must count as unreadable.");
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+
+        var steam = new SteamPlaytime(36000, Origin.AddDays(-3), 7200);
+        Require(SteamPlaytime.Combine(null, null) is null && SteamPlaytime.Combine(null, steam) == new PlaytimeTotal(36000, 0, Origin.AddDays(-3))
+            && SteamPlaytime.Combine(new(600, 2, Origin), steam) == new PlaytimeTotal(36000, 2, Origin)
+            && SteamPlaytime.Combine(new(40000, 2, Origin.AddDays(-9)), steam) == new PlaytimeTotal(40000, 2, Origin.AddDays(-3)),
+            "Steam's figures must be compared with the recorded ones, never added.");
+        var mixed = PlaytimeStats.Create(new(600, 2, Origin), [], null, Origin, TimeZoneInfo.Utc, steam)!;
+        Require(mixed is { TotalSeconds: 36000, TotalFromSteam: true, AverageSeconds: 300, SteamTwoWeeksSeconds: 7200 }, "The average must use recorded sessions only.");
+        Require(PlaytimeStats.Create(null, [], null, Origin.AddDays(30), TimeZoneInfo.Utc, steam) is { Sessions: 0, AverageSeconds: 0, SteamTwoWeeksSeconds: 0 },
+            "An old two-week figure must not be shown.");
     }
 
     private static async Task StorageAsync()

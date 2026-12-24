@@ -8,6 +8,7 @@ using System.Windows.Threading;
 using System.ComponentModel;
 using GameShelf.App.Hosting;
 using GameShelf.App.Controls;
+using GameShelf.App.Details;
 using GameShelf.App.Presentation;
 using GameShelf.Core.Catalog;
 using GameShelf.Core.Settings;
@@ -15,7 +16,7 @@ using GameShelf.App.Artwork;
 
 namespace GameShelf.App.Views;
 
-public partial class ShelfView : UserControl
+public partial class ShelfView : UserControl, IGameDetailsSource
 {
     public static readonly DependencyProperty MenuProperty = DependencyProperty.Register(
         nameof(Menu), typeof(ShelfMenu), typeof(ShelfView),
@@ -36,6 +37,11 @@ public partial class ShelfView : UserControl
     private readonly Dictionary<string, CaseLaunchState> _launchStates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DispatcherTimer> _feedbackTimers = new(StringComparer.Ordinal);
     private string? _pinnedLaunchId;
+    /// <summary>The game whose details are open; its cover stays expanded.</summary>
+    private string? _heldId;
+    /// <summary>Whether the last press on a case asked for details; null for a click that began on the keyboard.</summary>
+    private bool? _pressForDetails;
+    internal Func<bool> DetailsKeyHeld { get; set; } = DetailsGesture.IsHeld;
     private readonly Dictionary<string, GameCasePresentation> _presentations = new(StringComparer.Ordinal);
     private GameCase[]? _interactiveCases;
     private ScrollContentPresenter? _interactiveViewport;
@@ -280,6 +286,7 @@ public partial class ShelfView : UserControl
         _menuForeground.Dispose();
         if (IsMouseCaptureWithin) Mouse.Capture(null);
         if (IsKeyboardFocusWithin) Keyboard.ClearFocus();
+        _heldId = null;
         _activeCase = _focusedCase = _mouseFocusedCase = _actionCase = null;
         _lastPointer = null;
         Menu?.SetSuspended(true);
@@ -444,6 +451,7 @@ public partial class ShelfView : UserControl
         ClearLaunchFeedback(false);
         if (_actions is not null) _actions.IsOpen = false;
         _pointerCheck.Stop();
+        _heldId = null;
         _activeCase = _focusedCase = _mouseFocusedCase = _actionCase = null;
         ClearAmbientLight(animate: false);
         _lastPointer = null;
@@ -460,6 +468,7 @@ public partial class ShelfView : UserControl
         InvalidateInteractiveVisuals();
         PruneLaunchFeedback(games);
         if (_actions is not null) _actions.IsOpen = false;
+        _heldId = null;
         Activate(null);
         _focusedCase = null;
         _mouseFocusedCase = null;
@@ -559,11 +568,14 @@ public partial class ShelfView : UserControl
         }
         _focusedCase = null;
         _mouseFocusedCase = FindCase(e.OriginalSource as DependencyObject);
+        // Read now: the key may be up again before the button is.
+        if (e.ChangedButton == MouseButton.Left) _pressForDetails = DetailsKeyHeld();
         _pointerCheck.Start();
     }
 
     private void Shelf_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        _pressForDetails = null;
         // Escape dismisses a mouse-opened popup; it does not begin keyboard shelf navigation.
         if (e.Key == Key.Escape || _actionCase is not null) return;
         _mouseFocusedCase = null;
@@ -643,6 +655,7 @@ public partial class ShelfView : UserControl
             if (_presentations.TryGetValue(_pinnedLaunchId, out var item))
                 gameCase = FindDescendantCase(Cases.ItemContainerGenerator.ContainerFromItem(item));
         }
+        if (_heldId is not null && FindCase(_heldId) is { } held) gameCase = held;
         if (IsSuspended) return;
         if (ReferenceEquals(_activeCase, gameCase)) return;
         _activeCase?.SetExpanded(false);
@@ -653,10 +666,13 @@ public partial class ShelfView : UserControl
 
     private void Case_Click(object sender, RoutedEventArgs e)
     {
+        var details = _pressForDetails ?? DetailsKeyHeld();
+        _pressForDetails = null;
         if (IsSuspended) return;
         if (sender is GameCase { DataContext: GameCasePresentation item })
         {
-            CaseInvoked?.Invoke(this, item.Game);
+            if (details) GameActionRequested?.Invoke(this, new(item.Game, GameAction.Details));
+            else CaseInvoked?.Invoke(this, item.Game);
         }
     }
 
@@ -685,6 +701,7 @@ public partial class ShelfView : UserControl
         menu.Items.Add(new MenuItem { Header = game.Title, IsEnabled = false });
         menu.Items.Add(new Separator());
         Add("Play", () => CaseInvoked?.Invoke(this, game));
+        Add("Details", () => Request(GameAction.Details));
         Add("Edit metadata…", () => Request(GameAction.EditMetadata), CanEditGames);
         Add("Artwork…", () => Request(GameAction.Artwork));
         Add("Play history…", () => Request(GameAction.History), !game.IsDemo);
@@ -728,6 +745,28 @@ public partial class ShelfView : UserControl
             item.Click += (_, _) => invoke();
             menu.Items.Add(item);
         }
+    }
+
+    private GameCase? FindCase(string gameId) => _presentations.TryGetValue(gameId, out var item)
+        ? FindDescendantCase(Cases.ItemContainerGenerator.ContainerFromItem(item)) : null;
+
+    LitGame? IGameDetailsSource.GetLitGame(string gameId)
+    {
+        if (IsSuspended || FindCase(gameId) is not { IsVisible: true } gameCase || PresentationSource.FromVisual(gameCase) is null) return null;
+        return new(new Rect(gameCase.PointToScreen(new Point()), gameCase.PointToScreen(new Point(gameCase.ActualWidth, gameCase.ActualHeight))),
+            null, _presentations[gameId].Cover);
+    }
+
+    void IGameDetailsSource.HoldGame(string? gameId)
+    {
+        if (_heldId == gameId) return;
+        _heldId = gameId;
+        if (gameId is not null) { Activate(null); return; }
+        if (IsSuspended) return;
+        // Back to whatever is under the pointer or focused now.
+        _lastPointer = null;
+        _pointerCheck.Start();
+        ReconcilePointer(byUser: false);
     }
 
     private static GameCase? FindCase(DependencyObject? element)

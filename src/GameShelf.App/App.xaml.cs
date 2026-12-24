@@ -11,6 +11,8 @@ public partial class App : Application
 {
     public string? SampleArtworkDirectory { get; private set; }
     public string ArtworkCacheDirectory { get; private set; } = Artwork.ArtworkCache.DefaultRoot;
+    /// <summary>Development only: show invented play sessions instead of the saved history.</summary>
+    public bool SamplePlaytime { get; private set; }
     public bool StartOnDesktop { get; private set; }
     public int MonitorIndex { get; private set; }
     public bool StartWithInstalledGames { get; private set; }
@@ -43,6 +45,7 @@ public partial class App : Application
                         EpicManifestDirectories.Add(Path.GetFullPath(e.Args[++i])); break;
                     case "--sample-artwork" when i + 1 < e.Args.Length:
                         SampleArtworkDirectory = Path.GetFullPath(e.Args[++i]); break;
+                    case "--sample-playtime": SamplePlaytime = true; break;
                     case "--artwork-cache" when i + 1 < e.Args.Length:
                         ArtworkCacheDirectory = Path.GetFullPath(e.Args[++i]); cacheSpecified = true; break;
                     case "--monitor" when i + 1 < e.Args.Length && int.TryParse(e.Args[i + 1], out var index) && index >= 0:
@@ -53,7 +56,7 @@ public partial class App : Application
         }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            FluentDialog.Show(null, "Usage: GameShelf.App [--installed|--demo] [--steam-root <folder>] [--epic-manifests <folder>] [--desktop|--preview] [--monitor <index>] [--sample-artwork <folder>] [--artwork-cache <folder>] [--data-directory <folder>]", "Game Shelf");
+            FluentDialog.Show(null, "Usage: GameShelf.App [--installed|--demo] [--steam-root <folder>] [--epic-manifests <folder>] [--desktop|--preview] [--monitor <index>] [--sample-artwork <folder>] [--sample-playtime] [--artwork-cache <folder>] [--data-directory <folder>]", "Game Shelf");
             Shutdown(1);
             return;
         }

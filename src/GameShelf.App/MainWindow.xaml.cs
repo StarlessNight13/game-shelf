@@ -8,6 +8,7 @@ using System.IO;
 using System.Net.Http;
 using GameShelf.App.Artwork;
 using GameShelf.App.Audio;
+using GameShelf.App.Details;
 using GameShelf.App.Presentation.LaunchAnimations;
 using Microsoft.Win32;
 using GameShelf.App.Discovery;
@@ -198,7 +199,7 @@ public partial class MainWindow : Window
         Closed += (_, _) => _drag.Dispose();
         Loaded += MainWindow_Loaded;
         Closing += (_, e) => { if (_settingsWindow?.IsSaving == true || _metadataWindow?.IsSaving == true || _savingGame) e.Cancel = true; };
-        Closed += (_, _) => { _closing = true; CloseShelfFilterPanel(); CancelAllAuroraWatchers(); CancelAllLaunchAttempts(); _launchLifetime.Cancel(); _runningService?.Dispose(); _playtime?.Dispose(); _settingsWindow?.Close(); _metadataWindow?.Close(); _historyWindow?.Close(); _artworkWindow?.Close(); _previewDock?.SetSuspended(true); if (_desktopDock?.TryGetTarget(out var closingDock) == true) closingDock.SetSuspended(true); DisposeAuroraPresenters(); _artworkRefresh.Dispose(); _automaticArtwork.Dispose(); _artworkConnection.Dispose(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); _tray?.Dispose(); _sounds.Dispose(); _windowSource?.RemoveHook(WindowMessage); };
+        Closed += (_, _) => { _closing = true; CloseShelfFilterPanel(); CloseGameDetails(animate: false); CancelAllAuroraWatchers(); CancelAllLaunchAttempts(); _launchLifetime.Cancel(); _runningService?.Dispose(); _playtime?.Dispose(); _settingsWindow?.Close(); _metadataWindow?.Close(); _historyWindow?.Close(); _artworkWindow?.Close(); _previewDock?.SetSuspended(true); if (_desktopDock?.TryGetTarget(out var closingDock) == true) closingDock.SetSuspended(true); DisposeAuroraPresenters(); _artworkRefresh.Dispose(); _automaticArtwork.Dispose(); _artworkConnection.Dispose(); _artworkHttp.Dispose(); _library?.Dispose(); _host?.Dispose(); _tray?.Dispose(); _sounds.Dispose(); _windowSource?.RemoveHook(WindowMessage); };
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -282,10 +283,10 @@ public partial class MainWindow : Window
     private async Task StartPlaytimeAsync()
     {
         if (_settings is null || Application.Current is not App app) return;
-        var playtime = new PlaytimeService(new PlaytimeStore(Path.Combine(app.DataDirectory, "playtime.json")), new WindowsPlaytimeProbe(),
+        var playtime = new PlaytimeService(app.SamplePlaytime ? null : new PlaytimeStore(Path.Combine(app.DataDirectory, "playtime.json")), new WindowsPlaytimeProbe(),
             // Hidden games count too. Until the first load is complete, a missing game means nothing.
             () => _library is { IsShowingPartial: false, Snapshot: { Providers.Count: > 0 } snapshot } ? snapshot.Games : null,
-            () => _settings.Saved);
+            () => _settings.Saved, steam: new LocalSteamPlaytime(app.SteamRoots).ReadAsync);
         await playtime.LoadAsync();
         if (_closing) { playtime.Dispose(); return; }
         _playtime = playtime;
@@ -316,7 +317,7 @@ public partial class MainWindow : Window
         _lastHost = _host;
         _hasLastHostDesktopMode = true;
         _lastHostDesktopMode = desktop;
-        if (hostChanged || modeChanged || waitingForDesktop || _host.IsSuspended) CloseShelfFilterPanel();
+        if (hostChanged || modeChanged || waitingForDesktop || _host.IsSuspended) { CloseShelfFilterPanel(); CloseGameDetails(); }
         // A fullscreen pause keeps an in-flight Aurora window watcher and launch alive: the
         // newly appeared fullscreen window is what completes it. Only a host/mode change cancels.
         if (hostChanged || modeChanged || waitingForDesktop) CancelAllAuroraWatchers();
@@ -451,6 +452,7 @@ public partial class MainWindow : Window
     {
         if (_host is null) return;
         CloseShelfFilterPanel();
+        CloseGameDetails();
         _requestedHostMode = mode;
         await _host.SetModeAsync(mode, _monitorDevice);
     }
@@ -491,6 +493,7 @@ public partial class MainWindow : Window
         }
         if (games is not null)
         {
+            CloseGameDetails(); // Its game is about to be redrawn, moved or removed.
             _displayedSnapshot = _library.Snapshot;
             _usageReprojectionPending = false; // This projection supersedes a deferred one.
             _games = games;
@@ -627,6 +630,7 @@ public partial class MainWindow : Window
     private async void OpenSettings(bool artworkPage, bool showControls = true)
     {
         CloseShelfFilterPanel();
+        CloseGameDetails();
         if (showControls) ShowControls();
         else Menu.Dismiss();
         if (_settings is null || _initializing || _openingSettings || _settingsWindow is not null || _artworkWindow is not null || _metadataWindow is not null || _historyWindow is not null || _launching) return;
@@ -695,7 +699,7 @@ public partial class MainWindow : Window
         var newLayout = EffectiveLayout(Preferences.Layout, out var unsupportedLayout);
         if (unsupportedLayout) _settingsStatus = (_settingsStatus is null ? "" : _settingsStatus + " · ") + "Saved layout is unavailable. Showing Shelf.";
         var layoutChanged = newLayout != _layoutMode;
-        if (layoutChanged) CloseShelfFilterPanel();
+        if (layoutChanged) { CloseShelfFilterPanel(); CloseGameDetails(); }
         _layoutMode = newLayout;
         var settings = Preferences;
         var monitorChanged = _monitorDevice != settings.MonitorDevice;
@@ -894,6 +898,7 @@ public partial class MainWindow : Window
         if (_launcher is null || _library is { IsRefreshing: true, IsShowingPartial: false }) return;
         var current = _games.FirstOrDefault(entry => entry.Id == game.Id);
         if (current is null || _inFlightLaunches.ContainsKey(current.Id)) return;
+        CloseGameDetails();
         // Confirmed running game: focus its validated window instead of dispatching again.
         if (!current.IsDemo && _runningService?.TryActivateConfirmed(current.Id) == true)
         {
@@ -1166,6 +1171,12 @@ public partial class MainWindow : Window
             || _metadataWindow is not null || _historyWindow is not null || _settingsWindow is not null || _artworkWindow is not null) return;
         var original = _library.Snapshot.Games.FirstOrDefault(game => game.Id == request.Game.Id);
         if (original is null) return;
+        if (request.Action == GameAction.Details)
+        {
+            if (sender is IGameDetailsSource source) ShowGameDetails(source, original);
+            return;
+        }
+        CloseGameDetails();
         if (request.Action == GameAction.Artwork)
         {
             OpenArtwork(original.Id, _layoutMode == LayoutMode.Dock ? ArtworkFace.Hero : ArtworkFace.Cover);
@@ -1173,7 +1184,7 @@ public partial class MainWindow : Window
         }
         if (request.Action == GameAction.History)
         {
-            if (_playtime is null || original.IsDemo) return;
+            if (_playtime is null || original.IsDemo && !_playtime.IsSample) return;
             CloseShelfFilterPanel();
             _historyWindow = new PlayHistoryWindow(_playtime, Preferences.ApplyMetadata(original));
             if (IsVisible) _historyWindow.Owner = this;
@@ -1388,7 +1399,7 @@ public partial class MainWindow : Window
     private bool IsViewBusy()
     {
         static bool Busy(DockView view) => view.IsActionsOpen || view.IsLaunchPresentationActive || view.FeedbackTimerCount > 0;
-        return _launching || _auroraWatchers.Count > 0 || Shelf.HasLaunchFeedback || Shelf.IsActionsOpen
+        return _launching || _spotlight is not null || _auroraWatchers.Count > 0 || Shelf.HasLaunchFeedback || Shelf.IsActionsOpen
             || (_desktopShelf?.TryGetTarget(out var shelf) == true && (shelf.HasLaunchFeedback || shelf.IsActionsOpen))
             || (_previewDock is not null && Busy(_previewDock))
             || (_desktopDock?.TryGetTarget(out var dock) == true && dock.IsLoaded && Busy(dock));

@@ -63,7 +63,7 @@ public static class WindowsLibrarySources
         _ => null
     };
 
-    private static IReadOnlyList<string> SteamRoots()
+    internal static IReadOnlyList<string> SteamRoots()
     {
         var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })

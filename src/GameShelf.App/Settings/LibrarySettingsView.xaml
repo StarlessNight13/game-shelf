@@ -190,6 +190,17 @@
             <Grid Margin="16,10" MinHeight="32">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel VerticalAlignment="Center" Margin="36,0,0,0">
+                <TextBlock Text="Use Steam playtime" Style="{StaticResource BodyText}"/>
+                <TextBlock Style="{StaticResource CaptionText}" Margin="0,2,0,0" TextWrapping="Wrap"
+                           Text="Shows the total and last played date that Steam keeps on this PC, including time from before Game Shelf. Steam's files are only read."/>
+              </StackPanel>
+              <CheckBox x:Name="UseSteamPlaytime" Grid.Column="1" Style="{StaticResource ToggleSwitch}" Margin="16,0,0,0" HorizontalAlignment="Right"
+                        Checked="TrackPlaytime_Changed" Unchecked="TrackPlaytime_Changed" AutomationProperties.Name="Use Steam playtime"/>
+            </Grid>
+            <Border Style="{StaticResource GroupDivider}"/>
+            <Grid Margin="16,10" MinHeight="32">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel VerticalAlignment="Center" Margin="36,0,0,0">
                 <TextBlock Text="Play history" Style="{StaticResource BodyText}"/>
                 <TextBlock x:Name="PlaytimeWarning" Style="{StaticResource CaptionText}" TextWrapping="Wrap" Margin="0,2,0,0" Visibility="Collapsed"/>
               </StackPanel>

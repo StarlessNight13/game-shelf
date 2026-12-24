@@ -115,6 +115,7 @@ public sealed partial class DockView
         _idleAnimation != DockIdleAnimationKind.None
         && _loaded
         && !_suspended
+        && _heldId is null // Open details: the Dock settles, so the light stays on its game's edge.
         && !_reducedMotion
         && !_highContrast
         && IsVisible
@@ -1246,6 +1247,21 @@ public sealed partial class DockView
             VisualScale: visualScale,
             SlotBoundsInButton: slotBounds,
             SilhouetteClipInButton: clip);
+    }
+
+    /// <summary>The visible silhouette of one cover in icon-layer DIPs, cut to the stage.</summary>
+    private (Rect Bounds, System.Windows.Media.Geometry Outline)? GetLiquidCover(string gameId)
+    {
+        if (BuildLaunchVisualMetrics(gameId) is not { SilhouetteClipInButton: { } clip } metrics || clip.IsEmpty()
+            || !_buttons.TryGetValue(gameId, out var button)) return null;
+        var offset = new Vector(Canvas.GetLeft(button), Canvas.GetTop(button));
+        var bounds = Rect.Offset(metrics.SlotBoundsInButton, offset);
+        bounds.Intersect(new Rect(0, 0, _metrics.StageWidth, _metrics.StageHeight));
+        if (bounds.IsEmpty || bounds.Width < 1 || bounds.Height < 1) return null;
+        var outline = clip.CloneCurrentValue();
+        outline.Transform = new System.Windows.Media.MatrixTransform(
+            outline.Transform.Value * new System.Windows.Media.Matrix(1, 0, 0, 1, offset.X, offset.Y));
+        return (bounds, outline);
     }
 
     private void InjectLaunchSurfaceImpulse(string gameId, double strength, double upwardBias = 1.0, double widthScale = 1.0)

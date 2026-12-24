@@ -137,6 +137,10 @@ internal static class PlaytimeChecks
             "The switch must wait in the draft.");
         view.ResetToDefaults();
         Check(toggle.IsChecked == false, "Resetting source options turned tracking on.");
+        var steamToggle = Find<CheckBox>(view, "UseSteamPlaytime");
+        Check(steamToggle.IsChecked == true, "Steam's figures must default to on.");
+        steamToggle.IsChecked = false;
+        Check(!view.ApplyTo(session.Current).UseSteamPlaytime && session.Saved.UseSteamPlaytime, "The Steam switch must wait in the draft.");
         string[] headers = [.. view.BuildMenu(view.Rows[0]).Items.OfType<MenuItem>().Where(item => item.IsEnabled).Select(item => (string)item.Header)];
         Check(headers.Contains("Play history…"), "The game menu lacks its history.");
         view.ConfirmClearHistory = _ => false;

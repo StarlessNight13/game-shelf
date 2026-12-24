@@ -10,7 +10,8 @@ internal sealed record ValveKeyValues(string? Value, Dictionary<string, ValveKey
     public ValveKeyValues? this[string key] => Children.GetValueOrDefault(key);
     public string? Text(string key) => this[key]?.Value;
 
-    public static ValveKeyValues Parse(string text)
+    /// <param name="allowDuplicates">Keep the first of equal keys, for files where an unrelated repeat must not matter.</param>
+    public static ValveKeyValues Parse(string text, bool allowDuplicates = false)
     {
         var position = 0;
         var value = new StringBuilder();
@@ -70,7 +71,7 @@ internal sealed record ValveKeyValues(string? Value, Dictionary<string, ValveKey
                 var next = Token() ?? throw new InvalidDataException("Missing value.");
                 if (next == "}") throw new InvalidDataException("Missing value.");
                 var node = next == "{" ? Read(depth + 1) : new ValveKeyValues(next, EmptyChildren);
-                if (!children.TryAdd(key, node)) throw new InvalidDataException("Ambiguous duplicate key.");
+                if (!children.TryAdd(key, node) && !allowDuplicates) throw new InvalidDataException("Ambiguous duplicate key.");
             }
         }
         return Read(0);

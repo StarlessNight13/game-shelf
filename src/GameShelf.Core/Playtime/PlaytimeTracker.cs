@@ -164,10 +164,16 @@ public sealed class PlaytimeTracker
     {
         _open.Remove(open.GameId);
         if (open.ActiveSeconds < MinimumSession.TotalSeconds) return;
-        var known = _totals.TryGetValue(open.GameId, out var total);
+        Add(new(open.GameId, open.Title, open.StartedUtc, open.LastSeenUtc, open.ActiveSeconds, end));
+    }
+
+    /// <summary>Records a finished session. Add a game's sessions oldest first.</summary>
+    public void Add(PlaySession session)
+    {
+        var known = _totals.TryGetValue(session.GameId, out var total);
         if (!known && _totals.Count >= PlaytimeHistory.MaximumGames) return;
-        _totals[open.GameId] = new((total?.ActiveSeconds ?? 0) + open.ActiveSeconds, (total?.Sessions ?? 0) + 1, open.LastSeenUtc);
-        _sessions.Add(new(open.GameId, open.Title, open.StartedUtc, open.LastSeenUtc, open.ActiveSeconds, end));
+        _totals[session.GameId] = new((total?.ActiveSeconds ?? 0) + session.ActiveSeconds, (total?.Sessions ?? 0) + 1, session.EndedUtc);
+        _sessions.Add(session);
         if (_sessions.Count > PlaytimeHistory.MaximumSessions)
             _sessions.RemoveRange(0, _sessions.Count - PlaytimeHistory.MaximumSessions);
     }
