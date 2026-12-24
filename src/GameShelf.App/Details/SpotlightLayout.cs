@@ -31,6 +31,26 @@ internal sealed record SpotlightLayout(Rect Window, Rect Panel, Size Size, Rect 
     /// <summary>True when the light would be drawn exactly the same, in the same place.</summary>
     internal bool HasSameLight(SpotlightLayout other) => this with { Edge = other.Edge } == other && Edge.SequenceEqual(other.Edge);
 
+    /// <summary>The same window and light, with the game where it is now.</summary>
+    /// <param name="bounds">Physical screen pixels.</param>
+    internal SpotlightLayout At(Rect bounds, Geometry? outline)
+    {
+        var (x, y) = (Size.Width / Window.Width, Size.Height / Window.Height);
+        return (this with
+        {
+            Cover = new Rect((bounds.Left - Window.Left) * x, (bounds.Top - Window.Top) * y, bounds.Width * x, bounds.Height * y), Edge = []
+        }).Along(outline);
+    }
+
+    /// <summary>The largest distance in DIPs between the two games' sides and upper edges, within the same window.</summary>
+    internal double Drift(SpotlightLayout other)
+    {
+        if (Edge.Count != other.Edge.Count) return double.PositiveInfinity;
+        var (a, b) = (Cover, other.Cover);
+        var sides = Math.Max(Math.Max(Math.Abs(a.Left - b.Left), Math.Abs(a.Right - b.Right)), Math.Max(Math.Abs(a.Top - b.Top), Math.Abs(a.Bottom - b.Bottom)));
+        return Edge.Zip(other.Edge, (mine, its) => Math.Abs(a.Top + mine - b.Top - its)).Append(sides).Max();
+    }
+
     /// <summary>Takes the upper edge from a silhouette whose origin is the cover's top-left corner.</summary>
     internal SpotlightLayout Along(Geometry? outline)
     {

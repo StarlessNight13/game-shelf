@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 
@@ -14,40 +13,67 @@ internal sealed class SpotlightBeam : Grid
     internal static readonly TimeSpan Ignite = TimeSpan.FromMilliseconds(150);
     internal static readonly TimeSpan Rise = TimeSpan.FromMilliseconds(650);
     private readonly TranslateTransform _follow = new();
+    private readonly Color _color;
     private readonly SpotlightDust _dust;
-    private readonly Image _shade, _glow, _evenRays, _oddRays;
-    private readonly Canvas _rim;
+    private readonly Image _shade = Picture(), _glow = Picture(), _even = Picture(), _evenRays = Picture(), _oddRays = Picture();
+    // A canvas, so that the lines are neither stretched nor aligned.
+    private readonly Canvas _rim = new();
     private readonly Grid _beam;
-    private readonly ScaleTransform _spread;
+    private readonly ScaleTransform _spread = new(1, 1);
 
     /// <param name="layout">The one <paramref name="pictures"/> were drawn for.</param>
     internal SpotlightBeam(SpotlightLayout layout, Color color, Geometry? outline, SpotlightPictures pictures)
     {
         IsHitTestVisible = false;
         ClipToBounds = true;
-        _shade = Picture(pictures.Shade);
-        _glow = Picture(pictures.Glow);
-        _evenRays = Picture(pictures.EvenRays);
-        _oddRays = Picture(pictures.OddRays);
+        _color = color;
         _dust = new(layout, color);
-        _spread = new(1, 1, layout.Cover.Left + layout.Cover.Width / 2, layout.Cover.Top);
-        _beam = new() { RenderTransform = _spread, Children = { Picture(pictures.Beam), _evenRays, _oddRays } };
-        // A canvas, so that the lines are neither stretched nor aligned.
-        _rim = new()
-        {
-            Children =
-            {
-                new Path
-                {
-                    Data = outline ?? new RectangleGeometry(new Rect(layout.Cover.Size), 2, 2), Stroke = Solid(Color.FromArgb(90, color.R, color.G, color.B)),
-                    StrokeThickness = 1, RenderTransform = new TranslateTransform(layout.Cover.Left, layout.Cover.Top)
-                },
-                UpperEdge(layout, Color.FromArgb(70, color.R, color.G, color.B), 3.5),
-                UpperEdge(layout, Mix(color, 0.55), 1.2)
-            }
-        };
+        _beam = new() { RenderTransform = _spread, Children = { _even, _evenRays, _oddRays } };
+        Drawn = Traced = layout;
+        Show(layout, outline, pictures);
         Children.Add(_shade);
-        Children.Add(new Grid { RenderTransform = _follow, Children = { _beam, _glow, _rim, _dust } });
+        Children.Add(new Grid { RenderTransform = _follow, Children = { _beam, _glow } });
+        Children.Add(_rim); // Placed exactly by Trace, so it does not follow.
+        Children.Add(new Grid { RenderTransform = _follow, Children = { _dust } });
+    }
+
+    /// <summary>The layout the soft pictures belong to.</summary>
+    internal SpotlightLayout Drawn { get; private set; }
+    /// <summary>The layout the lines around the game belong to; ahead of <see cref="Drawn"/> while the game moves.</summary>
+    internal SpotlightLayout Traced { get; private set; }
+
+    /// <summary>Takes new pictures without interrupting the opening or the dust.</summary>
+    internal void Show(SpotlightLayout layout, Geometry? outline, SpotlightPictures pictures)
+    {
+        Drawn = layout;
+        _shade.Source = pictures.Shade;
+        _glow.Source = pictures.Glow;
+        _even.Source = pictures.Beam;
+        _evenRays.Source = pictures.EvenRays;
+        _oddRays.Source = pictures.OddRays;
+        _spread.CenterX = layout.Cover.Left + layout.Cover.Width / 2;
+        _spread.CenterY = layout.Cover.Top;
+        _dust.Layout = layout;
+        Trace(layout, outline);
+    }
+
+    /// <summary>
+    /// Puts the lines exactly on a game that is still moving or growing. The soft pictures only move along; they are
+    /// too slow to draw for every frame.
+    /// </summary>
+    internal void Trace(SpotlightLayout layout, Geometry? outline)
+    {
+        Traced = layout;
+        var (now, drawn) = (layout.Cover, Drawn.Cover);
+        (_follow.X, _follow.Y) = ((now.Left + now.Right - drawn.Left - drawn.Right) / 2, now.Top - drawn.Top);
+        _rim.Children.Clear();
+        _rim.Children.Add(new Path
+        {
+            Data = outline ?? new RectangleGeometry(new Rect(now.Size), 2, 2), Stroke = Solid(Color.FromArgb(90, _color.R, _color.G, _color.B)),
+            StrokeThickness = 1, RenderTransform = new TranslateTransform(now.Left, now.Top)
+        });
+        _rim.Children.Add(UpperEdge(layout, Color.FromArgb(70, _color.R, _color.G, _color.B), 3.5));
+        _rim.Children.Add(UpperEdge(layout, Mix(_color, 0.55), 1.2));
     }
 
     /// <summary>A thin line of light along the game's upper edge, fading out towards its corners.</summary>
@@ -80,9 +106,6 @@ internal sealed class SpotlightBeam : Grid
 
     internal bool IsMoving => _dust.IsMoving;
 
-    /// <summary>Keeps the light on a game that drifts a little, such as a Dock cover on a moving surface.</summary>
-    internal void Follow(Vector offset) => (_follow.X, _follow.Y) = (offset.X, offset.Y);
-
     internal void Start(bool motion)
     {
         if (!motion) return; // Everything is already in its final, lit state.
@@ -92,12 +115,6 @@ internal sealed class SpotlightBeam : Grid
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         _spread.BeginAnimation(ScaleTransform.ScaleYProperty, From(0.05, Rise, Ignite / 2, ease));
         _spread.BeginAnimation(ScaleTransform.ScaleXProperty, From(0.75, Rise, Ignite / 2, ease));
-        Resume();
-    }
-
-    /// <summary>Only the lasting movement, without the opening.</summary>
-    internal void Resume()
-    {
         Shimmer(_evenRays, 0.55, 2.3);
         Shimmer(_oddRays, 0.6, 3.1);
         _dust.Start();
@@ -131,9 +148,9 @@ internal sealed class SpotlightBeam : Grid
         element.BeginAnimation(OpacityProperty, animation);
     }
 
-    private static Image Picture(BitmapSource source)
+    private static Image Picture()
     {
-        var image = new Image { Source = source, Stretch = Stretch.Fill };
+        var image = new Image { Stretch = Stretch.Fill };
         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.Linear);
         return image;
     }
@@ -143,20 +160,20 @@ internal sealed class SpotlightBeam : Grid
 internal sealed class SpotlightDust : FrameworkElement
 {
     private const int Count = 38;
-    private readonly SpotlightLayout _layout;
     private readonly Brush _spark, _mote;
     private readonly DispatcherTimer _timer = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(30) };
     private readonly System.Diagnostics.Stopwatch _clock = new();
 
     internal SpotlightDust(SpotlightLayout layout, Color color)
     {
-        _layout = layout;
+        Layout = layout;
         _spark = SpotlightBeam.Solid(SpotlightBeam.Mix(color, 0.6));
         _mote = SpotlightBeam.Solid(SpotlightLight.Muted(color));
         _timer.Tick += (_, _) => InvalidateVisual();
         Unloaded += (_, _) => Stop();
     }
 
+    internal SpotlightLayout Layout { get; set; }
     internal bool IsMoving => _timer.IsEnabled;
     internal void Start() { _clock.Start(); _timer.Start(); }
     internal void Stop() { _clock.Stop(); _timer.Stop(); }
@@ -164,14 +181,14 @@ internal sealed class SpotlightDust : FrameworkElement
     protected override void OnRender(DrawingContext context)
     {
         var time = _clock.Elapsed.TotalSeconds;
-        var cover = _layout.Cover;
+        var cover = Layout.Cover;
         for (var i = 0; i < Count; i++)
         {
             var mote = i % 3 == 0;
             var height = (Noise(i + 200) + time * (0.018 + 0.03 * Noise(i + 300))) % 1;
-            var half = cover.Width / 2 + (_layout.BeamHalfWidth - cover.Width / 2) * height;
+            var half = cover.Width / 2 + (Layout.BeamHalfWidth - cover.Width / 2) * height;
             var x = cover.Left + cover.Width / 2 + (Noise(i + 100) * 2 - 1) * half * 0.9 + Math.Sin(time / 1.5 + i) * 4;
-            var y = cover.Top + (_layout.BeamTop - cover.Top) * height;
+            var y = cover.Top + (Layout.BeamTop - cover.Top) * height;
             var radius = mote ? 4 + 6 * Noise(i) : 0.9 + 0.8 * Noise(i);
             context.PushOpacity(Math.Sin(Math.PI * height) * (mote ? 0.17 : 0.9));
             context.DrawEllipse(mote ? _mote : _spark, null, new Point(x, y), radius, radius);

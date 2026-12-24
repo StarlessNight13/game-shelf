@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using GameShelf.App.Controls;
 using GameShelf.App.Details;
+using GameShelf.App.Hosting;
 using GameShelf.App.Playtime;
 using GameShelf.App.Views;
 using GameShelf.Core.Catalog;
@@ -23,6 +24,7 @@ internal static partial class Program
     {
         CheckSpotlightLayout();
         CheckSpotlightLight();
+        await CheckSpotlightFollowsAsync();
         await CheckDetailsPanelAsync();
         CheckShelfDetailsGesture();
         CheckDockDetailsGesture();
@@ -118,6 +120,19 @@ internal static partial class Program
             && !layout.HasSameLight(SpotlightLayout.Calculate(new Rect(800, 610, 294, 430), new Rect(0, 0, 1920, 1080), new Rect(0, 0, 1920, 1040), 1, new Size(360, 380))),
             "The light must be kept while nothing changed, and redrawn for another edge, place or panel size.");
 
+        // A cover that is still growing: the lines follow at once, the opening and the dust go on.
+        var growing = new SpotlightBeam(layout, blue, null, pictures);
+        growing.Start(motion: true);
+        var grown = layout.At(new Rect(794, 600, 306, 440), Geometry.Parse("M 0,60 L 153,0 L 306,60 L 306,440 L 0,440 Z"));
+        Require(Math.Abs(grown.Drift(curved) - 10) < 1 && layout.At(new Rect(800, 610, 294, 430), null).Drift(layout) < 0.01
+            && Math.Abs(grown.Cover.Width - 306) < 0.01 && Math.Abs(grown.TopAt(grown.Cover.Left) - grown.Cover.Top - 60) < 1,
+            "The light must measure where the game is now.");
+        growing.Trace(grown, null);
+        Require(growing.Traced == grown && growing.Drawn == layout, "Following a moving game must not wait for new pictures.");
+        growing.Show(grown, null, pictures);
+        Require(growing.Drawn == grown && growing.IsMoving, "New pictures must not stop the dust.");
+        growing.Stop();
+
         var still = new SpotlightBeam(layout, blue, null, pictures);
         still.Start(motion: false);
         Require(!still.IsMoving && still.Children.Cast<UIElement>().All(item => item.Opacity == 1), "Reduced motion must show the finished light without movement.");
@@ -134,6 +149,46 @@ internal static partial class Program
             return (x, y) => pixels[((int)(y / layout.Size.Height * bitmap.PixelHeight) * bitmap.PixelWidth
                 + (int)(x / layout.Size.Width * bitmap.PixelWidth)) * 4 + 3];
         }
+    }
+
+    /// <summary>The cover may keep growing after the light came on; the light must end up exactly on it.</summary>
+    private static async Task CheckSpotlightFollowsAsync()
+    {
+        var screen = new Rect(0, 0, 1920, 1080);
+        var source = new MovingGame { Game = new(new Rect(800, 610, 294, 430), null, null) };
+        var spotlight = new GameSpotlight(source, "game", () => [new DesktopMonitor("", screen, screen, true)], motion: false, highContrast: false);
+        SetField(spotlight, "_light", new SpotlightWindow("Test light", clickThrough: true)); // Never shown.
+        SetField(spotlight, "_bounds", source.Game.Bounds);
+        SetField(spotlight, "_lit", true);
+        InvokePrivate(spotlight, "ShowLight", InvokePrivate(spotlight, "Arrange")!);
+        await DrawnAsync();
+        var beam = (SpotlightBeam)GetField(spotlight, "_beam")!;
+
+        // Less than the distance that moves the details, and with another upper edge.
+        source.Game = new(new Rect(792, 600, 310, 440), Geometry.Parse("M 0,40 L 155,0 L 310,40 L 310,440 L 0,440 Z"), null);
+        InvokePrivate(spotlight, "Track");
+        Require(beam.Traced.Drift(beam.Drawn.At(source.Game.Bounds, source.Game.Outline)) < 0.01, "The lines must stay on a moving game.");
+        Require(!(bool)GetField(spotlight, "_drawing")!, "The soft light must wait until the game rests.");
+        InvokePrivate(spotlight, "Track");
+        await DrawnAsync();
+        Require(ReferenceEquals(beam, GetField(spotlight, "_beam")) && beam.Drawn.Drift(beam.Drawn.At(source.Game.Bounds, source.Game.Outline)) < 0.01,
+            "The light kept an old shape after the game came to rest.");
+        InvokePrivate(spotlight, "Track");
+        Require(!(bool)GetField(spotlight, "_drawing")!, "A resting game must not be drawn again.");
+        spotlight.Close(animate: false);
+
+        async Task DrawnAsync()
+        {
+            for (var i = 0; i < 500 && (bool)GetField(spotlight, "_drawing")!; i++) await Task.Delay(10);
+            Require(!(bool)GetField(spotlight, "_drawing")!, "The light was not drawn in time.");
+        }
+    }
+
+    private sealed class MovingGame : IGameDetailsSource
+    {
+        internal required LitGame Game { get; set; }
+        public LitGame? GetLitGame(string gameId) => Game;
+        public void HoldGame(string? gameId) { }
     }
 
     private sealed class NothingRunning : IPlaytimeProbe

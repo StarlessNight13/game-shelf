@@ -16,6 +16,8 @@ internal sealed class GameSpotlight
     private static readonly TimeSpan FadeOut = TimeSpan.FromMilliseconds(220);
     /// <summary>A cover may still be growing when clicked; the light waits this long at most.</summary>
     private static readonly TimeSpan SettleLimit = TimeSpan.FromMilliseconds(420);
+    /// <summary>How often the game's place is checked once lit.</summary>
+    private static readonly TimeSpan Moving = TimeSpan.FromMilliseconds(15), Resting = TimeSpan.FromMilliseconds(100);
     private readonly IGameDetailsSource _source;
     private readonly Func<IReadOnlyList<DesktopMonitor>> _monitors;
     private readonly bool _motion, _highContrast;
@@ -118,19 +120,28 @@ internal sealed class GameSpotlight
             _bounds = game.Bounds;
             if (moved >= 1 && _opening.Elapsed < SettleLimit) return;
             _lit = true;
-            _timer.Interval = TimeSpan.FromMilliseconds(100);
             ShowLight(Arrange());
             if (_light is null) Reveal();
             return;
         }
-        if (_drawing) return; // The light on screen still belongs to the previous position.
-        if (moved > 24)
-        {
-            _bounds = game.Bounds;
-            ShowLight(Arrange());
-        }
-        else _beam?.Follow(new Vector((game.Bounds.Left + game.Bounds.Right - _bounds.Left - _bounds.Right) / 2 / _scale,
-            (game.Bounds.Top - _bounds.Top) / _scale));
+        var moving = Trace(game);
+        var interval = moving ? Moving : Resting;
+        if (_timer.Interval != interval) _timer.Interval = interval;
+        if (_drawing) return; // The next picture is on its way; what it misses is corrected afterwards.
+        // Once the game rests, however little it moved, the soft light must match it too.
+        if (moved <= 24 && (moving || _beam is null || _beam.Traced.Drift(_beam.Drawn) < 0.5)) return;
+        _bounds = game.Bounds;
+        ShowLight(Arrange());
+    }
+
+    /// <summary>Keeps the lines on the game; false when they already were.</summary>
+    private bool Trace(LitGame game)
+    {
+        if (_beam is null) return false;
+        var layout = _beam.Drawn.At(game.Bounds, game.Outline);
+        if (layout.Drift(_beam.Traced) < 0.05) return false;
+        _beam.Trace(layout, game.Outline);
+        return true;
     }
 
     /// <summary>Draws the light in the background, then shows it; the first one also reveals the panel.</summary>
@@ -145,13 +156,15 @@ internal sealed class GameSpotlight
         var pictures = await Task.Run(() => SpotlightPictures.Draw(layout, Light));
         if (_closed || _light is null || !ReferenceEquals(_asked, layout)) return;
         _drawing = false;
-        var running = _beam is not null;
-        _beam?.Stop();
         // Moved only now, or the old light would be stretched over the new place.
         _light.Place(layout.Window, _scale);
+        if (_beam is not null)
+        {
+            _beam.Show(layout, outline, pictures); // Must not ignite again.
+            if (_source.GetLitGame(GameId) is { } game) Trace(game); // It may have moved while this was drawn.
+            return;
+        }
         _light.Content = _beam = new(layout, Light, outline, pictures);
-        // Replacing a burning light must not ignite it again.
-        if (running) { if (_motion) _beam.Resume(); return; }
         _beam.Start(_motion);
         Reveal();
     }
