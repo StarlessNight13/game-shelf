@@ -173,6 +173,31 @@ Throws<ArgumentOutOfRangeException>(() => sim.SetFocus(8), "Out-of-range focus m
 Throws<ArgumentOutOfRangeException>(() => sim.UpdatePointer(double.NaN, 10), "NaN pointer coordinates must be rejected.");
 Throws<ArgumentOutOfRangeException>(() => sim.InjectLaunchRipple(8), "Out-of-range ripple index must be rejected.");
 
+// A responsive dock reaches both stage sides, at rest and while an end cover is open.
+foreach (var anchor in new[] { LiquidDockAnchor.EdgeConnected, LiquidDockAnchor.Floating })
+foreach (var icon in new[] { 32.0, 40.0, 64.0 })
+foreach (var count in new[] { 1, 8, 16 })
+{
+    var iconScale = icon / 40;
+    var fullWidth = new LiquidDockMetrics
+    {
+        IconSize = icon, StageWidth = 1920, StageHeight = 280 * iconScale,
+        BleedColumnWidth = (1920 - 12 * iconScale) / count, FloatingCornerRadius = 20
+    };
+    var flush = new LiquidDockSimulation(count, fullWidth, anchor);
+    void RequireFlush()
+    {
+        var shape = flush.Snapshot().Shape;
+        Require(Near(shape.TopPoints[0].X, 0, 0.1) && Near(shape.TopPoints[^1].X, 1920, 0.1)
+            && Near(shape.ActiveBounds.Left, 0, 0.1) && Near(shape.ActiveBounds.Right, 1920, 0.1),
+            $"{anchor} dock must touch both stage sides (icon {icon}, {count} covers).");
+    }
+    RequireFlush();
+    flush.SetFocus(0);
+    while (flush.Step(TimeSpan.FromMilliseconds(16))) { }
+    RequireFlush();
+}
+
 // An open Liquid Bleed cover owns its full expanded width for hover and click.
 foreach (var anchor in new[] { LiquidDockAnchor.EdgeConnected, LiquidDockAnchor.Floating })
 foreach (var count in new[] { 1, 2, 3, 8, 16, 40 })

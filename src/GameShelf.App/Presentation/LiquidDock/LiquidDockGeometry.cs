@@ -240,7 +240,9 @@ public static class LiquidDockGeometry
     public static double DropHalfWidth(double contentHalfWidth, LiquidDockMetrics metrics)
     {
         metrics.Validate();
-        return contentHalfWidth + (metrics.ResponsiveBleed ? 0 : EdgeFlank * metrics.Scale);
+        // Responsive columns leave the floating padding free on each side of the stage; the edge shape
+        // must fill it too, or a full-width dock stops short of the screen sides.
+        return contentHalfWidth + (metrics.ResponsiveBleed ? FloatingPaddingBleed : EdgeFlank) * metrics.Scale;
     }
 
     public static double ActiveHalfWidth(double contentHalfWidth, double edgeT, LiquidDockMetrics metrics)

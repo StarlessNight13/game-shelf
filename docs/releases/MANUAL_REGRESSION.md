@@ -1,5 +1,12 @@
 # Windows release acceptance checklist
 
+## Edge-Connected Dock side gap (2026-12-24)
+
+At 100% Dock width, the Edge-Connected shape stopped 6 DIPs (scaled with Dock height) short of each side of the work area. It now fills the full width, as Floating already did.
+
+- LiquidDock and Windows App `--background --dock-only` passed. The new side-contact check fails without the fix.
+- [ ] Pending an authorized Windows desktop session: capture the Edge-Connected Dock before/after at 100% width and confirm both sides touch the screen edges at rest, with an end cover hovered, and at both ends of a scrolling library.
+
 ## Dock hero artwork (2026-12-24)
 
 The artwork editor has a **Hero** tab. A saved hero replaces the cover in the Dock only.
