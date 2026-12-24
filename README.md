@@ -43,7 +43,7 @@ Implemented on Windows 10/11 with C#/.NET 10/WPF:
 - Opt-in **Liquid Dock** (Liquid Bleed) with Edge-Connected/Floating anchors, hover/accordion morph and wave motion, bounded large-library windowing, running/focus indicators with documented identity limits, Launch Animation and Visibility animation options; Shelf remains the default.
 - Local Steam, Epic and limited Store/GDK discovery, plus validated manual `.exe` entries and per-game launch executable overrides.
 - Fresh launch-identity validation for Steam, Epic, Store/GDK and manual targets; direct play, game actions, per-game launch feedback and a 15-second attempt watchdog.
-- One shared SteamGridDB connection, automatic artwork fetching, derived spines, manual cover/spine overrides and offline-cached artwork.
+- One shared SteamGridDB connection, automatic artwork fetching, derived spines, manual cover/spine overrides, optional per-game Dock heroes and offline-cached artwork.
 - Central Settings with General, mode-specific Shelf/Dock options, Library & sources, Artwork and Appearance pages; transactional Preview/Save/Cancel plus explicit reset.
 - Self-contained Windows x64 installer and portable packages, automatic patch releases from `main`, and an optional user-initiated stable-release update check/download for standard per-user installs.
 
@@ -215,6 +215,8 @@ Without an artwork key, startup and refresh make no artwork network requests. Wi
 Automatic matching prefers installed Steam app IDs, then unique normalized exact titles and conservative spelling matches. Ambiguous titles/editions and missing covers appear for review. Requests are limited to two in flight (shared with manual requests), rate limits are honored up to one hour, and complete caches need no downloads.
 
 To override artwork, open **Artwork…** from a game menu. In **Settings → Artwork**, use the game’s edit button, double-click the row, or select it and press Enter. In the editor, search SteamGridDB and choose a cover from the thumbnail grid. The preview shows the selected cover or spine before you save. **Fill** crops to fill the case and **Fit** displays the entire image. On the **Spine** tab in **Fill** mode, drag the preview (or use arrow keys, with **Shift** for fine steps) and zoom with the mouse wheel, **Zoom** slider or **+**/**−** keys to pick which edge or region of the cover or custom spine appears; **Reset** (or **Home**/**0**) recenters it, and the crop persists offline. Covers supply a derived narrow spine with a vertical title, and **Choose image…** saves a local cover or custom spine immediately. The more-actions menu offers **Refresh saved cover** for remote covers and **Reset this face** for the selected face. Manual selections take precedence over background downloads.
+
+The **Hero** tab picks a wide banner that the **Dock** shows instead of the portrait cover; it suits the Dock's height better than a tall cover. It lists SteamGridDB heroes for the matched game, or use **Choose image…** for a local one. Opening **Artwork…** from a game in the Dock starts on this tab. Each Dock slot shows the center of the hero, always filled, and reveals more as the slot widens; **Fit** and cropping are unavailable. The Shelf never uses heroes, and a game without one keeps its cover in the Dock. Heroes are chosen manually and are not fetched automatically. **Reset this face** on this tab returns the Dock to the cover.
 
 Artwork storage and limits:
 

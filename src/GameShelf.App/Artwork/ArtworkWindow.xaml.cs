@@ -33,6 +33,7 @@ public partial class ArtworkWindow : Window
     private readonly CancellationTokenSource?[] _work = new CancellationTokenSource?[4];
     private readonly ImageBrush _spinePreviewBrush = new() { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.RelativeToBoundingBox };
     private bool _ready, _closed, _updating, _dragging;
+    private bool _heroResults; // The online results list heroes instead of portrait covers.
     private Point _dragLastPoint;
     private CachedGameArtwork? _saved;
     private ArtworkFit _fit;
@@ -46,9 +47,14 @@ public partial class ArtworkWindow : Window
     public event EventHandler<ArtworkChangedEventArgs>? ArtworkChanged;
 
     private GameEntry? Game => (GamePicker.SelectedItem as GameItem)?.Game;
-    private ArtworkFace Face => SpineTab.IsChecked == true ? ArtworkFace.Spine : ArtworkFace.Cover;
+    private ArtworkFace Face => SpineTab.IsChecked == true ? ArtworkFace.Spine
+        : HeroTab.IsChecked == true ? ArtworkFace.Hero : ArtworkFace.Cover;
     private bool Writing => _work[(int)Lane.Write] is not null;
-    private CachedArtworkFace? SavedFace => Face == ArtworkFace.Cover ? _saved?.Cover : _saved?.Spine;
+    private CachedArtworkFace? SavedFace => Face switch
+    { ArtworkFace.Cover => _saved?.Cover, ArtworkFace.Spine => _saved?.Spine, _ => _saved?.Hero };
+    /// <summary>The face whose remote image can be downloaded again; spines come from the cover.</summary>
+    private ArtworkFace RemoteFace => Face == ArtworkFace.Hero ? ArtworkFace.Hero : ArtworkFace.Cover;
+    private ArtworkSelection? RemoteSelection => (RemoteFace == ArtworkFace.Hero ? _saved?.Hero : _saved?.Cover)?.Selection;
     private bool HasCustomSpine => _saved?.Spine is { Selection.Origin: not ArtworkOrigin.Derived };
     private bool Downloading => _work[(int)Lane.Preview] is not null;
     private ArtworkFit SavedFit => SavedFace?.Selection.Fit ?? ArtworkFit.CenterCrop;
@@ -59,13 +65,16 @@ public partial class ArtworkWindow : Window
         && _fit == ArtworkFit.CenterCrop && !_crop.RoughlyEquals(SavedCrop);
     internal ArtworkCrop CurrentCrop => _crop;
 
-    public ArtworkWindow(IReadOnlyList<GameEntry> games, ArtworkCache cache, ISteamGridDbClient client, string? gameId = null)
+    public ArtworkWindow(IReadOnlyList<GameEntry> games, ArtworkCache cache, ISteamGridDbClient client, string? gameId = null,
+        ArtworkFace face = ArtworkFace.Cover)
     {
         _cache = cache; _client = client; _connection = client as ArtworkConnection;
         _thumbnails = new(client);
         InitializeComponent();
         WindowTitleBarChrome.Attach(this);
         SpineCropSurface.Fill = _spinePreviewBrush;
+        (face switch { ArtworkFace.Spine => SpineTab, ArtworkFace.Hero => HeroTab, _ => CoverTab }).IsChecked = true;
+        _heroResults = face == ArtworkFace.Hero;
         var items = games.Select(game => new GameItem(game)).ToArray();
         GamePicker.ItemsSource = items;
         if (_connection is not null) _connection.Changed += Connection_Changed;
@@ -176,9 +185,23 @@ public partial class ArtworkWindow : Window
         if (!_ready || Game is null) return;
         EndDrag();
         ClearPick();
+        var heroes = Face == ArtworkFace.Hero;
+        var match = heroes != _heroResults ? Matches.SelectedItem as ArtworkGame : null;
+        _heroResults = heroes;
+        if (match is not null)
+        {
+            // The listed images are the wrong shape for this face; list the same match again.
+            Supersede(Lane.Results);
+            ClearCovers();
+            _results = Results.LoadingCovers;
+        }
         _fit = SavedFace?.Selection.Fit ?? ArtworkFit.CenterCrop;
         _crop = SavedCrop;
         await ShowSavedAsync();
+        // Another tab, match or game may have been chosen while the cache was read.
+        if (match is null || _closed || _heroResults != heroes || _results != Results.LoadingCovers
+            || _work[(int)Lane.Results] is not null || !ReferenceEquals(Matches.SelectedItem, match)) return;
+        await RunAsync(Lane.Results, LoadingMessage, token => LoadCoversAsync(match, token));
     }
 
     private Task ShowSavedAsync()
@@ -219,7 +242,7 @@ public partial class ArtworkWindow : Window
             SetMatches(matches, match);
             if (match is not null) await LoadCoversAsync(match, token);
             else if (matches.Count == 0) { _results = Results.NoMatches; Report("No matches. Try another title."); }
-            else { _results = Results.ChooseMatch; Report("Choose the matching game to see its covers."); }
+            else { _results = Results.ChooseMatch; Report("Choose the matching game to see its images."); }
         });
     }
 
@@ -229,18 +252,22 @@ public partial class ArtworkWindow : Window
         Supersede(Lane.Results);
         ClearCovers();
         _results = Results.LoadingCovers;
-        await RunAsync(Lane.Results, "Loading portrait covers…", token => LoadCoversAsync(match, token));
+        await RunAsync(Lane.Results, LoadingMessage, token => LoadCoversAsync(match, token));
     }
+
+    private string LoadingMessage => _heroResults ? "Loading heroes…" : "Loading portrait covers…";
 
     private async Task LoadCoversAsync(ArtworkGame match, CancellationToken token)
     {
         _results = Results.LoadingCovers;
         Render();
-        var covers = await _client.GetPortraitsAsync(match.Id, token);
+        var heroes = _heroResults;
+        var covers = heroes ? await _client.GetHeroesAsync(match.Id, token) : await _client.GetPortraitsAsync(match.Id, token);
         token.ThrowIfCancellationRequested();
         Covers.ItemsSource = covers.Select(candidate => new CoverItem(candidate)).ToArray();
         _results = covers.Count == 0 ? Results.NoCovers : Results.Covers;
-        Report(covers.Count == 0 ? "No supported portrait covers for this match." : $"{covers.Count} {(covers.Count == 1 ? "cover" : "covers")} for {match.Name}.");
+        Report(covers.Count == 0 ? heroes ? "No supported heroes for this match." : "No supported portrait covers for this match."
+            : $"{covers.Count} {(heroes ? "hero" : "cover")}{(covers.Count == 1 ? "" : heroes ? "es" : "s")} for {match.Name}.");
         // A new set of the same size changes no scroll extent, so ScrollChanged alone would leave it blank.
         _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, ShowFirstCovers);
     }
@@ -295,10 +322,12 @@ public partial class ArtworkWindow : Window
             Render(); return;
         }
         var matchId = (Matches.SelectedItem as ArtworkGame)?.Id;
-        await RunAsync(Lane.Preview, "Downloading the selected cover…", async token =>
+        var hero = _heroResults;
+        await RunAsync(Lane.Preview, _heroResults ? "Downloading the selected hero…" : "Downloading the selected cover…", async token =>
         {
             var bytes = await _client.DownloadAsync(item.Candidate.ImageUrl, token);
-            var image = await Task.Run(() => ArtworkImage.Decode(bytes), token);
+            var image = await Task.Run(() => hero ? ArtworkImage.DecodeHero(bytes, ArtworkDecodeTarget.MaximumWidth, ArtworkDecodeTarget.MaximumHeight)
+                : ArtworkImage.Decode(bytes), token);
             token.ThrowIfCancellationRequested();
             _pick = new(bytes, image, item.Candidate, matchId);
             _crop = ArtworkCrop.Default;
@@ -335,7 +364,16 @@ public partial class ArtworkWindow : Window
     {
         if (Game is not { } game || Writing) return;
         EndDrag();
-        if (_pick is { } pick)
+        if (_pick is { } heroPick && Face == ArtworkFace.Hero)
+        {
+            await RunAsync(Lane.Write, "Saving hero…", async token =>
+            {
+                await _cache.SaveAsync(game.Id, ArtworkFace.Hero, heroPick.Bytes, ArtworkFit.CenterCrop, heroPick.Candidate, token, heroPick.MatchId);
+                await ReloadAsync(game.Id);
+                Report("Hero saved. The Dock shows it instead of the cover; the Shelf is unchanged.");
+            });
+        }
+        else if (_pick is { } pick)
         {
             // From the Spine view the derived spine always fills, so the cover keeps its own saved fit.
             var fit = Face == ArtworkFace.Cover ? _fit : _saved?.Cover?.Selection.Fit ?? ArtworkFit.CenterCrop;
@@ -393,17 +431,18 @@ public partial class ArtworkWindow : Window
 
     private async void Refresh_Click(object sender, RoutedEventArgs e)
     {
-        var selection = _saved?.Cover?.Selection;
+        var face = RemoteFace;
+        var selection = RemoteSelection;
         if (Game is not { } game || Writing || selection?.ImageUrl is null || selection.GridId is null) return;
         EndDrag();
-        await RunAsync(Lane.Write, "Refreshing saved cover…", async token =>
+        await RunAsync(Lane.Write, face == ArtworkFace.Hero ? "Refreshing saved hero…" : "Refreshing saved cover…", async token =>
         {
             var url = new Uri(selection.ImageUrl);
             var bytes = await _client.DownloadAsync(url, token);
-            await _cache.SaveAsync(game.Id, ArtworkFace.Cover, bytes, selection.Fit,
-                new(selection.GridId.Value, url, 600, 900, selection.Author ?? "Unknown"), token, selection.GameId);
+            await _cache.SaveAsync(game.Id, face, bytes, selection.Fit,
+                new(selection.GridId.Value, url, 0, 0, selection.Author ?? "Unknown"), token, selection.GameId);
             await ReloadAsync(game.Id);
-            Report("Saved cover refreshed. Offline cache updated.");
+            Report((face == ArtworkFace.Hero ? "Saved hero" : "Saved cover") + " refreshed. Offline cache updated.");
         });
     }
 
@@ -416,7 +455,8 @@ public partial class ArtworkWindow : Window
         {
             await _cache.ResetAsync(game.Id, face, token);
             await ReloadAsync(game.Id);
-            Report("This face was reset. Its placeholder or explicit sample image is shown on the shelf.");
+            Report(face == ArtworkFace.Hero ? "Hero removed. The Dock shows the cover again."
+                : "This face was reset. Its placeholder or explicit sample image is shown on the shelf.");
         });
     }
 
@@ -428,7 +468,12 @@ public partial class ArtworkWindow : Window
         var image = _pick?.Image ?? saved?.Image;
         var derived = spine && (_pick is not null || saved?.Selection.Origin == ArtworkOrigin.Derived);
         var fit = _pick is null ? (Downloading ? SavedFit : _fit) : spine ? ArtworkFit.CenterCrop
-            : Face == ArtworkFace.Cover ? _fit : _saved?.Cover?.Selection.Fit ?? ArtworkFit.CenterCrop;
+            : Face switch
+            {
+                ArtworkFace.Cover => _fit,
+                ArtworkFace.Hero => ArtworkFit.CenterCrop,
+                _ => _saved?.Cover?.Selection.Fit ?? ArtworkFit.CenterCrop
+            };
         var crop = spine && !Downloading ? _crop : SavedCrop;
         var canCropSpine = spine && image is not null && !Downloading && fit == ArtworkFit.CenterCrop;
         return (spine, image, derived, fit, crop, canCropSpine);
@@ -562,7 +607,11 @@ public partial class ArtworkWindow : Window
         var (spine, image, derived, fit, crop, canCropSpine) = GetPreviewState();
 
         PreviewFace.Width = spine ? ShelfMetrics.SpineWidth : ShelfMetrics.CoverWidth;
-        PreviewFace.Height = ShelfMetrics.CaseHeight;
+        var hero = Face == ArtworkFace.Hero;
+        // A hero is shown whole at its own shape; the Dock crops it to each slot as the slot changes size.
+        PreviewFace.Height = !hero ? ShelfMetrics.CaseHeight
+            : Math.Min(ShelfMetrics.CaseHeight, ShelfMetrics.CoverWidth * (image is null ? 620.0 / 1920 : (double)image.PixelHeight / image.PixelWidth));
+        PlaceholderTitle.FontSize = hero ? 18 : 30;
         Tint.Background = image is null && game is not null ? new GameCasePresentation(game).Tint : null;
         ArtworkPreview.Source = image;
         ArtworkPreview.Stretch = fit == ArtworkFit.Fit ? Stretch.Uniform : Stretch.UniformToFill;
@@ -610,7 +659,7 @@ public partial class ArtworkWindow : Window
             : FitPending && CropPending ? ("Unsaved changes", "StatusCautionBrush")
             : CropPending ? ("Unsaved crop", "StatusCautionBrush")
             : FitPending ? ("Unsaved fit", "StatusCautionBrush")
-            : saved is not null ? ("On the shelf now", "StatusSuccessBrush")
+            : saved is not null ? (hero ? "Used in the Dock" : "On the shelf now", "StatusSuccessBrush")
             : ("No saved image", "StatusNeutralBrush");
         BadgeText.Text = badge;
         BadgeDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, brush);
@@ -620,9 +669,9 @@ public partial class ArtworkWindow : Window
         if (_pick is { } pick)
         {
             source = $"SteamGridDB · by {pick.Candidate.Author}";
-            detail = Face == ArtworkFace.Cover ? $"{pick.Candidate.Width} × {pick.Candidate.Height}"
+            detail = Face != ArtworkFace.Spine ? $"{pick.Candidate.Width} × {pick.Candidate.Height}"
                 : HasCustomSpine ? "Cover face only. Custom spine is kept." : "Spine is derived from this cover.";
-            address = $"Grid #{pick.Candidate.Id}\n{pick.Candidate.ImageUrl}";
+            address = $"{(hero ? "Hero" : "Grid")} #{pick.Candidate.Id}\n{pick.Candidate.ImageUrl}";
         }
         else if (saved is not null)
         {
@@ -630,12 +679,12 @@ public partial class ArtworkWindow : Window
             var remote = selection.Source == "SteamGridDB";
             source = remote ? $"SteamGridDB · by {selection.Author}" : "Saved local image";
             detail = selection.Origin == ArtworkOrigin.Derived ? "Spine derived from the cover" : "Saved for this game";
-            address = remote ? $"Grid #{selection.GridId}\n{selection.ImageUrl}" : null;
+            address = remote ? $"{(hero ? "Hero" : "Grid")} #{selection.GridId}\n{selection.ImageUrl}" : null;
         }
         else
         {
             source = "Nothing saved";
-            detail = game is null ? "" : "The shelf shows a placeholder.";
+            detail = game is null ? "" : hero ? "The Dock shows the cover." : "The shelf shows a placeholder.";
             address = null;
         }
         Attribution.Text = source;
@@ -648,6 +697,9 @@ public partial class ArtworkWindow : Window
 
     private void RenderResults()
     {
+        var heroes = _heroResults;
+        MatchCaption.Text = heroes ? "Heroes for" : "Covers for";
+        System.Windows.Automation.AutomationProperties.SetName(Covers, heroes ? "Heroes" : "Portrait covers");
         MatchRow.Visibility = Matches.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         MatchPrompt.Visibility = Matches.SelectedItem is null ? Visibility.Visible : Visibility.Collapsed;
         var showCovers = _results == Results.Covers;
@@ -659,18 +711,18 @@ public partial class ArtworkWindow : Window
         var (glyph, title, detail, settings) = _results switch
         {
             Results.Searching => ("\uE721", "Searching SteamGridDB…", "", false),
-            Results.LoadingCovers => ("\uEB9F", "Loading covers…", "", false),
+            Results.LoadingCovers => ("\uEB9F", heroes ? "Loading heroes…" : "Loading covers…", "", false),
             _ when blocked && _connection!.State == ArtworkConnectionState.NotConfigured =>
-                ("\uE8D7", "Add a SteamGridDB key", "Online covers need a key. Local images work without one.", true),
+                ("\uE8D7", "Add a SteamGridDB key", "Online images need a key. Local images work without one.", true),
             _ when blocked => ("\uEA39", "SteamGridDB connection failed", _connection!.Status, true),
             _ when _requestError?.Failure == ArtworkFailure.RateLimit => ("\uE823", "Too many requests",
                 _requestError.RetryAfter is { } retry ? $"SteamGridDB is rate limiting. Try again after {retry.ToLocalTime():t}." : _resultsError!, false),
             _ when _requestError?.Failure == ArtworkFailure.Authentication => ("\uEA39", "SteamGridDB connection failed", _resultsError!, true),
             _ when _resultsError is not null => ("\uE783", "The request did not work", _resultsError, false),
             Results.NoMatches => ("\uE721", "No matches", "Try a shorter or different title.", false),
-            Results.ChooseMatch => ("\uE897", "Choose the matching game", "Pick it under “Covers for” to see its covers.", false),
-            Results.NoCovers => ("\uEB9F", "No portrait covers", "Try another match, or choose an image from this PC.", false),
-            _ => ("\uEB9F", "Find a cover", "Search SteamGridDB, or choose an image from this PC.", false)
+            Results.ChooseMatch => ("\uE897", "Choose the matching game", heroes ? "Pick it under “Heroes for” to see its heroes." : "Pick it under “Covers for” to see its covers.", false),
+            Results.NoCovers => ("\uEB9F", heroes ? "No heroes" : "No portrait covers", "Try another match, or choose an image from this PC.", false),
+            _ => ("\uEB9F", heroes ? "Find a hero" : "Find a cover", "Search SteamGridDB, or choose an image from this PC.", false)
         };
         StateGlyph.Text = glyph;
         StateTitle.Text = title;
@@ -684,9 +736,10 @@ public partial class ArtworkWindow : Window
         var hasGame = Game is not null;
         var free = !Writing;
         var loaded = hasGame && free && _work[(int)Lane.Saved] is null;
-        GamePicker.IsEnabled = CoverTab.IsEnabled = SpineTab.IsEnabled = Matches.IsEnabled = Covers.IsEnabled = free;
+        GamePicker.IsEnabled = CoverTab.IsEnabled = SpineTab.IsEnabled = HeroTab.IsEnabled = Matches.IsEnabled = Covers.IsEnabled = free;
         SearchPanel.IsEnabled = ImportButton.IsEnabled = MoreButton.IsEnabled = ResetButton.IsEnabled = hasGame && free;
-        RefreshArtwork.IsEnabled = loaded && _saved?.Cover?.Selection.ImageUrl is not null;
+        RefreshArtwork.IsEnabled = loaded && RemoteSelection?.ImageUrl is not null;
+        RefreshArtwork.Header = Face == ArtworkFace.Hero ? "Refresh saved hero" : "Refresh saved cover";
 
         var (spine, image, _, fit, crop, canCropSpine) = GetPreviewState();
         var derivedPick = _pick is not null && Face == ArtworkFace.Spine;
@@ -696,7 +749,7 @@ public partial class ArtworkWindow : Window
         FillChoice.IsChecked = showFit == ArtworkFit.CenterCrop;
         SpineZoomSlider.Value = crop.Zoom;
         _updating = false;
-        FillChoice.IsEnabled = FitChoice.IsEnabled = loaded && !derivedPick && (_pick is not null || SavedFace is not null);
+        FillChoice.IsEnabled = FitChoice.IsEnabled = loaded && !derivedPick && Face != ArtworkFace.Hero && (_pick is not null || SavedFace is not null);
 
         SpineCropBar.Visibility = spine && image is not null ? Visibility.Visible : Visibility.Collapsed;
         SpineZoomValue.Text = $"{Math.Round(crop.Zoom * 100):0}%";
@@ -718,13 +771,18 @@ public partial class ArtworkWindow : Window
             FitNote.Text = "Switch to Fill to crop.";
             FitNote.Visibility = Visibility.Visible;
         }
+        else if (Face == ArtworkFace.Hero)
+        {
+            FitNote.Text = "Always fills the Dock.";
+            FitNote.Visibility = Visibility.Visible;
+        }
         else
         {
             FitNote.Visibility = Visibility.Collapsed;
         }
 
         SaveButton.Content = _pick is not null
-            ? Face == ArtworkFace.Cover ? "Save cover" : HasCustomSpine ? "Save cover, keep custom spine" : "Save cover and derived spine"
+            ? Face == ArtworkFace.Cover ? "Save cover" : Face == ArtworkFace.Hero ? "Save hero" : HasCustomSpine ? "Save cover, keep custom spine" : "Save cover and derived spine"
             : FitPending && CropPending ? "Apply changes"
             : CropPending ? "Apply crop"
             : FitPending ? "Apply fit"

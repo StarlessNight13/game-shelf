@@ -20,6 +20,13 @@ public static class ArtworkImage
     internal static BitmapSource DecodeToFill(byte[] bytes, int fillWidth, int fillHeight)
         => Decode(bytes, ArtworkDecodeTarget.MaximumWidth, ArtworkDecodeTarget.MaximumHeight, fillWidth, fillHeight);
 
+    /// <summary>
+    /// <see cref="DecodeToFill"/> for wide hero images. The cover's 660-pixel width cap would leave a hero only about
+    /// 210 pixels tall, less than Dock draws.
+    /// </summary>
+    internal static BitmapSource DecodeHero(byte[] bytes, int fillWidth, int fillHeight)
+        => Decode(bytes, ArtworkDecodeTarget.HeroMaximumWidth, ArtworkDecodeTarget.MaximumHeight, fillWidth, fillHeight);
+
     private static BitmapSource Decode(byte[] bytes, int maximumWidth, int maximumHeight, int fillWidth, int fillHeight)
     {
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS

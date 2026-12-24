@@ -43,7 +43,7 @@
                             CornerRadius="20"
                             ClipToBounds="True">
                         <Grid>
-                            <Image Source="{Binding Cover}" Stretch="UniformToFill"
+                            <Image Source="{Binding DockArtwork}" Stretch="UniformToFill"
                                    Visibility="Collapsed" />
                         </Grid>
                     </Border>

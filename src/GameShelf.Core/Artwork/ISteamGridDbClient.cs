@@ -4,7 +4,8 @@ namespace GameShelf.Core.Artwork;
 public sealed record ArtworkGame(int Id, string Name);
 public sealed record ArtworkCandidate(int Id, Uri ImageUrl, int Width, int Height, string Author, int Score = 0, Uri? ThumbnailUrl = null);
 public enum ArtworkOrigin { Manual, Automatic, Derived }
-public enum ArtworkFace { Cover, Spine }
+/// <summary>Cover and Spine are the two Shelf faces; Hero is an optional wide image that Dock shows instead of the cover.</summary>
+public enum ArtworkFace { Cover, Spine, Hero }
 public enum ArtworkFit { CenterCrop, Fit }
 
 public interface ISteamGridDbClient
@@ -13,5 +14,7 @@ public interface ISteamGridDbClient
         => Task.FromResult<ArtworkGame?>(null);
     Task<IReadOnlyList<ArtworkGame>> SearchAsync(string term, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ArtworkCandidate>> GetPortraitsAsync(int gameId, CancellationToken cancellationToken = default);
+    /// <summary>Wide hero banners, for Dock.</summary>
+    Task<IReadOnlyList<ArtworkCandidate>> GetHeroesAsync(int gameId, CancellationToken cancellationToken = default);
     Task<byte[]> DownloadAsync(Uri imageUrl, CancellationToken cancellationToken = default);
 }

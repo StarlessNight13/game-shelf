@@ -9,6 +9,8 @@ public readonly record struct ArtworkDecodeTarget
 {
     public const int MaximumWidth = 660;
     public const int MaximumHeight = 930;
+    /// <summary>Width cap for hero images, which are about three times as wide as tall.</summary>
+    public const int HeroMaximumWidth = 1920;
     private readonly bool _reduced;
     private readonly int _coverWidth, _coverHeight, _spineWidth, _spineHeight;
 
@@ -23,15 +25,17 @@ public readonly record struct ArtworkDecodeTarget
         coverHeight = Math.Min(coverHeight, MaximumHeight);
         spineWidth = Math.Min(spineWidth, MaximumWidth);
         spineHeight = spineWidth == 0 ? 0 : Math.Min(spineHeight, MaximumHeight);
-        // One canonical value for the full decode, so equality means "no reload needed".
-        if (coverWidth == MaximumWidth && coverHeight == MaximumHeight
-            && spineWidth == MaximumWidth && spineHeight == MaximumHeight) return;
         _reduced = true;
         _coverWidth = coverWidth; _coverHeight = coverHeight;
         _spineWidth = spineWidth; _spineHeight = spineHeight;
     }
 
+    /// <summary>Every face at full size, including the hero.</summary>
     public static ArtworkDecodeTarget Full => default;
+    /// <summary>Cover and spine at full size, without the hero that Shelf never draws.</summary>
+    public static ArtworkDecodeTarget ShelfFull => new(MaximumWidth, MaximumHeight, MaximumWidth, MaximumHeight);
+    /// <summary>True when hero images are loaded: for Dock targets and the full decode.</summary>
+    public bool IncludesHero => !_reduced || _spineWidth == 0;
     public int CoverWidth => _reduced ? _coverWidth : MaximumWidth;
     public int CoverHeight => _reduced ? _coverHeight : MaximumHeight;
     public int SpineWidth => _reduced ? _spineWidth : MaximumWidth;
@@ -39,7 +43,8 @@ public readonly record struct ArtworkDecodeTarget
 
     /// <summary>True when any face could need more pixels than under <paramref name="other"/>.</summary>
     internal bool Exceeds(ArtworkDecodeTarget other) => CoverWidth > other.CoverWidth || CoverHeight > other.CoverHeight
-        || SpineWidth > other.SpineWidth || SpineHeight > other.SpineHeight;
+        || SpineWidth > other.SpineWidth || SpineHeight > other.SpineHeight
+        || IncludesHero && !other.IncludesHero;
 
     /// <summary>Box for a cover image; <paramref name="derivedSpineZoom"/> is set when the spine is cropped from it.</summary>
     internal (int Width, int Height) CoverFill(double? derivedSpineZoom)

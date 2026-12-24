@@ -134,6 +134,9 @@ public sealed record LiquidDockItemRenderState
     /// <summary>Caller-owned artwork image reused across frames without cloning or disposal.</summary>
     public ImageSource? Artwork { get; init; }
 
+    /// <summary>True for a wide hero, which fills the slot's own shape instead of the square used for covers.</summary>
+    public bool IsHero { get; init; }
+
     /// <summary>Left edge of this item's horizontal slot in stage space.</summary>
     public required double SlotLeft { get; init; }
 
@@ -150,7 +153,7 @@ public sealed record LiquidDockItemRenderState
     public double BleedImageCenterY { get; init; } = double.NaN;
 
     /// <summary>
-    /// Optional explicit square span for the Liquid Bleed artwork before aspect-fill cropping.
+    /// Optional explicit square span (for a hero, the width) for the Liquid Bleed artwork before aspect-fill cropping.
     /// When <see cref="double.NaN"/>, computed from the extended slot width and dock height.
     /// </summary>
     public double BleedImageSpan { get; init; } = double.NaN;

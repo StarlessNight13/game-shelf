@@ -59,10 +59,19 @@ public sealed class SteamGridDbClient(HttpClient http, Func<string?> readKey) : 
         { throw new ArtworkRequestException("SteamGridDB returned unsupported game data."); }
     }
 
-    public async Task<IReadOnlyList<ArtworkCandidate>> GetPortraitsAsync(int gameId, CancellationToken cancellationToken = default)
+    private const string StaticImageFilter = "mimes=image/png,image/jpeg&types=static&nsfw=false&humor=false&epilepsy=false";
+
+    public Task<IReadOnlyList<ArtworkCandidate>> GetPortraitsAsync(int gameId, CancellationToken cancellationToken = default)
+        => GetCandidatesAsync("grids", gameId, $"dimensions=600x900,342x482,660x930&{StaticImageFilter}&limit=50", landscape: false, cancellationToken);
+
+    public Task<IReadOnlyList<ArtworkCandidate>> GetHeroesAsync(int gameId, CancellationToken cancellationToken = default)
+        => GetCandidatesAsync("heroes", gameId, StaticImageFilter, landscape: true, cancellationToken);
+
+    private async Task<IReadOnlyList<ArtworkCandidate>> GetCandidatesAsync(string kind, int gameId, string query, bool landscape,
+        CancellationToken cancellationToken)
     {
         if (gameId <= 0) throw new ArtworkRequestException("Select a valid game match.");
-        using var document = await GetJsonAsync($"grids/game/{gameId}?dimensions=600x900,342x482,660x930&mimes=image/png,image/jpeg&types=static&nsfw=false&humor=false&epilepsy=false&limit=50", cancellationToken);
+        using var document = await GetJsonAsync($"{kind}/game/{gameId}?{query}", cancellationToken);
         try
         {
             var candidates = new List<ArtworkCandidate>();
@@ -74,7 +83,7 @@ public sealed class SteamGridDbClient(HttpClient http, Func<string?> readKey) : 
                 if (item.TryGetProperty("type", out var type) && type.GetString() != "static") continue;
                 var width = PositiveId(item, "width");
                 var height = PositiveId(item, "height");
-                if (width >= height || width > 4096 || height > 4096) continue;
+                if ((landscape ? width <= height : width >= height) || width > 4096 || height > 4096) continue;
                 if (!Uri.TryCreate(Text(item, "url", 2048), UriKind.Absolute, out var url) || !IsImageUrl(url)) continue;
                 var author = item.TryGetProperty("author", out var authorData) ? Text(authorData, "name", 200) : "Unknown";
                 var score = item.TryGetProperty("score", out var rating) && rating.TryGetInt32(out var parsed) ? parsed : 0;

@@ -11,7 +11,11 @@ internal sealed class CoverItem(ArtworkCandidate candidate) : INotifyPropertyCha
     private bool _failed;
     public event PropertyChangedEventHandler? PropertyChanged;
     public ArtworkCandidate Candidate { get; } = candidate;
-    public string Label => $"Cover by {Candidate.Author}, {Candidate.Width} × {Candidate.Height}";
+    public string Label => $"{(IsWide ? "Hero" : "Cover")} by {Candidate.Author}, {Candidate.Width} × {Candidate.Height}";
+    private bool IsWide => Candidate.Width > Candidate.Height;
+    public double TileWidth => IsWide ? 280 : 100;
+    public double TileHeight => IsWide ? 92 : 150;
+    public (int Width, int Height) DecodeSize => IsWide ? (560, 360) : (240, 360);
     public bool Requested { get; set; }
     public BitmapSource? Thumbnail { get => _thumbnail; set { _thumbnail = value; PropertyChanged?.Invoke(this, new(nameof(Thumbnail))); } }
     public bool Failed { get => _failed; set { _failed = value; PropertyChanged?.Invoke(this, new(nameof(Failed))); } }
@@ -55,7 +59,7 @@ internal sealed class CoverThumbnails(ISteamGridDbClient client)
             try
             {
                 var bytes = await client.DownloadAsync(item.Candidate.ThumbnailUrl ?? item.Candidate.ImageUrl, token);
-                var image = await Task.Run(() => ArtworkImage.Decode(bytes, 240, 360), token);
+                var image = await Task.Run(() => ArtworkImage.Decode(bytes, item.DecodeSize.Width, item.DecodeSize.Height), token);
                 if (!token.IsCancellationRequested) item.Thumbnail = image;
             }
             // A thumbnail is a convenience: any failure leaves a placeholder and the picker keeps working.

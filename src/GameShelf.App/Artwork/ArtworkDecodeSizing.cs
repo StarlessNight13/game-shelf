@@ -31,13 +31,13 @@ internal static class ArtworkDecodeSizing
     internal static ArtworkDecodeTarget Shelf(double itemScale, double maximumDpiScale)
     {
         var scale = itemScale * maximumDpiScale;
-        if (!IsPositive(itemScale) || !IsPositive(maximumDpiScale)) return ArtworkDecodeTarget.Full;
+        if (!IsPositive(itemScale) || !IsPositive(maximumDpiScale)) return ArtworkDecodeTarget.ShelfFull;
         foreach (var step in ShelfSteps)
             if (scale <= step + 1e-6)
                 return new(Pixels((ShelfMetrics.CoverWidth - 2 * ShelfMetrics.CaseBorderThickness) * step),
                     Pixels(ShelfMetrics.CaseInnerHeight * step),
                     Pixels(ShelfMetrics.SpineInnerWidth * step), Pixels(ShelfMetrics.CaseInnerHeight * step));
-        return ArtworkDecodeTarget.Full;
+        return ArtworkDecodeTarget.ShelfFull;
     }
 
     internal static ArtworkDecodeTarget Dock(double dockHeight, double widthPercent, double workAreaWidth,

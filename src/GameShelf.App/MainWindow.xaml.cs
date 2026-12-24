@@ -13,6 +13,7 @@ using GameShelf.App.Discovery;
 using GameShelf.App.Hosting;
 using GameShelf.App.Launching;
 using GameShelf.App.Views;
+using GameShelf.Core.Artwork;
 using GameShelf.Core.Catalog;
 using GameShelf.Core.LibraryFiltering;
 using GameShelf.Core.Discovery;
@@ -1087,12 +1088,12 @@ public partial class MainWindow : Window
             desktopDock.ShowLaunchFeedback(gameId, state);
     }
 
-    private void OpenArtwork(string? gameId = null)
+    private void OpenArtwork(string? gameId = null, ArtworkFace face = ArtworkFace.Cover)
     {
         var allGames = (_library?.Snapshot.Games ?? _games).Select(Preferences.ApplyMetadata).ToArray();
         if (allGames.Length == 0 || _artworkWindow is not null || _metadataWindow is not null) return;
         CloseShelfFilterPanel();
-        _artworkWindow = new ArtworkWindow(allGames, _artworkCache, _artworkConnection, gameId) { Owner = (Window?)_settingsWindow ?? this };
+        _artworkWindow = new ArtworkWindow(allGames, _artworkCache, _artworkConnection, gameId, face) { Owner = (Window?)_settingsWindow ?? this };
         _artworkWindow.ArtworkChanged += Artwork_Changed;
         var settingsRequested = false;
         _artworkWindow.SettingsRequested += (_, _) => { settingsRequested = true; _artworkWindow.Close(); };
@@ -1111,7 +1112,11 @@ public partial class MainWindow : Window
             || _metadataWindow is not null || _settingsWindow is not null || _artworkWindow is not null) return;
         var original = _library.Snapshot.Games.FirstOrDefault(game => game.Id == request.Game.Id);
         if (original is null) return;
-        if (request.Action == GameAction.Artwork) { OpenArtwork(original.Id); return; }
+        if (request.Action == GameAction.Artwork)
+        {
+            OpenArtwork(original.Id, _layoutMode == LayoutMode.Dock ? ArtworkFace.Hero : ArtworkFace.Cover);
+            return;
+        }
         if (_settings?.Loaded.CanSave != true) return;
         if (request.Action == GameAction.ToggleFavorite)
         {

@@ -112,6 +112,8 @@ public sealed class ArtworkConnection : ISteamGridDbClient, IDisposable
         => RequestAsync(t => _client.FindSteamGameAsync(appId, t), token);
     public Task<IReadOnlyList<ArtworkCandidate>> GetPortraitsAsync(int id, CancellationToken token = default)
         => RequestAsync(t => _client.GetPortraitsAsync(id, t), token);
+    public Task<IReadOnlyList<ArtworkCandidate>> GetHeroesAsync(int id, CancellationToken token = default)
+        => RequestAsync(t => _client.GetHeroesAsync(id, t), token);
     public Task<byte[]> DownloadAsync(Uri url, CancellationToken token = default)
         => RequestAsync(t => _client.DownloadAsync(url, t), token, authenticates: false);
     public void Dispose()

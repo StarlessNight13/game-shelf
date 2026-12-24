@@ -46,6 +46,7 @@ public sealed class GameCasePresentation : INotifyPropertyChanged
     {
         var previousCover = Cover;
         var previousSpine = Spine;
+        var previousDockArtwork = DockArtwork;
         var previousTitle = ShowSpineTitle;
         var previousDerived = IsDerivedSpine;
         var previousCoverStretch = CoverStretch;
@@ -53,6 +54,7 @@ public sealed class GameCasePresentation : INotifyPropertyChanged
         var previousSpineCrop = SpineCrop;
         var previousSpineBrush = SpineBrush;
         Cover = cachedArtwork?.Cover?.Image ?? _sampleCover.Value;
+        Hero = cachedArtwork?.Hero?.Image;
         Spine = cachedArtwork?.Spine?.Image ?? _sampleSpine.Value;
         ShowSpineTitle = Spine is null || cachedArtwork?.Spine?.Selection.Origin == ArtworkOrigin.Derived;
         IsDerivedSpine = cachedArtwork?.Spine?.Selection.Origin == ArtworkOrigin.Derived;
@@ -67,6 +69,7 @@ public sealed class GameCasePresentation : INotifyPropertyChanged
         else if (!ReferenceEquals(previousSpine, Spine) || previousSpineStretch != SpineStretch || !Equals(previousSpineCrop, SpineCrop) || SpineBrush is null)
             SpineBrush = ArtworkCropRenderer.CreateSpineBrush(Spine, nextSpineFit, SpineCrop, freeze: true);
         if (!ReferenceEquals(previousCover, Cover)) PropertyChanged?.Invoke(this, new(nameof(Cover)));
+        if (!ReferenceEquals(previousDockArtwork, DockArtwork)) PropertyChanged?.Invoke(this, new(nameof(DockArtwork)));
         if (!ReferenceEquals(previousSpine, Spine)) PropertyChanged?.Invoke(this, new(nameof(Spine)));
         if (previousTitle != ShowSpineTitle) PropertyChanged?.Invoke(this, new(nameof(ShowSpineTitle)));
         if (previousDerived != IsDerivedSpine) PropertyChanged?.Invoke(this, new(nameof(IsDerivedSpine)));
@@ -85,6 +88,10 @@ public sealed class GameCasePresentation : INotifyPropertyChanged
     public string SpineLabel => Game.IsDemo ? "DEMO" : "NO ART";
     public Brush Tint { get; }
     public BitmapSource? Cover { get; private set; }
+    /// <summary>The wide image chosen for Dock, if any. Shelf never shows it.</summary>
+    public BitmapSource? Hero { get; private set; }
+    /// <summary>What Dock shows: the hero, or the cover when none is saved.</summary>
+    public BitmapSource? DockArtwork => Hero ?? Cover;
     public BitmapSource? Spine { get; private set; }
     public bool ShowSpineTitle { get; private set; }
     public bool IsDerivedSpine { get; private set; }

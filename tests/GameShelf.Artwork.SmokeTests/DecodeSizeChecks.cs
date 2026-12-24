@@ -14,8 +14,8 @@ internal static partial class Program
         Check(ArtworkDecodeSizing.Shelf(1, 1) == new ArtworkDecodeTarget(292, 428, 48, 428), "Shelf 100% target is wrong.");
         Check(ArtworkDecodeSizing.Shelf(1, 1.5) == new ArtworkDecodeTarget(438, 642, 72, 642), "Shelf 150% target is wrong.");
         Check(ArtworkDecodeSizing.Shelf(1, 2) == new ArtworkDecodeTarget(584, 856, 96, 856), "Shelf 200% target is wrong.");
-        Check(ArtworkDecodeSizing.Shelf(1, 2.5) == ArtworkDecodeTarget.Full && ArtworkDecodeSizing.Shelf(1.5, 2) == ArtworkDecodeTarget.Full
-            && ArtworkDecodeSizing.Shelf(double.NaN, 1) == ArtworkDecodeTarget.Full, "Large or unusable Shelf input must decode fully.");
+        Check(ArtworkDecodeSizing.Shelf(1, 2.5) == ArtworkDecodeTarget.ShelfFull && ArtworkDecodeSizing.Shelf(1.5, 2) == ArtworkDecodeTarget.ShelfFull
+            && ArtworkDecodeSizing.Shelf(double.NaN, 1) == ArtworkDecodeTarget.ShelfFull, "Large or unusable Shelf input must decode fully.");
         Check(ArtworkDecodeSizing.Shelf(.97, 1) == ArtworkDecodeSizing.Shelf(1, 1)
             && ArtworkDecodeSizing.Shelf(1.02, 1) == ArtworkDecodeSizing.Shelf(1.25, 1), "Shelf sizes are not quantized upward.");
         foreach (var dpi in new[] { 1, 1.25, 1.5, 1.75, 2, 2.5, 3 })
@@ -26,6 +26,15 @@ internal static partial class Program
                 Check(target.CoverWidth >= Math.Min(660, 292 * scale - .001) && target.CoverHeight >= Math.Min(930, 428 * scale - .001)
                     && target.SpineWidth >= Math.Min(660, 48 * scale - .001), "Shelf target is below the drawn size.");
             }
+
+        Check(!ArtworkDecodeSizing.Shelf(1, 1).IncludesHero && !ArtworkDecodeTarget.ShelfFull.IncludesHero && ArtworkDecodeTarget.Full.IncludesHero
+            && ArtworkDecodeSizing.Dock(280, 100, 1920, 200, 1).IncludesHero, "Only Dock and the editor need heroes.");
+        Check(new ArtworkDecodeTarget(256, 256).Exceeds(ArtworkDecodeSizing.Shelf(1, 1)), "Entering Dock must load heroes without the shrink delay.");
+
+        // A wide slot must not blow a hero up to a square; a narrow slot keeps the square height, and the wave zoom carries over.
+        Check(LiquidDockRenderer.ComputeHeroTargetHeight(632, 600, 1) == 146 && LiquidDockRenderer.ComputeHeroTargetHeight(146, 60, 1) == 146,
+            "Hero target height does not follow the Dock height.");
+        Check(Math.Abs(LiquidDockRenderer.ComputeHeroTargetHeight(632 * 1.06, 600, 1) - 146 * 1.06) < 1e-9, "Hero lost the wave zoom.");
 
         Check(ArtworkDecodeSizing.Dock(280, 100, 1920, 200, 1) == new ArtworkDecodeTarget(256, 256), "Dock 100% target is wrong.");
         Check(ArtworkDecodeSizing.Dock(280, 100, 1920, 200, 1.5) == new ArtworkDecodeTarget(384, 384), "Dock 150% target is wrong.");
@@ -99,6 +108,54 @@ internal static partial class Program
         Check(Size(separate.Cover!) == (292, 438) && Size(separate.Spine!) is (49 or 50, 428), "A separate spine was not sized for the spine.");
         await cache.SetPresentationAsync("separate", ArtworkFace.Spine, ArtworkFit.CenterCrop, new ArtworkCrop(.5, .5, 2));
         Check((await cache.LoadAsync("separate", shelf)).Spine!.Image.PixelHeight == 856, "Spine zoom was ignored.");
+    }
+
+    private static async Task CheckHeroCacheAsync(string root)
+    {
+        var cache = new ArtworkCache(root);
+        var dock = new ArtworkDecodeTarget(256, 256);
+        var bytes = CreateImage(1920, 620, 3);
+        await cache.SaveAsync("hero", ArtworkFace.Cover, CreateImage(600, 900, 3), ArtworkFit.CenterCrop);
+        await cache.SaveAsync("hero", ArtworkFace.Hero, bytes, ArtworkFit.CenterCrop,
+            new ArtworkCandidate(9, new Uri("https://cdn2.steamgriddb.com/hero/fixture.png"), 1920, 620, "Fixture author"));
+        var drawn = await new ArtworkCache(root).LoadAsync("hero", dock);
+        Check(drawn is { HasError: false, Hero.Selection.GridId: 9, Hero.Image.PixelHeight: 256 } && drawn.Hero.Image.PixelWidth is >= 792 and <= 793,
+            "A hero must fill the Dock height.");
+        Check(drawn.Cover is not null && drawn.Spine!.Selection.Blob == drawn.Cover.Selection.Blob, "A hero changed the cover or its derived spine.");
+        Check((await cache.LoadAsync("hero")).Hero!.Image.PixelWidth == 1920, "The editor lost hero detail.");
+        Check((await cache.LoadAsync("hero", ArtworkDecodeSizing.Shelf(1, 1))) is { Hero: null, HasError: false, Cover: not null }, "Shelf loaded a hero.");
+
+        await cache.SaveAsync("hero", ArtworkFace.Cover, CreateImage(600, 900, 4), ArtworkFit.CenterCrop); // Cleans up unreferenced blobs.
+        var kept = await cache.LoadAsync("hero", dock);
+        Check(kept is { Hero: not null, HasError: false }, "Saving a cover dropped the hero.");
+        var game = new GameEntry("hero", "Hero", "Manual", "#000000");
+        var shown = new GameShelf.App.Presentation.GameCasePresentation(game, cachedArtwork: kept);
+        Check(ReferenceEquals(shown.DockArtwork, kept.Hero!.Image) && ReferenceEquals(shown.Cover, kept.Cover!.Image), "Dock did not prefer the hero.");
+        await cache.ResetAsync("hero", ArtworkFace.Hero);
+        var reset = await cache.LoadAsync("hero", dock);
+        shown.UpdateArtwork(reset);
+        Check(reset is { Hero: null, Cover: not null, Spine: not null } && ReferenceEquals(shown.DockArtwork, reset.Cover.Image),
+            "Resetting the hero did not return Dock to the cover.");
+
+        // One image used for both faces decodes separately, because the caps differ.
+        await cache.SaveAsync("same", ArtworkFace.Cover, bytes, ArtworkFit.CenterCrop);
+        await cache.SaveAsync("same", ArtworkFace.Hero, bytes, ArtworkFit.CenterCrop);
+        var same = await cache.LoadAsync("same");
+        Check(same.Cover!.Image.PixelWidth == 660 && same.Hero!.Image.PixelWidth == 1920, "Cover and hero decodes were mixed.");
+        await cache.SaveAsync("damaged", ArtworkFace.Hero, bytes, ArtworkFit.CenterCrop);
+        File.WriteAllBytes(Directory.GetFiles(root, "*.image", SearchOption.AllDirectories).MaxBy(File.GetLastWriteTimeUtc)!, [1]);
+        Check((await cache.LoadAsync("damaged", dock)).HasError && (await cache.InspectAsync("damaged")).HasError, "A damaged hero was not reported.");
+
+        // Shelf never reads heroes, so entering Dock must look again even for games that had no artwork there.
+        await cache.SaveAsync("hero-only", ArtworkFace.Hero, bytes, ArtworkFit.CenterCrop);
+        using var refresh = ArtworkRefreshController.Sized(cache.LoadAsync, _ => { }, TimeSpan.FromMinutes(1));
+        refresh.SetDecodeTarget(ArtworkDecodeSizing.Shelf(1, 1));
+        refresh.SetGames([new GameEntry("hero-only", "Hero only", "Manual", "#000000")]);
+        await refresh.WhenIdle;
+        Check(refresh.Artwork["hero-only"].Hero is null, "Shelf refresh loaded a hero.");
+        refresh.SetDecodeTarget(dock);
+        await refresh.WhenIdle;
+        Check(refresh.Artwork["hero-only"].Hero is not null, "Entering Dock did not load the hero.");
     }
 
     private static async Task CheckBlobVerificationAsync(string root)

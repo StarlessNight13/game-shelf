@@ -515,6 +515,18 @@ public sealed class LiquidDockRenderer : FrameworkElement
 
     }
 
+    /// <summary>
+    /// Height a hero has to fill. A cover's square grows with the slot width, so a wide slot would crop a hero to a thin,
+    /// enlarged strip; this keeps the height that narrow slots already use, with the same wave zoom.
+    /// </summary>
+    internal static double ComputeHeroTargetHeight(double span, double slotWidth, double visualScale)
+    {
+        var height = (LiquidDockGeometry.EdgeHeightBleed + LiquidDockRenderMetrics.BleedImageVerticalPadding) * visualScale;
+        var restSpan = Math.Max(slotWidth + LiquidDockRenderMetrics.BleedImageHorizontalPadding * visualScale, height);
+        var zoom = Math.Clamp(span / restSpan, 1.0, 1.0 + 1.2 * LiquidDockRenderMetrics.BleedWaveScaleBoost);
+        return Math.Min(span, height * zoom);
+    }
+
     private static void DrawBleedArtwork(
         DrawingContext dc,
         LiquidDockItemRenderState item,
@@ -567,8 +579,9 @@ public sealed class LiquidDockRenderer : FrameworkElement
             centerX = item.CenterX;
         }
 
-        var targetSquare = new Rect(centerX - span * 0.5, centerY - span * 0.5, span, span);
-        var drawRect = LiquidDockGeometryBuilder.ComputeAspectFillRect(item.Artwork, targetSquare);
+        var targetHeight = item.IsHero ? ComputeHeroTargetHeight(span, slotW, visualScale) : span;
+        var target = new Rect(centerX - span * 0.5, centerY - targetHeight * 0.5, span, targetHeight);
+        var drawRect = LiquidDockGeometryBuilder.ComputeAspectFillRect(item.Artwork, target);
         if (!drawRect.IsEmpty)
             dc.DrawImage(item.Artwork, drawRect);
     }

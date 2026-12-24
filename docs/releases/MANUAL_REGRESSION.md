@@ -1,5 +1,12 @@
 # Windows release acceptance checklist
 
+## Dock hero artwork (2026-12-24)
+
+The artwork editor has a **Hero** tab. A saved hero replaces the cover in the Dock only.
+
+- Windows Release restore/build passed with zero warnings and errors in an isolated copy. Artwork `--background`, LiquidDock, App `--background` and App `--background --dock-only` passed. Offscreen renders with synthetic images filled every Dock slot in Edge-Connected and Floating with 4 and 30 games; these are not desktop acceptance. SteamGridDB heroes were checked against fixtures only, not the live service.
+- [ ] Pending an authorized Windows desktop session and a SteamGridDB key: list heroes for a real match, save one, and capture the Dock before/after in Edge-Connected and Floating with few and many games, at rest, hovered and during a launch animation. Confirm the hero fills each slot without gaps, the Shelf is unchanged, and **Reset this face** returns the cover.
+
 ## Desktop game menu input
 
 The Explorer-hosted Dock uses the same temporary foreground window as Shelf to receive game-menu clicks. **Remove from shelf** saves the selected game's hidden state.

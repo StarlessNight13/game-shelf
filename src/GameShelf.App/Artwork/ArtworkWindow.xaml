@@ -7,7 +7,7 @@
     <ResourceDictionary>
       <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="../Settings/SettingsStyles.xaml"/></ResourceDictionary.MergedDictionaries>
 
-      <!-- Two-choice segmented switch built from radio buttons. -->
+      <!-- Segmented switch built from radio buttons. -->
       <Style x:Key="SegmentHost" TargetType="Border">
         <Setter Property="CornerRadius" Value="6"/>
         <Setter Property="Padding" Value="2"/>
@@ -73,7 +73,7 @@
         </ControlTemplate></Setter.Value></Setter>
       </Style>
       <DataTemplate x:Key="CoverImage">
-        <Grid Width="100" Height="150" Background="{DynamicResource ControlAltFillColorSecondaryBrush}">
+        <Grid Width="{Binding TileWidth}" Height="{Binding TileHeight}" Background="{DynamicResource ControlAltFillColorSecondaryBrush}">
           <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
             <TextBlock Style="{StaticResource GlyphText}" Text="&#xEB9F;" FontSize="24" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
             <TextBlock x:Name="Unavailable" Style="{StaticResource CaptionText}" Text="No preview" Margin="0,4,0,0" Visibility="Collapsed"/>
@@ -114,6 +114,8 @@
         <StackPanel Orientation="Horizontal" AutomationProperties.Name="Artwork face">
           <RadioButton x:Name="CoverTab" Style="{StaticResource Segment}" GroupName="Face" Content="Cover" IsChecked="True" Checked="Face_Changed"/>
           <RadioButton x:Name="SpineTab" Style="{StaticResource Segment}" GroupName="Face" Content="Spine" Checked="Face_Changed"/>
+          <RadioButton x:Name="HeroTab" Style="{StaticResource Segment}" GroupName="Face" Content="Hero" Checked="Face_Changed"
+                       ToolTip="Wide image shown in the Dock instead of the cover"/>
         </StackPanel>
       </Border>
       <Button x:Name="SettingsLink" Grid.Column="2" Style="{StaticResource SubtleIconButton}" Content="&#xE713;" Margin="8,0,0,0"
@@ -230,7 +232,7 @@
       </Grid>
       <Grid x:Name="MatchRow" Grid.Row="1" Margin="0,8,0,0" Visibility="Collapsed">
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-        <TextBlock Style="{StaticResource CaptionText}" Text="Covers for" VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <TextBlock x:Name="MatchCaption" Style="{StaticResource CaptionText}" Text="Covers for" VerticalAlignment="Center" Margin="0,0,8,0"/>
         <ComboBox x:Name="Matches" Grid.Column="1" DisplayMemberPath="Name" MinHeight="32" HorizontalAlignment="Stretch"
                   SelectionChanged="Match_Changed" AutomationProperties.Name="SteamGridDB game"/>
         <TextBlock x:Name="MatchPrompt" Grid.Column="1" Style="{StaticResource SecondaryText}" Text="Choose a game…" Margin="12,0,32,0"

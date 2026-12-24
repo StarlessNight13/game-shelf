@@ -168,7 +168,7 @@ public sealed partial class DockView
 
         var game = _games[index];
         var presentation = EnsurePresentation(game);
-        cover = presentation.Cover;
+        cover = presentation.DockArtwork;
         placeholderOrDemo = game.IsDemo || cover is null;
         anchor = new Point(centerX, centerY);
         return true;

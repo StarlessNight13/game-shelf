@@ -13,7 +13,7 @@ public sealed record ArtworkSelection(string Blob, ArtworkFit Fit, string Source
     ArtworkOrigin Origin = ArtworkOrigin.Manual, int? GameId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ArtworkCrop? Crop = null);
 public sealed record CachedArtworkFace(BitmapSource Image, ArtworkSelection Selection);
-public sealed record CachedGameArtwork(CachedArtworkFace? Cover, CachedArtworkFace? Spine, bool HasError = false);
+public sealed record CachedGameArtwork(CachedArtworkFace? Cover, CachedArtworkFace? Spine, bool HasError = false, CachedArtworkFace? Hero = null);
 internal readonly record struct ArtworkCacheInspection(bool HasCover, bool HasSpine, bool SpineMatchesCover, bool SpineIsDerived, bool HasError);
 
 /// <summary>Per-game atomic selections, immutable content blobs and cross-process write exclusion.</summary>
@@ -25,7 +25,18 @@ public sealed class ArtworkCache(string root)
     private const int MaxVerifiedEntries = 4096;
     // Blobs whose content matched their name in this process, with the file state that was hashed.
     private static readonly ConcurrentDictionary<string, (long Length, DateTime LastWriteUtc)> VerifiedBlobs = new(StringComparer.OrdinalIgnoreCase);
-    private sealed record Selections(int Version = 1, ArtworkSelection? Cover = null, ArtworkSelection? Spine = null);
+    private sealed record Selections(int Version = 1, ArtworkSelection? Cover = null, ArtworkSelection? Spine = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ArtworkSelection? Hero = null)
+    {
+        public ArtworkSelection? For(ArtworkFace face) => face switch
+        { ArtworkFace.Cover => Cover, ArtworkFace.Spine => Spine, _ => Hero };
+        public Selections With(ArtworkFace face, ArtworkSelection? selection) => face switch
+        {
+            ArtworkFace.Cover => this with { Cover = selection },
+            ArtworkFace.Spine => this with { Spine = selection },
+            _ => this with { Hero = selection }
+        };
+    }
     public static string DefaultRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameShelf", "artwork");
     private string DirectoryFor(string gameId) => Path.Combine(root, Hash(Encoding.UTF8.GetBytes(gameId)));
     private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
@@ -52,7 +63,7 @@ public sealed class ArtworkCache(string root)
     public Task<CachedGameArtwork> LoadAsync(string gameId, CancellationToken cancellationToken = default)
         => LoadAsync(gameId, ArtworkDecodeTarget.Full, cancellationToken);
 
-    /// <summary>Loads both faces decoded no larger than <paramref name="target"/> needs, including this game's spine zoom.</summary>
+    /// <summary>Loads the faces decoded no larger than <paramref name="target"/> needs, including this game's spine zoom.</summary>
     public Task<CachedGameArtwork> LoadAsync(string gameId, ArtworkDecodeTarget target, CancellationToken cancellationToken = default) => Task.Run(async () =>
     {
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
@@ -77,7 +88,11 @@ public sealed class ArtworkCache(string root)
                 var spine = cover is not null && selections.Spine?.Blob == cover.Selection.Blob
                     ? new CachedArtworkFace(cover.Image, selections.Spine)
                     : await LoadFaceAsync(directory, selections.Spine, target.SpineFill(spineZoom), cancellationToken, retryOnRace: attempt == 0);
-                return new CachedGameArtwork(cover, spine, selections.Cover is not null && cover is null || selections.Spine is not null && spine is null);
+                var wantsHero = target.IncludesHero && selections.Hero is not null;
+                var hero = wantsHero ? await LoadFaceAsync(directory, selections.Hero, (target.CoverWidth, target.CoverHeight),
+                    cancellationToken, retryOnRace: attempt == 0, hero: true) : null;
+                return new CachedGameArtwork(cover, spine, selections.Cover is not null && cover is null
+                    || selections.Spine is not null && spine is null || wantsHero && hero is null, hero);
             }
             catch (Exception e) when (attempt == 0 && e is IOException or UnauthorizedAccessException && Directory.Exists(directory))
             {
@@ -124,7 +139,8 @@ public sealed class ArtworkCache(string root)
                 var spineOk = selections.Spine is not null && selections.Cover is not null && selections.Spine.Blob == selections.Cover.Blob
                     ? coverOk
                     : await VerifyFaceHashAsync(directory, selections.Spine, cancellationToken, retryOnRace: attempt == 0);
-                var hasError = selections.Cover is not null && !coverOk || selections.Spine is not null && !spineOk;
+                var hasError = selections.Cover is not null && !coverOk || selections.Spine is not null && !spineOk
+                    || selections.Hero is not null && !await VerifyFaceHashAsync(directory, selections.Hero, cancellationToken, retryOnRace: attempt == 0);
                 return new ArtworkCacheInspection(
                     coverOk,
                     spineOk,
@@ -164,8 +180,9 @@ public sealed class ArtworkCache(string root)
         var selection = new ArtworkSelection(blob, fit, candidate is null ? "Local image" : "SteamGridDB", candidate?.ImageUrl.AbsoluteUri,
             candidate?.Id, candidate?.Author, GameId: matchedGameId, Crop: normalizedCrop);
         await WriteAtomicAsync(Path.Combine(directory, blob), bytes, cancellationToken);
-        CacheDecoded((hash, ArtworkDecodeTarget.MaximumWidth, ArtworkDecodeTarget.MaximumHeight), decoded);
-        var updated = face == ArtworkFace.Cover ? selections with { Cover = selection } : selections with { Spine = selection };
+        if (face != ArtworkFace.Hero) // Heroes have their own, wider decode.
+            CacheDecoded((hash, ArtworkDecodeTarget.MaximumWidth, ArtworkDecodeTarget.MaximumHeight), decoded);
+        var updated = selections.With(face, selection);
         if (face == ArtworkFace.Cover && (selections.Spine is null || selections.Spine.Origin == ArtworkOrigin.Derived))
         {
             var spineCrop = normalizedDerivedCrop ?? (selections.Spine is { Origin: ArtworkOrigin.Derived } existing && existing.Blob == blob ? existing.Crop : null);
@@ -223,7 +240,7 @@ public sealed class ArtworkCache(string root)
         Directory.CreateDirectory(directory);
         using var writeLock = await AcquireWriteLockAsync(directory, cancellationToken);
         var selections = await ReadSelectionsAsync(directory, cancellationToken);
-        var updated = face == ArtworkFace.Cover ? selections with { Cover = null } : selections with { Spine = null };
+        var updated = selections.With(face, null);
         await WriteAtomicAsync(Path.Combine(directory, "selection.json"), JsonSerializer.SerializeToUtf8Bytes(updated), cancellationToken);
         Cleanup(directory, updated);
     }, cancellationToken);
@@ -235,10 +252,9 @@ public sealed class ArtworkCache(string root)
         Directory.CreateDirectory(directory);
         using var writeLock = await AcquireWriteLockAsync(directory, cancellationToken);
         var selections = await ReadSelectionsAsync(directory, cancellationToken);
-        var selection = face == ArtworkFace.Cover ? selections.Cover : selections.Spine;
+        var selection = selections.For(face);
         if (selection is null) throw new InvalidDataException("No saved image for this face.");
-        var updated = face == ArtworkFace.Cover ? selections with { Cover = selection with { Fit = fit } }
-            : selections with { Spine = selection with { Fit = fit } };
+        var updated = selections.With(face, selection with { Fit = fit });
         await WriteAtomicAsync(Path.Combine(directory, "selection.json"), JsonSerializer.SerializeToUtf8Bytes(updated), cancellationToken);
     }, cancellationToken);
 
@@ -249,11 +265,10 @@ public sealed class ArtworkCache(string root)
         Directory.CreateDirectory(directory);
         using var writeLock = await AcquireWriteLockAsync(directory, cancellationToken);
         var selections = await ReadSelectionsAsync(directory, cancellationToken);
-        var selection = face == ArtworkFace.Cover ? selections.Cover : selections.Spine;
+        var selection = selections.For(face);
         if (selection is null) throw new InvalidDataException("No saved image for this face.");
         var updatedSelection = selection with { Fit = fit, Crop = crop?.NormalizeOrNull() };
-        var updated = face == ArtworkFace.Cover ? selections with { Cover = updatedSelection }
-            : selections with { Spine = updatedSelection };
+        var updated = selections.With(face, updatedSelection);
         await WriteAtomicAsync(Path.Combine(directory, "selection.json"), JsonSerializer.SerializeToUtf8Bytes(updated), cancellationToken);
     }, cancellationToken);
 
@@ -295,7 +310,7 @@ public sealed class ArtworkCache(string root)
         catch (DirectoryNotFoundException) { return new(); }
         var selections = JsonSerializer.Deserialize<Selections>(bytes, SelectionJsonOptions);
         if (selections is null || selections.Version != 1) throw new InvalidDataException();
-        foreach (var selection in new[] { selections.Cover, selections.Spine })
+        foreach (var selection in new[] { selections.Cover, selections.Spine, selections.Hero })
         {
             if (selection is null) continue;
             if (selection.Blob is not { Length: 70 } || !selection.Blob.EndsWith(".image", StringComparison.Ordinal)
@@ -310,7 +325,7 @@ public sealed class ArtworkCache(string root)
     }
 
     private static async Task<CachedArtworkFace?> LoadFaceAsync(string directory, ArtworkSelection? selection, (int Width, int Height) fill,
-        CancellationToken cancellationToken, bool retryOnRace)
+        CancellationToken cancellationToken, bool retryOnRace, bool hero = false)
     {
         if (selection is null) return null;
         try
@@ -320,11 +335,12 @@ public sealed class ArtworkCache(string root)
 #endif
             var bytes = await ReadBlobAsync(Path.Combine(directory, selection.Blob), selection.Blob[..64], cancellationToken);
             if (bytes is null) return null;
-            var key = (selection.Blob[..64], fill.Width, fill.Height);
+            // The same blob decodes differently as a hero, so it needs its own cache entry.
+            var key = ((hero ? "hero:" : "") + selection.Blob[..64], fill.Width, fill.Height);
             var image = TryGetDecodedCached(key);
             if (image is null)
             {
-                image = ArtworkImage.DecodeToFill(bytes, fill.Width, fill.Height);
+                image = hero ? ArtworkImage.DecodeHero(bytes, fill.Width, fill.Height) : ArtworkImage.DecodeToFill(bytes, fill.Width, fill.Height);
                 CacheDecoded(key, image);
             }
             return new(image, selection);
@@ -412,7 +428,7 @@ public sealed class ArtworkCache(string root)
         try
         {
             foreach (var blob in Directory.EnumerateFiles(directory, "*.image"))
-                if (Path.GetFileName(blob) != selections.Cover?.Blob && Path.GetFileName(blob) != selections.Spine?.Blob)
+                if (Path.GetFileName(blob) is var name && name != selections.Cover?.Blob && name != selections.Spine?.Blob && name != selections.Hero?.Blob)
                     try { File.Delete(blob); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
         catch (IOException) { }

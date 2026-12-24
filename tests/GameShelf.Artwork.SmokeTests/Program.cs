@@ -42,6 +42,7 @@ internal static partial class Program
                 await CheckCacheAsync(root);
                 CheckDecodeSizing();
                 await CheckSizedCacheAsync(Path.Combine(root, "sized"));
+                await CheckHeroCacheAsync(Path.Combine(root, "hero-cache"));
                 await CheckBlobVerificationAsync(Path.Combine(root, "verified"));
                 await CheckSizedRefreshAsync();
                 await CheckCredentialsAsync();
@@ -90,6 +91,13 @@ internal static partial class Program
             return Task.FromResult(Json("{\"success\":true,\"data\":[{\"id\":1,\"width\":600,\"height\":900,\"url\":\"https://cdn2.steamgriddb.com/grid/fixture.png\",\"author\":{\"name\":\"Fixture author\"}},{\"id\":2,\"width\":900,\"height\":600,\"url\":\"https://cdn2.steamgriddb.com/grid/landscape.png\"},{\"id\":3,\"width\":600,\"height\":900,\"url\":\"https://example.org/untrusted.png\"}]}"));
         };
         Check((await client.GetPortraitsAsync(12)).Single().Id == 1, "Unsafe/landscape candidates must be omitted.");
+        handler.Respond = (request, _) =>
+        {
+            Check(request.RequestUri!.AbsolutePath.EndsWith("/heroes/game/12", StringComparison.Ordinal) && request.RequestUri.Query.Contains("types=static")
+                && request.RequestUri.Query.Contains("nsfw=false"), "Hero endpoint/filter is wrong.");
+            return Task.FromResult(Json("{\"success\":true,\"data\":[{\"id\":1,\"width\":600,\"height\":900,\"url\":\"https://cdn2.steamgriddb.com/hero/portrait.png\"},{\"id\":2,\"width\":1920,\"height\":620,\"url\":\"https://cdn2.steamgriddb.com/hero/wide.png\"},{\"id\":3,\"width\":1920,\"height\":620,\"url\":\"https://example.org/untrusted.png\"}]}"));
+        };
+        Check((await client.GetHeroesAsync(12)).Single().Id == 2, "Unsafe/portrait heroes must be omitted.");
         const string cover = "\"width\":600,\"height\":900,\"url\":\"https://cdn2.steamgriddb.com/grid/fixture.png\"";
         handler.Respond = (_, _) => Task.FromResult(Json("{\"success\":true,\"data\":[{\"id\":1," + cover + ",\"thumb\":\"https://cdn2.steamgriddb.com/thumb/fixture.jpg\"},"
             + "{\"id\":2," + cover + ",\"thumb\":\"https://example.org/thumb.jpg\"},{\"id\":3," + cover + "},{\"id\":4," + cover + ",\"thumb\":17},{\"id\":5," + cover + ",\"thumb\":\"not an address\"}]}"));
@@ -798,13 +806,16 @@ internal static partial class Program
         var requests = new List<string>();
         TaskCompletionSource? gate = null, late; // gate holds back the next full download of cover 1.
         var full = CreateImage(600, 900, 1);
+        var wide = CreateImage(1920, 620, 1);
         const string cover = "\"width\":600,\"height\":900,\"author\":{\"name\":\"Owned fixture\"}";
         Task<HttpResponseMessage> Respond(HttpRequestMessage request, CancellationToken token)
         {
             var path = request.RequestUri!.AbsolutePath;
             requests.Add(path);
             if (request.RequestUri.Host == ImageUrl.Host)
-                return path == "/grid/fixture.png" && gate is { } held ? Held(held, token) : Task.FromResult(Image(full));
+                return path == "/hero/wide.png" ? Task.FromResult(Image(wide)) : path == "/grid/fixture.png" && gate is { } held ? Held(held, token) : Task.FromResult(Image(full));
+            if (path.Contains("/heroes/"))
+                return Task.FromResult(Json("{\"success\":true,\"data\":[{\"id\":7,\"width\":1920,\"height\":620,\"author\":{\"name\":\"Owned fixture\"},\"url\":\"https://cdn2.steamgriddb.com/hero/wide.png\"}]}"));
             if (path.Contains("autocomplete"))
                 return Task.FromResult(Json(path.Contains("AMBIGUOUS")
                     ? "{\"success\":true,\"data\":[{\"id\":21,\"name\":\"Ambiguous fixture\"},{\"id\":22,\"name\":\"Ambiguous fixture\"}]}"
@@ -850,7 +861,7 @@ internal static partial class Program
             Layout(width, height);
             var content = (FrameworkElement)window.Content;
             var area = new Rect(-1, -1, content.ActualWidth + 2, content.ActualHeight + 2);
-            foreach (var name in new[] { "GamePicker", "SpineTab", "SearchButton", "FillChoice", "FitChoice", "SaveButton", "ImportButton", "MoreButton", "CloseButton", "Status" })
+            foreach (var name in new[] { "GamePicker", "SpineTab", "HeroTab", "SearchButton", "FillChoice", "FitChoice", "SaveButton", "ImportButton", "MoreButton", "CloseButton", "Status" })
             {
                 var control = Named<FrameworkElement>(name);
                 var bounds = control.TransformToAncestor(content).TransformBounds(new Rect(control.RenderSize));
@@ -1019,6 +1030,30 @@ internal static partial class Program
             Check(changes == beforeCoverActions + 1 && (refreshed.Fit, refreshed.GridId, refreshed.Author, refreshed.GameId) == (before.Fit, before.GridId, before.Author, before.GameId), "Picker refresh failed.");
             Click(window, "ResetButton"); await ReadyAsync(window);
             Check((await cache.LoadAsync(game.Id)) is { Cover: null } && changes == beforeCoverActions + 2, "Picker reset failed.");
+
+            // The Hero tab lists the same match's heroes and saves without touching the cover.
+            var beforeHero = await cache.LoadAsync(game.Id);
+            var changesBeforeHero = changes;
+            Named<RadioButton>("HeroTab").IsChecked = true; await ReadyAsync(window);
+            Check(covers.Items.Count == 1 && requests.Any(path => path.EndsWith("/heroes/game/12", StringComparison.Ordinal))
+                && Named<TextBlock>("MatchCaption").Text == "Heroes for", "The Hero tab did not list heroes for the chosen match.");
+            CheckUnclipped(760, 560); CheckUnclipped(980, 700);
+            covers.SelectedIndex = 0; await ReadyAsync(window);
+            Check(save.IsEnabled && (string)save.Content == "Save hero" && !Named<RadioButton>("FitChoice").IsEnabled
+                && Math.Abs(Named<FrameworkElement>("PreviewFace").Height - 294 * 620.0 / 1920) < .5, "Hero preview state is wrong.");
+            Click(window, "SaveButton"); await ReadyAsync(window);
+            var withHero = await cache.LoadAsync(game.Id);
+            Check(withHero.Hero is { Selection: { GridId: 7, GameId: 12 } } && withHero.Cover?.Selection == beforeHero.Cover?.Selection
+                && withHero.Spine?.Selection == beforeHero.Spine?.Selection && changes == changesBeforeHero + 1, "Saving a hero failed or changed the cover.");
+            Check(Named<TextBlock>("BadgeText").Text == "Used in the Dock" && !save.IsEnabled, "Saved hero state is unclear.");
+            Click(window, "RefreshArtwork"); await ReadyAsync(window);
+            Check((await cache.LoadAsync(game.Id)) is { Hero.Selection.GridId: 7 } heroRefreshed && heroRefreshed.Cover?.Selection == beforeHero.Cover?.Selection,
+                "Refreshing a hero wrote another face.");
+            Click(window, "ResetButton"); await ReadyAsync(window);
+            Check((await cache.LoadAsync(game.Id)).Hero is null, "Hero reset failed.");
+            changes = changesBeforeHero;
+            Named<RadioButton>("CoverTab").IsChecked = true; await ReadyAsync(window);
+            Check(covers.Items.Count == 2 && Named<TextBlock>("MatchCaption").Text == "Covers for", "Returning to Cover left heroes listed.");
 
             // A download that finishes after another thumbnail was chosen is ignored.
             gate = new();
