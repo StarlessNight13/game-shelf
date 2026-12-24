@@ -43,9 +43,13 @@ internal static partial class Program
         if (background && monitor.IsPrimary) throw new ArgumentException("Select a secondary display for background checks.");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new() { Source = new Uri("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml") });
-        CheckDockContentAdapter();
+        // Focused run for the Dock overlap primitive: its decisions and owned-window fixture only.
+        var overlapOnly = args.Contains("--overlap-only", StringComparer.Ordinal);
+        if (overlapOnly && !background) throw new ArgumentException("The focused overlap check runs only in background mode.");
+        if (!overlapOnly) CheckDockContentAdapter();
         CheckHostingDecisions();
         CheckIdleMotionDecisions();
+        CheckOverlapDecisions();
         var controller = new Window { Title = "Game Shelf hosting checks", Width = 300, Height = 120,
             ShowActivated = !background, ShowInTaskbar = !background };
         controller.SourceInitialized += (_, _) => PlaceBackgroundWindow(controller, monitor);
@@ -53,6 +57,13 @@ internal static partial class Program
         {
             try
             {
+                if (overlapOnly)
+                {
+                    await CheckBackgroundOverlapAsync(monitor);
+                    await CheckBackgroundAutoHideAsync(monitor);
+                    result = 0;
+                    return;
+                }
                 if (background)
                 {
                     if (!args.Contains("--check-resident-resources", StringComparer.Ordinal))
@@ -61,6 +72,8 @@ internal static partial class Program
                         await CheckBackgroundEventFilterAsync(monitor);
                         await CheckBackgroundSettingChangesAsync(monitor);
                         await CheckBackgroundOcclusionAsync(monitor);
+                        await CheckBackgroundOverlapAsync(monitor);
+                        await CheckBackgroundAutoHideAsync(monitor);
                         await CheckBackgroundIdleMotionHostAsync(monitor);
                         await CheckStaleRecoveryAsync(monitor.DeviceName);
                     }

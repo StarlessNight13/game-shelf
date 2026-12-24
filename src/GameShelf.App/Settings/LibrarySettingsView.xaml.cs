@@ -9,8 +9,10 @@ using System.Windows.Input;
 using System.Windows.Media;
 using GameShelf.App.Controls;
 using GameShelf.App.Discovery;
+using GameShelf.App.Playtime;
 using GameShelf.Core.Catalog;
 using GameShelf.Core.Discovery;
+using GameShelf.Core.Playtime;
 using GameShelf.Core.Settings;
 
 namespace GameShelf.App.Settings;
@@ -35,6 +37,7 @@ public partial class LibrarySettingsView : UserControl
     private LibraryController? _library;
     private GameLibrarySnapshot? _snapshot;
     private Action<string?>? _editArtwork;
+    private PlaytimeService? _playtime;
     private bool _reordered;
     private bool _partial; // The snapshot still lacks the sources a first load is reading.
     private bool _busy;
@@ -66,10 +69,13 @@ public partial class LibrarySettingsView : UserControl
     }
 
     /// <summary>Connects the running library. Without one the page still edits order and visibility.</summary>
-    internal void Attach(LibraryController? library, Action<string?>? editArtwork)
+    internal void Attach(LibraryController? library, Action<string?>? editArtwork, PlaytimeService? playtime = null)
     {
         _library = library;
         _editArtwork = editArtwork;
+        _playtime = playtime;
+        if (playtime is not null) playtime.Changed += Playtime_Changed;
+        UpdatePlaytime();
         if (library is null) return;
         _snapshot = library.Snapshot;
         _partial = library.IsShowingPartial;
@@ -80,6 +86,7 @@ public partial class LibrarySettingsView : UserControl
     {
         _detached = true;
         if (_library is not null) _library.Changed -= Library_Changed;
+        if (_playtime is not null) _playtime.Changed -= Playtime_Changed;
     }
 
     /// <summary>Text shown under the sources when no library is connected.</summary>
@@ -100,6 +107,7 @@ public partial class LibrarySettingsView : UserControl
         _savedIds.UnionWith(settings.HiddenGames);
         _updating = true;
         Installed.IsChecked = settings.InstalledLibrary;
+        TrackPlaytime.IsChecked = settings.TrackPlaytime;
         _direction = settings.UsageSortDirection;
         SortBy.SelectedIndex = SortIndex(settings.UsageSortingEnabled, settings.UsageSortDirection);
         _updating = false;
@@ -141,6 +149,7 @@ public partial class LibrarySettingsView : UserControl
         return draft with
         {
             InstalledLibrary = Installed.IsChecked == true,
+            TrackPlaytime = TrackPlaytime.IsChecked == true,
             UsageSortingEnabled = SortBy.SelectedIndex != 0,
             UsageSortDirection = _direction,
             GameOrder = order,
@@ -199,6 +208,50 @@ public partial class LibrarySettingsView : UserControl
             row.IsManual = LibraryGameRow.IsManualEntry(game);
             row.Title = DraftMetadata(row.Id)?.Title ?? game.Title;
         }
+        row.Playtime = _playtime?.Total(row.Id) is { } total ? PlaytimeText.Duration(total.ActiveSeconds) : null;
+    }
+
+    // ---- playtime ----
+
+    /// <summary>Replaces the confirmation for clearing every game's history.</summary>
+    internal Func<string, bool>? ConfirmClearHistory { get; set; }
+
+    private void Playtime_Changed(object? sender, EventArgs e)
+    {
+        if (_detached) return;
+        foreach (var row in _rows) Describe(row);
+        UpdatePlaytime();
+    }
+
+    private void UpdatePlaytime()
+    {
+        ClearHistory.IsEnabled = _playtime?.CanClear == true;
+        PlaytimeWarning.Text = _playtime?.Warning ?? "";
+        PlaytimeWarning.Visibility = PlaytimeWarning.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void TrackPlaytime_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_updating && _view is not null) OnChanged();
+    }
+
+    private async void ClearHistory_Click(object sender, RoutedEventArgs e) => await ClearHistoryAsync();
+
+    internal async Task ClearHistoryAsync()
+    {
+        if (_playtime is null || _detached) return;
+        const string message = "Delete the play time and session history of every game? This happens now, even if you cancel Settings, and cannot be undone.";
+        var confirmed = ConfirmClearHistory?.Invoke(message)
+            ?? FluentDialog.Show(Window.GetWindow(this), message, "Clear all history", "Clear", cancellable: true);
+        if (!confirmed || _detached) return;
+        var cleared = await _playtime.ClearAllAsync();
+        if (!_detached) ShowNotice(cleared ? "All play history was cleared." : "The play history could not be cleared. Check access to the application data folder.");
+    }
+
+    private void ShowHistory(LibraryGameRow row)
+    {
+        if (_playtime is null || !_games.TryGetValue(row.Id, out var game)) return;
+        new PlayHistoryWindow(_playtime, game with { Title = row.Title }) { Owner = Window.GetWindow(this) }.ShowDialog();
     }
 
     /// <summary>Folds a new library into the rows: existing rows keep their place, new games go to the end.</summary>
@@ -446,6 +499,8 @@ public partial class LibrarySettingsView : UserControl
         Item("Edit details…", () => EditDetails(row));
         Item("Edit artwork…", () => _editArtwork?.Invoke(row.Id), _editArtwork is not null,
             "The artwork editor is not available here.");
+        Item("Play history…", () => ShowHistory(row), _playtime is not null && _games.GetValueOrDefault(row.Id) is { IsDemo: false },
+            "There is no play history for this entry.");
         menu.Items.Add(new Separator());
         var index = _view.IndexOf(row);
         Item("Move to top", () => Move(row, -_view.IndexOf(row)), CanMove(row, -index), row.MoveBlocked);

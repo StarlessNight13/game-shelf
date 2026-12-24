@@ -94,6 +94,7 @@ internal static partial class Program
             {
                 await CheckLibraryControllerAsync();
                 CheckArtwork();
+                await CheckSoundsAsync();
                 await CheckArtworkRefreshControllerAsync();
                 DockChecks.Run();
                 DockLaunchAnimationChecks.Run();

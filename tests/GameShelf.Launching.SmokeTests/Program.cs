@@ -26,6 +26,7 @@ try
     await CheckRepeatAndCancellationAsync();
     await CheckRunningServiceAsync();
     await CheckRunningPollingAsync();
+    PlaytimeProbeChecks.Run(root);
     await CheckNativeExecutionAsync();
     Console.WriteLine("PASS: validated platform identities, fresh local sources, inert demos, manual PE/path checks, repeats/cancellation, sanitized errors and owned Windows process creation.");
 }

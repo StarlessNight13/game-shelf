@@ -100,6 +100,8 @@ public partial class ShelfView : UserControl
     internal event EventHandler? LaunchFeedbackEnded;
     internal bool IsPointerTracking => _pointerCheck.IsEnabled;
     internal bool IsWatchingOutsideClicks => _outsideClick?.IsActive == true;
+    /// <summary>Raised when the user moves to another case, not when a refresh, launch or closing menu changes it.</summary>
+    internal event EventHandler? GameHighlighted;
     internal event EventHandler? InteractiveBoundsInvalidated;
     /// <summary>Raised when <see cref="PreferredWidth"/> or <see cref="Height"/> changes (catalog size, item scale or board).</summary>
     internal event EventHandler? PreferredSizeChanged;
@@ -487,7 +489,7 @@ public partial class ShelfView : UserControl
         UpdatePointer(pointer);
     }
 
-    private void UpdatePointer(Point pointer)
+    private void UpdatePointer(Point pointer, bool byUser = true)
     {
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
         using var measurement = PointerPathDiagnostics.Measure(PointerPathDiagnostics.Operation.UpdatePointer);
@@ -509,7 +511,7 @@ public partial class ShelfView : UserControl
         using (PointerPathDiagnostics.Measure(PointerPathDiagnostics.Operation.HitTest))
 #endif
             gameCase = FindCase(InputHitTest(pointer) as DependencyObject);
-        if (gameCase is not null) Activate(gameCase);
+        if (gameCase is not null) Highlight(gameCase, byUser);
         // A 2-DIP seam keeps the current case open; empty space clears it.
         else if (FindCaseNearSeam(pointer) is null)
         {
@@ -518,7 +520,7 @@ public partial class ShelfView : UserControl
         }
     }
 
-    private void ReconcilePointer()
+    private void ReconcilePointer(bool byUser = true)
     {
 #if GAMESHELF_PERFORMANCE_DIAGNOSTICS
         using var measurement = PointerPathDiagnostics.Measure(PointerPathDiagnostics.Operation.Reconcile);
@@ -541,7 +543,7 @@ public partial class ShelfView : UserControl
             Activate(_focusedCase);
             _pointerCheck.Stop();
         }
-        else UpdatePointer(point);
+        else UpdatePointer(point, byUser);
     }
 
     private void Shelf_PreviewMouseDown(object sender, MouseButtonEventArgs e)
@@ -612,7 +614,8 @@ public partial class ShelfView : UserControl
     {
         var focused = FindCase(e.NewFocus as DependencyObject);
         _focusedCase = ReferenceEquals(focused, _mouseFocusedCase) ? null : focused;
-        if (_focusedCase is not null) Activate(_focusedCase);
+        // Focus arriving from outside the row is window activation or a closing menu.
+        if (_focusedCase is not null) Highlight(_focusedCase, FindCase(e.OldFocus as DependencyObject) is not null);
         else if (Menu?.IsKeyboardFocusWithin == true) Activate(null);
     }
 
@@ -622,6 +625,15 @@ public partial class ShelfView : UserControl
         if (FindCase(e.NewFocus as DependencyObject) is not null) return;
         _focusedCase = null;
         if (!IsMouseOver) Activate(null);
+    }
+
+    private void Highlight(GameCase gameCase, bool byUser)
+    {
+        var previous = _activeCase;
+        Activate(gameCase);
+        // A launch-pinned cover keeps its place, so nothing was highlighted.
+        if (byUser && !ReferenceEquals(previous, _activeCase) && ReferenceEquals(_activeCase, gameCase))
+            GameHighlighted?.Invoke(this, EventArgs.Empty);
     }
 
     private void Activate(GameCase? gameCase)
@@ -675,6 +687,7 @@ public partial class ShelfView : UserControl
         Add("Play", () => CaseInvoked?.Invoke(this, game));
         Add("Edit metadata…", () => Request(GameAction.EditMetadata), CanEditGames);
         Add("Artwork…", () => Request(GameAction.Artwork));
+        Add("Play history…", () => Request(GameAction.History), !game.IsDemo);
         Add("Toggle favorite", () => Request(GameAction.ToggleFavorite), CanEditGames);
         menu.Items.Add(new Separator());
         var index = _presentations.TryGetValue(game.Id, out var pres) ? Cases.Items.IndexOf(pres) : -1;
@@ -698,7 +711,7 @@ public partial class ShelfView : UserControl
             if (mouseOpened) { _mouseFocusedCase = gameCase; _focusedCase = null; }
             _lastPointer = null;
             _pointerCheck.Start();
-            ReconcilePointer();
+            ReconcilePointer(byUser: false);
         };
         menuHost = _menuForeground.Open(this, gameCase);
         if (menuHost?.RootVisual is UIElement anchor) menu.PlacementTarget = anchor;

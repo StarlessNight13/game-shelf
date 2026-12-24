@@ -13,6 +13,8 @@ internal static class DesktopNative
     internal const int WsExTransparent = 0x00000020;
     internal const int WsExLayered = 0x00080000;
     internal const int WsExNoActivate = 0x08000000;
+    internal const int WsExAppWindow = 0x00040000;
+    internal const uint LwaAlpha = 0x00000002;
     internal const long WsChild = 0x40000000, WsPopup = 0x80000000;
     internal const uint PositionFlags = 0x0010 | 0x0020; // NOACTIVATE | FRAMECHANGED
     internal const uint NoActivateNoZOrderShowFlags = 0x0010 | 0x0004 | 0x0040; // NOACTIVATE | NOZORDER | SHOWWINDOW
@@ -60,6 +62,7 @@ internal static class DesktopNative
     [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] internal static extern int GetCloaked(nint window, uint attribute, out int cloaked, int size);
     [DllImport("shell32.dll")] internal static extern int SHQueryUserNotificationState(out int state);
     [DllImport("user32.dll")] internal static extern int GetWindowRgnBox(nint window, out NativeRect bounds);
+    [DllImport("user32.dll")] internal static extern bool GetLayeredWindowAttributes(nint window, out uint colorKey, out byte alpha, out uint flags);
     [DllImport("wtsapi32.dll")] internal static extern bool WTSRegisterSessionNotification(nint window, uint flags);
     [DllImport("wtsapi32.dll")] internal static extern bool WTSUnRegisterSessionNotification(nint window);
     [DllImport("user32.dll")] internal static extern nint RegisterPowerSettingNotification(nint recipient, ref Guid setting, uint flags);

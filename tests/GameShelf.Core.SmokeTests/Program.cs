@@ -3,6 +3,8 @@ using GameShelf.Core.Artwork;
 using GameShelf.Core.Catalog;
 using GameShelf.Core.Settings;
 
+await PlaytimeChecks.RunAsync();
+
 IGameLibrarySource source = new DemoGameLibrarySource();
 var games = await source.ScanAsync();
 
@@ -149,6 +151,10 @@ Require(defaults.DockAppearanceAnimation == DockVisibilityAnimationKind.Unfold
     && defaults.DockRespectReducedMotion
     && defaults.DockIdleAnimation == DockIdleAnimationKind.None,
     "Default dock visibility/idle animation settings must be Unfold / Match Appearance / 100% / 100% / respect reduced motion / idle None.");
+Require(!defaults.DockSmartAutoHide && !UserSettings.DefaultDockSmartAutoHide,
+    "Smart Auto-Hide must default to off.");
+Require(defaults is { SoundEffectsEnabled: false, SoundEffectsVolumePercent: 50, HoverSoundEnabled: true },
+    "Sound effects must default to off, at 50% volume with hover included.");
 var expectedVisibilityValues = new[] { 0, 1, 2, 3, 5, 6, 8, 12 };
 Require((int)DockVisibilityAnimationKind.Unfold == 0 && (int)DockVisibilityAnimationKind.Glide == 1
     && (int)DockVisibilityAnimationKind.SpringRise == 2 && (int)DockVisibilityAnimationKind.Cascade == 3
@@ -269,6 +275,19 @@ try
         && visLoaded.TitleFontFamily == "Courier New" && visLoaded.TitleSizePercent == 145
         && new UserSettings() is { TitleFontFamily: null, TitleSizePercent: 100 },
         "Title font, Dock visibility and idle animation settings must round-trip.");
+    var autoHidePath = Path.Combine(settingsRoot, "smart-auto-hide.json");
+    var autoHideStore = new JsonSettingsStore(autoHidePath);
+    await autoHideStore.LoadAsync();
+    await autoHideStore.SaveAsync(new UserSettings { DockSmartAutoHide = true });
+    var autoHideOn = await autoHideStore.LoadAsync();
+    Require(autoHideOn.CanSave && autoHideOn.Settings.DockSmartAutoHide, "Smart Auto-Hide must round-trip as enabled.");
+    await autoHideStore.SaveAsync(autoHideOn.Settings with { DockSmartAutoHide = false });
+    var autoHideOff = await autoHideStore.LoadAsync();
+    Require(autoHideOff.CanSave && !autoHideOff.Settings.DockSmartAutoHide, "Smart Auto-Hide must round-trip as disabled.");
+    await autoHideStore.SaveAsync(new UserSettings { SoundEffectsEnabled = true, SoundEffectsVolumePercent = 35, HoverSoundEnabled = false });
+    var sounds = await autoHideStore.LoadAsync();
+    Require(sounds.CanSave && sounds.Settings is { SoundEffectsEnabled: true, SoundEffectsVolumePercent: 35, HoverSoundEnabled: false },
+        "Sound settings must round-trip.");
     foreach (var kind in Enum.GetValues<DockIdleAnimationKind>())
     {
         await visStore.SaveAsync(visSaved with { DockIdleAnimation = kind });
@@ -310,6 +329,9 @@ try
         visSaved with { DockAppearanceAnimation = (DockVisibilityAnimationKind)999 },
         visSaved with { DockDisappearanceAnimation = (DockVisibilityAnimationKind)999 },
         visSaved with { DockAppearanceAnimation = (DockVisibilityAnimationKind)4 },
+        visSaved with { SoundEffectsVolumePercent = -1 },
+        visSaved with { SoundEffectsVolumePercent = 101 },
+        visSaved with { SoundEffectsVolumePercent = double.NaN },
         visSaved with { TitleFontFamily = " " },
         visSaved with { TitleSizePercent = 74 },
         visSaved with { TitleSizePercent = 201 },
@@ -396,7 +418,8 @@ try
         && legacy.DockVisibilityAnimationSpeedPercent == 100
         && legacy.DockVisibilityAnimationIntensityPercent == 100
         && legacy.DockRespectReducedMotion
-        && legacy.DockIdleAnimation == DockIdleAnimationKind.None,
+        && legacy.DockIdleAnimation == DockIdleAnimationKind.None && !legacy.DockSmartAutoHide
+        && legacy is { SoundEffectsEnabled: false, SoundEffectsVolumePercent: 50, HoverSoundEnabled: true },
         "Legacy settings without visibility/idle animation fields must receive defaults.");
 
     Require(legacy.BubbleAppearance == BubbleAppearance.Circle, "Legacy settings must default to Circle.");

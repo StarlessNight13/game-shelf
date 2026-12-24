@@ -209,6 +209,29 @@
                 </settings:SettingsRow>
               </StackPanel>
             </Border>
+            <TextBlock Text="Sound" Style="{StaticResource SectionHeading}" Margin="0,24,0,8"/>
+            <Border Style="{StaticResource SettingsGroup}">
+              <StackPanel>
+                <settings:SettingsRow Header="Sound effects" Description="Plays short sounds when a game is highlighted, launched or fails to launch.">
+                  <CheckBox x:Name="SoundEffectsEnabled" Style="{StaticResource ToggleSwitch}" Margin="0" AutomationProperties.Name="Sound effects" Checked="SoundEffects_Changed" Unchecked="SoundEffects_Changed"/>
+                </settings:SettingsRow>
+                <StackPanel x:Name="SoundOptions" IsEnabled="False">
+                  <Border Style="{StaticResource GroupDivider}"/>
+                  <settings:SettingsRow Header="Volume" Description="Relative to the Windows volume for Game Shelf.">
+                    <StackPanel Orientation="Horizontal">
+                      <Button x:Name="ResetSoundEffectsVolumeSlider" Style="{StaticResource SliderReset}" Tag="{Binding ElementName=SoundEffectsVolumeSlider}" Click="ResetSlider_Click" AutomationProperties.Name="Reset sound effects volume"/>
+                      <Slider x:Name="SoundEffectsVolumeSlider" Style="{StaticResource RowSlider}" Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" Value="50" AutomationProperties.Name="Sound effects volume"/>
+                      <TextBlock Style="{StaticResource SliderValue}" Text="{Binding ElementName=SoundEffectsVolumeSlider, Path=Value, StringFormat={}{0:0}%}"/>
+                      <Button x:Name="TestSound" Content="Test" MinHeight="32" Padding="12,5" Margin="8,0,0,0" Click="TestSound_Click" AutomationProperties.Name="Test sound effects volume"/>
+                    </StackPanel>
+                  </settings:SettingsRow>
+                  <Border Style="{StaticResource GroupDivider}"/>
+                  <settings:SettingsRow Header="Hover sound" Description="Turn off to hear only launches and failures.">
+                    <CheckBox x:Name="HoverSoundEnabled" Style="{StaticResource ToggleSwitch}" Margin="0" IsChecked="True" AutomationProperties.Name="Hover sound"/>
+                  </settings:SettingsRow>
+                </StackPanel>
+              </StackPanel>
+            </Border>
             <TextBlock Text="Updates" Style="{StaticResource SectionHeading}" Margin="0,24,0,8"/>
             <Border Style="{StaticResource SettingsGroup}">
               <StackPanel>
@@ -435,6 +458,10 @@
                   <CheckBox x:Name="DockRespectReducedMotion" Style="{StaticResource ToggleSwitch}" Margin="0" IsChecked="True" AutomationProperties.Name="Respect system reduced motion" Checked="DockVisibilityReducedMotion_Changed" Unchecked="DockVisibilityReducedMotion_Changed"/>
                 </settings:SettingsRow>
                 <TextBlock x:Name="DockVisibilityReducedMotionNote" Style="{StaticResource RowNote}" Text="Visibility animations are suppressed because Windows reduced motion is on and this setting is enabled." Visibility="Collapsed" AutomationProperties.Name="Visibility animation reduced motion note"/>
+                <Border Style="{StaticResource GroupDivider}"/>
+                <settings:SettingsRow Header="Smart Auto-Hide" Description="Hide the Dock while another window overlaps it. Applies in desktop mode.">
+                  <CheckBox x:Name="DockSmartAutoHide" Style="{StaticResource ToggleSwitch}" Margin="0" IsChecked="False" AutomationProperties.Name="Smart Auto-Hide"/>
+                </settings:SettingsRow>
               </StackPanel>
             </Border>
             <DockPanel Margin="0,24,0,8">

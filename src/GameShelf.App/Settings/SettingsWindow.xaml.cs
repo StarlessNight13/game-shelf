@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation;
 using GameShelf.App.Hosting;
+using GameShelf.App.Playtime;
 using GameShelf.Core.Catalog;
 using GameShelf.Core.Settings;
 using GameShelf.App.Controls;
@@ -27,6 +28,7 @@ public partial class SettingsWindow : Window
     private readonly Func<UserSettings, DockVisibilityDirection?, string>? _previewAnimation;
     private readonly Func<UserSettings, string>? _previewIdleAnimation;
     private readonly Action? _cancelAnimationPreview;
+    private readonly Action<double>? _previewSound;
     private readonly Func<UserSettings, Task>? _rollbackApplied;
     private readonly IReadOnlyList<GameEntry> _games;
     private readonly IReadOnlyList<DesktopMonitor> _monitors;
@@ -53,13 +55,15 @@ public partial class SettingsWindow : Window
         Func<UserSettings, Task>? rollbackApplied = null,
         Func<UserSettings, DockVisibilityDirection?, string>? previewAnimation = null, Action? cancelAnimationPreview = null,
         Func<UserSettings, string>? previewIdleAnimation = null,
-        LibraryController? library = null)
+        LibraryController? library = null, Action<double>? previewSound = null,
+        PlaytimeService? playtime = null)
     {
         InitializeComponent();
         WindowTitleBarChrome.Attach(this);
         _previewAnimation = previewAnimation;
         _previewIdleAnimation = previewIdleAnimation;
         _cancelAnimationPreview = cancelAnimationPreview;
+        _previewSound = previewSound;
         _session = session; _applied = applied; _previewEnded = previewEnded; _rollbackApplied = rollbackApplied; _games = games; _monitors = monitors;
         var styleRoot = styleDataDirectory ?? (Application.Current as App)?.DataDirectory;
         if (!previewStarted) _session.BeginPreview();
@@ -67,7 +71,7 @@ public partial class SettingsWindow : Window
         PopulateDockVisibilityAnimationSelectors();
         PopulateDockIdleAnimationSelector();
         _ready = true;
-        LibraryView.Attach(library, editArtwork);
+        LibraryView.Attach(library, editArtwork, playtime);
         LibraryView.MergeScope = MergeLibrary;
         Populate();
         _savedDraft = DraftFingerprint();
@@ -149,6 +153,9 @@ public partial class SettingsWindow : Window
         {
             var current = _session.Current;
             Desktop.IsChecked = current.DesktopMode;
+            SoundEffectsEnabled.IsChecked = current.SoundEffectsEnabled;
+            SoundEffectsVolumeSlider.Value = current.SoundEffectsVolumePercent;
+            HoverSoundEnabled.IsChecked = current.HoverSoundEnabled;
             ArtworkView.Populate(current);
             LayoutDock.IsChecked = current.Layout == LayoutMode.Dock;
             LayoutShelf.IsChecked = current.Layout != LayoutMode.Dock;
@@ -173,6 +180,7 @@ public partial class SettingsWindow : Window
             DockVisibilityAnimationSpeedSlider.Value = current.DockVisibilityAnimationSpeedPercent;
             DockVisibilityAnimationIntensitySlider.Value = current.DockVisibilityAnimationIntensityPercent;
             DockRespectReducedMotion.IsChecked = current.DockRespectReducedMotion;
+            DockSmartAutoHide.IsChecked = current.DockSmartAutoHide;
             DockVisibilityAnimationSettingsHelper.TrySelectAppearance(DockAppearanceAnimationSelector, current.DockAppearanceAnimation);
             DockVisibilityAnimationSettingsHelper.TrySelectDisappearance(DockDisappearanceAnimationSelector, current.DockDisappearanceAnimation);
             DockIdleAnimationSettingsHelper.TrySelectByTag(DockIdleAnimationSelector, current.DockIdleAnimation);
@@ -246,6 +254,7 @@ public partial class SettingsWindow : Window
     {
         foreach (var (reset, slider) in new[]
         {
+            (ResetSoundEffectsVolumeSlider, SoundEffectsVolumeSlider),
             (ResetItemSize, ItemSize),
             (ResetHorizontal, Horizontal),
             (ResetBottom, Bottom),
@@ -270,6 +279,7 @@ public partial class SettingsWindow : Window
 
     private static double DefaultOf(Slider slider) => slider.Name switch
     {
+        "SoundEffectsVolumeSlider" => Defaults.SoundEffectsVolumePercent,
         "ItemSize" => Defaults.ShelfItemScale * 100,
         "Horizontal" => Defaults.HorizontalPosition,
         "Bottom" => Defaults.BottomOffset,
@@ -296,6 +306,10 @@ public partial class SettingsWindow : Window
         _ => slider.Value
     };
 
+    private void SoundEffects_Changed(object sender, RoutedEventArgs e) => SoundOptions.IsEnabled = SoundEffectsEnabled.IsChecked == true;
+
+    private void TestSound_Click(object sender, RoutedEventArgs e) => _previewSound?.Invoke(SoundEffectsVolumeSlider.Value);
+
     private void ResetOptions_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: string group }) ResetGroup(group);
@@ -311,6 +325,9 @@ public partial class SettingsWindow : Window
             {
                 case "General":
                     Desktop.IsChecked = Defaults.DesktopMode;
+                    SoundEffectsEnabled.IsChecked = Defaults.SoundEffectsEnabled;
+                    SoundEffectsVolumeSlider.Value = Defaults.SoundEffectsVolumePercent;
+                    HoverSoundEnabled.IsChecked = Defaults.HoverSoundEnabled;
                     if (Startup.IsEnabled) Startup.IsChecked = Defaults.LaunchAtLogon;
                     break;
                 case "Shelf":
@@ -355,6 +372,7 @@ public partial class SettingsWindow : Window
                     DockVisibilityAnimationSpeedSlider.Value = Defaults.DockVisibilityAnimationSpeedPercent;
                     DockVisibilityAnimationIntensitySlider.Value = Defaults.DockVisibilityAnimationIntensityPercent;
                     DockRespectReducedMotion.IsChecked = Defaults.DockRespectReducedMotion;
+                    DockSmartAutoHide.IsChecked = Defaults.DockSmartAutoHide;
                     break;
                 case "IdleAnimation":
                     DockIdleAnimationSettingsHelper.TrySelectByTag(DockIdleAnimationSelector, Defaults.DockIdleAnimation);
@@ -422,6 +440,7 @@ public partial class SettingsWindow : Window
             DockVisibilityAnimationSpeedSlider.Value = UserSettings.DefaultDockVisibilityAnimationSpeedPercent;
             DockVisibilityAnimationIntensitySlider.Value = UserSettings.DefaultDockVisibilityAnimationIntensityPercent;
             DockRespectReducedMotion.IsChecked = Defaults.DockRespectReducedMotion;
+            DockSmartAutoHide.IsChecked = Defaults.DockSmartAutoHide;
             DockVisibilityAnimationSettingsHelper.TrySelectAppearance(DockAppearanceAnimationSelector, Defaults.DockAppearanceAnimation);
             DockVisibilityAnimationSettingsHelper.TrySelectDisappearance(DockDisappearanceAnimationSelector, Defaults.DockDisappearanceAnimation);
             DockIdleAnimationSettingsHelper.TrySelectByTag(DockIdleAnimationSelector, Defaults.DockIdleAnimation);
@@ -917,6 +936,9 @@ public partial class SettingsWindow : Window
         {
             ShelfItemScale = ItemSize.Value / 100,
             DesktopMode = Desktop.IsChecked == true,
+            SoundEffectsEnabled = SoundEffectsEnabled.IsChecked == true,
+            SoundEffectsVolumePercent = SoundEffectsVolumeSlider.Value,
+            HoverSoundEnabled = HoverSoundEnabled.IsChecked == true,
             Layout = LayoutDock.IsChecked == true ? LayoutMode.Dock : LayoutMode.Shelf,
             DockWidthPercent = DockWidthSlider.Value,
             DockHeight = DockHeightSlider.Value,
@@ -952,6 +974,7 @@ public partial class SettingsWindow : Window
             DockVisibilityAnimationSpeedPercent = DockVisibilityAnimationSpeedSlider.Value,
             DockVisibilityAnimationIntensityPercent = DockVisibilityAnimationIntensitySlider.Value,
             DockRespectReducedMotion = DockRespectReducedMotion.IsChecked == true,
+            DockSmartAutoHide = DockSmartAutoHide.IsChecked == true,
             DockIdleAnimation = SelectedDockIdleAnimationKind(),
             TitleFontFamily = (TitleFontSelector.SelectedItem as GameTitleFontChoice)?.Name,
             TitleSizePercent = TitleSizeSlider.Value,

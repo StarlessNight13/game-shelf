@@ -54,6 +54,8 @@ public sealed record UserSettings
     public const double MinimumDockVisibilityAnimationIntensityPercent = 50;
     public const double MaximumDockVisibilityAnimationIntensityPercent = 150;
     public const double DefaultDockVisibilityAnimationIntensityPercent = 100;
+    public const bool DefaultDockSmartAutoHide = false;
+    public const double DefaultSoundEffectsVolumePercent = 50;
     public const bool DefaultDynamicAmbientLightingEnabled = false;
     public const double MinimumDynamicAmbientLightingIntensityPercent = 25;
     public const double MaximumDynamicAmbientLightingIntensityPercent = 150;
@@ -157,6 +159,8 @@ public sealed record UserSettings
     public double DockVisibilityAnimationIntensityPercent { get; init; } = DefaultDockVisibilityAnimationIntensityPercent;
     /// <summary>When true, Dock visibility animations are suppressed if Windows reduced motion is enabled.</summary>
     public bool DockRespectReducedMotion { get; init; } = true;
+    /// <summary>Desktop-hosted Dock hides while another window overlaps it and returns when the space is clear; default off.</summary>
+    public bool DockSmartAutoHide { get; init; } = DefaultDockSmartAutoHide;
     /// <summary>Dock idle animation while visible and not actively transitioning.</summary>
     public DockIdleAnimationKind DockIdleAnimation { get; init; } = DockIdleAnimationKind.None;
     /// <summary>Shared Shelf/Dock Dynamic Ambient Lighting around the active cover; appearance only, default off.</summary>
@@ -178,7 +182,14 @@ public sealed record UserSettings
     /// <summary>Game title size in both layouts, as percent of each layout's own size.</summary>
     public double TitleSizePercent { get; init; } = DefaultTitleSizePercent;
     public bool LaunchAtLogon { get; init; }
+    /// <summary>Record play sessions on this PC. The history itself is stored apart from settings.</summary>
+    public bool TrackPlaytime { get; init; } = true;
     public bool UsageSortingEnabled { get; init; } = true;
+    /// <summary>Opt-in hover, launch and failure sounds for every layout.</summary>
+    public bool SoundEffectsEnabled { get; init; }
+    public double SoundEffectsVolumePercent { get; init; } = DefaultSoundEffectsVolumePercent;
+    /// <summary>Applies only while <see cref="SoundEffectsEnabled"/> is on.</summary>
+    public bool HoverSoundEnabled { get; init; } = true;
     public UsageSortDirection UsageSortDirection { get; init; } = UsageSortDirection.CenterOut;
     public Dictionary<string, long> GameLaunchCounts { get; init; } = new(StringComparer.Ordinal);
     public string[] GameOrder { get; init; } = [];
@@ -218,6 +229,7 @@ public sealed record UserSettings
             || !Enum.IsDefined(DockIdleAnimation)
             || !double.IsFinite(DockVisibilityAnimationSpeedPercent) || DockVisibilityAnimationSpeedPercent is < MinimumDockVisibilityAnimationSpeedPercent or > MaximumDockVisibilityAnimationSpeedPercent
             || !double.IsFinite(DockVisibilityAnimationIntensityPercent) || DockVisibilityAnimationIntensityPercent is < MinimumDockVisibilityAnimationIntensityPercent or > MaximumDockVisibilityAnimationIntensityPercent
+            || !double.IsFinite(SoundEffectsVolumePercent) || SoundEffectsVolumePercent is < 0 or > 100
             || !double.IsFinite(DynamicAmbientLightingIntensityPercent) || DynamicAmbientLightingIntensityPercent is < MinimumDynamicAmbientLightingIntensityPercent or > MaximumDynamicAmbientLightingIntensityPercent
             || !double.IsFinite(DynamicAmbientLightingRadiusDip) || DynamicAmbientLightingRadiusDip is < MinimumDynamicAmbientLightingRadiusDip or > MaximumDynamicAmbientLightingRadiusDip
             || !double.IsFinite(DynamicAmbientLightingTransitionSpeedPercent) || DynamicAmbientLightingTransitionSpeedPercent is < MinimumDynamicAmbientLightingTransitionSpeedPercent or > MaximumDynamicAmbientLightingTransitionSpeedPercent

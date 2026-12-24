@@ -231,10 +231,12 @@ internal sealed class DesktopShelfWindow : Window
     {
         if (HostedContent is not IDockVisibilityAnimationHost animationHost) return false;
         if (_closing || _visibilityRecoveryFailed || Handle == 0 || !DesktopNative.IsWindow(Handle)) return false;
+        // Already suppressed, possibly hidden after its exit or held hidden by Smart Auto-Hide:
+        // staying reversible lets resume play the appearance.
+        if (_activitySuppressed) return true;
         // A never-shown child (for example the fullscreen monitor pauses synchronously during
         // attach before Show) stays cleanly suspended; resume performs its initial appearance.
         if (!IsVisible) return false;
-        if (_activitySuppressed) return true;
         if (!TryEnsureClickThroughSupport()) return false;
         // Click-through must be confirmed before expanding the region or starting the exit.
         if (!TrySetInputSuppressedByStyle(true)) return false;
@@ -250,6 +252,33 @@ internal sealed class DesktopShelfWindow : Window
             ApplyFullRenderRegion();
             ArmVisibilityWatchdog(restart: true);
             if (!animationHost.BeginDisappearance()) _deferredDisappearance = true;
+            SyncVisibilityHostingState();
+            return true;
+        }
+        finally { EndVisibilityOperation(); }
+    }
+
+    /// <summary>
+    /// Smart Auto-Hide: puts the Dock out of sight reversibly. A visible Dock exits through
+    /// <see cref="TrySuppressForHostActivity"/>; one that is not on screen (never shown, or hidden
+    /// by a pause) is held hidden without painting a frame. <see cref="ResumeFromHostActivity"/>
+    /// ends both. Returns false, leaving the child as it was, when that cannot be done safely.
+    /// </summary>
+    internal bool TryHideForAutoHide()
+    {
+        if (IsVisible) return TrySuppressForHostActivity();
+        if (HostedContent is not IDockVisibilityAnimationHost animationHost) return false;
+        if (_closing || _visibilityRecoveryFailed || Handle == 0 || !DesktopNative.IsWindow(Handle)) return false;
+        if (_activitySuppressed) return true;
+        if (!TryEnsureClickThroughSupport() || !TrySetInputSuppressedByStyle(true)) return false;
+
+        BeginVisibilityOperation();
+        try
+        {
+            if (HostedContent.IsSuspended) HostedContent.SetSuspended(false);
+            _activitySuppressed = true;
+            _deferredDisappearance = false;
+            animationHost.PrepareHidden();
             SyncVisibilityHostingState();
             return true;
         }

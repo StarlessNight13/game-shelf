@@ -119,6 +119,7 @@ internal static partial class Program
             {
                 await CheckShelfDeferredUsageSortAsync();
                 await CheckDockDeferredUsageSortAsync();
+                await CheckLaunchSoundsAsync();
                 await CheckFirstLoadMergeAsync();
                 await CheckSettingsLateGamesAsync();
                 await CheckAdditiveArtworkRefreshAsync();

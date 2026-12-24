@@ -29,6 +29,7 @@ The running indicator is checked every 2 seconds while a tracked game is running
 - Display, **Anchor** (Floating/Edge-Connected), Dock width (25–100% of the screen work area, default 100%), height, floating corner radius (shown only for **Floating**), horizontal position (shown only when Dock width is below 100%) and reset. Height scales icons and proportions together and includes the hover/animation envelope. Liquid Bleed covers fill the width, with larger hovered covers and smaller distant covers; in **Floating** anchor mode, the wave bulges symmetrically both upward and downward (with 42-DIP scaled clearance in responsive mode) while keeping **Edge-Connected** flush and upward-only. Very large libraries scroll at a minimum cover width. Edge-connected covers retain height at the ends for clicking. The separate icon-size control is removed; legacy absolute width is retained in storage but superseded by screen percentage.
 - **Launch Animation**: 8 curated Liquid Bleed–native choices — **Liquid Surge** (default, damped spring crest surge and surface wave), **Liquid Ripple** (splash-rebound wave and silhouette-clipped shockwaves), **Energy Charge** (dual-layer glowing trace orbiting the cover silhouette while loading), **Spotlight** (neighbor dimming, lifted crest and silhouette highlight), **Shimmer** (glossy diagonal light sweep across the live cover silhouette), **None**, **Aurora — Liquid Morph** and **Aurora — Dissolve** — with conditional speed, intensity, effect color or Aurora controls. Retired circle-icon options (**Pulse**, **Lift & Glow**, **Ignition**, **Ghost Trail**, **Elastic Pop**, **Progress Orbit**) are removed and migrate cleanly to **Liquid Surge** on load. Overlays and crest impulses live-track the Liquid Bleed silhouette (including outer flanks) across **Edge-Connected** and **Floating** modes without shrinking cover artwork below `1.0`. Aurora — Liquid Morph deforms the Dock with one shared Aurora glow above the taskbar; it adds no separate decorative blob overlay.
 - **Visibility animation**: 8 Appearance choices (**Unfold** default unfolding outward from the Dock's actual content center, **Glide**, **Spring Rise**, **Cascade**, redesigned surface-tension **Liquid Formation** without blur or Aurora blobs, **Aurora Formation**, **Curtain Reveal**, and **None**), an independent Disappearance choice (**Match Appearance** default with intentional hide choreography, or any of the same 8 choices including None), speed 50–200%, intensity 50–150%, reduced-motion preference. Retired options (**Magnetic Assembly**, **Bloom**, **Glass Formation**, **Materialize**, **Wave**) are removed from selectors and safely migrated on load (**Unfold** for Appearance, **Match Appearance** for Disappearance).
+- **Smart Auto-Hide** (in the Visibility animation group, off by default): the desktop-hosted Dock plays Disappearance while another window overlaps its resting area and Appearance after the space clears. See [Dock details](docs/layout-modes/dock.md#smart-auto-hide-opt-in-2026-12-24).
 - **Idle animation**: **None** (default), **Liquid** (continuous surface waves), **Surface Sheen** (a soft highlight that sweeps across the Dock), **Ripples** (short pulses along the top edge with still intervals), and **Breathing Tide** (a slow, symmetric swell along the top edge). The effects keep covers, titles and hit targets in place. Idle animation pauses during launch and visibility transitions, while the Dock is hidden or suspended, and under Windows reduced motion or High Contrast. The animation runs on a timer of about 30 fps instead of at display rate (Surface Sheen and the Aurora ambient loops are capped at 30 fps), and also pauses while one solid window of another program fully covers the Dock, the session is locked or the display is off. A translucent DWM/acrylic window covering the Dock also pauses it, and Aero Peek may too.
 
 Legacy **Dock Style** (Separate/Connected), **Dock Background**, **Tray shadow** and **Bottom offset** values are preserved in storage, but their controls are hidden/disabled and they no longer drive the Liquid Dock surface or placement. No live wallpaper blur or Windows App SDK dependency was added for those preserved legacy fields. Narrow viewports clip/scroll at the selected height rather than shrinking icons; title/pill sizing scales with icon size and DPI, and large libraries simulate/render only a bounded visible window plus six overscan items each side.
@@ -53,9 +54,9 @@ Demo cases are inert placeholders in both preview and desktop modes. Synthetic/o
 
 - [x] Dynamic Ambient Lighting — opt-in **Settings → Appearance** section (off by default) with intensity 25–150%, radius 40–240 px and transition speed 50–200%. The glow samples the active game's locally displayed cover. Demo, missing and placeholder artwork stay unlit. Explorer-hosted desktop glow is clipped to the layout's existing native window region. Preview/save/rollback and layout/mode switches apply current settings to preview and desktop Shelf/Dock views without rebuilding them. The Windows Release build and focused smoke checks passed. Desktop visual acceptance remains pending.
 - [ ] Game Details
-- [ ] Smart Auto-Hide
-- [ ] Sound Effects
-- [ ] Playtime Tracking
+- [x] Smart Auto-Hide — opt-in **Settings → Dock options → Visibility animation** toggle (off by default) for the desktop-hosted Dock. Focused noninteractive checks passed; desktop acceptance remains pending.
+- [x] Sound Effects — opt-in **Settings → General → Sound** (off by default) for Shelf and Dock: short sounds when you move to another game, launch one, or a launch fails, with a volume, a **Test** button and a separate hover switch. Sounds pause with the desktop layout during fullscreen apps. Focused noninteractive checks passed; listening acceptance remains pending.
+- [x] Playtime Tracking — play sessions and totals per game, on by default under **Settings → Library & sources**. See [Playtime](#playtime). Real-game and visual acceptance remain pending.
 
 ## Requirements
 
@@ -179,12 +180,31 @@ Pages:
 
 Appearance-only edits update existing views and keep a desktop attachment in place; same-display placement edits reposition in place. Layout, hosting or monitor changes rebuild/switch as needed. **Reset settings** archives existing files with `.preserved-<id>` suffixes before writing defaults; it keeps artwork, manual executables and the actual Windows startup registration. If reset succeeds on disk but live refresh fails, the dialog closes committed and tells you to restart Game Shelf. Windows setting-change notifications re-attach the desktop view only when a monitor, its bounds, work area or DPI changed (or the desktop surface was lost). Settings file reads and writes run off the UI thread, and scrolling the dialog does not recompute the draft.
 
+### Playtime
+
+While Game Shelf runs, it checks every 10 seconds which library games are running, in both layouts, behind fullscreen games and while the desktop view is paused. **Play history…** in a game's menu shows its total time, last played date and sessions, and can delete one session or all of them. **Settings → Library & sources → Playtime** has the **Track playtime** switch (on by default; takes effect on Save) and **Clear all history…**, which acts immediately. Turning tracking off keeps the history.
+
+| Source | How a running game is recognized |
+| --- | --- |
+| Manual games, and any game with a launch executable | The exact executable path |
+| Steam | Steam's own running mark for the app, while the Steam client is alive |
+| Xbox/Store | The process's registered application ID |
+| Epic | Not recognized unless a launch executable is set under **Edit metadata…** |
+
+- Sleep is not counted; idling or pausing inside a running game is. Sessions under a minute are not recorded.
+- A game that disappears for less than a minute (a launcher handing over) keeps its session. Restarting Game Shelf continues the session of a process that is still running; for Steam only within 10 minutes.
+- Open sessions are saved every minute. A session that ended while Game Shelf was closed ends at its last sighting and is marked in the list.
+- Steam games started while Game Shelf was closed count from when it first sees them; the other sources use the process start.
+- The newest 5,000 sessions are kept; totals still include older ones. A damaged file is kept and replaced by its backup. Without a usable backup, or with a file from a newer version, recording stops until **Clear all history…**, which keeps the unreadable file.
+- This does not add Dock running indicators or import hours from Steam.
+
 ### Data, preferences and command line
 
 Default data lives under `%LOCALAPPDATA%\GameShelf`:
 
 - `settings.json` (1 MiB limit), written atomically with a last-good `.bak`.
 - `manual-games.json` for manually added executables.
+- `playtime.json` for play sessions and totals (with a `.bak`): game identity, title, times and durations, no paths. It never leaves this PC.
 - `artwork/` for cached images and selection metadata.
 - SteamGridDB credentials in Windows Credential Manager under `GameShelf/SteamGridDB` (never in JSON).
 
@@ -334,6 +354,7 @@ This README describes implemented behavior only. Recorded automated checks and b
 - Explorer restart/power/display topology changes, physical tray activation, real exclusive games and reboot/logon behavior.
 - Dock actual Windows desktop acceptance: before/after screenshots of all 8 Liquid Dock mode/idle/hover states and morphs, physical input/focus/menu, real games and running/focus identity limits, multi-monitor/mixed DPI/topology/taskbar, live reduced-motion/high-contrast toggles, disjoint-window rebase wave continuity, fullscreen/hosting and presented GPU/frame measurements; background/offscreen passes do not replace them.
 - Dynamic Ambient Lighting actual Windows acceptance for both layouts (glow appearance, native-region clipping at supported DPI, High Contrast/reduced motion and desktop interaction). The background App suite covers general layout contracts. The live glow still needs visual acceptance.
+- Playtime against real Steam, Xbox/Store and manual games, sleep/resume, and the appearance of the history window and settings.
 - Clean-machine installation/security prompts, unsigned-publisher behavior, actual installer handoff/restart and complete removal.
 - Repository source/binary redistribution licensing, recorded in [THIRD_PARTY_NOTICES.md](docs/releases/THIRD_PARTY_NOTICES.md).
 

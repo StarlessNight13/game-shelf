@@ -25,6 +25,7 @@ internal sealed class LibraryGameRow(string id) : LibraryBindable
 {
     private string _title = id;
     private string _source = "";
+    private string? _playtime;
     private bool _isFound;
     private bool _isManual;
     private bool _visible = true;
@@ -33,6 +34,8 @@ internal sealed class LibraryGameRow(string id) : LibraryBindable
     public string Id { get; } = id;
     public string Title { get => _title; set { if (Set(ref _title, value)) NotifyText(); } }
     public string Source { get => _source; set { if (Set(ref _source, value)) NotifyText(); } }
+    /// <summary>Total recorded play time as text; null when there is none.</summary>
+    public string? Playtime { get => _playtime; set { if (Set(ref _playtime, value)) NotifyText(); } }
     /// <summary>The current library has the game. Rows without one are kept for their saved values but not listed.</summary>
     public bool IsFound { get => _isFound; set => Set(ref _isFound, value); }
     public bool IsManual { get => _isManual; set => Set(ref _isManual, value); }
@@ -53,7 +56,7 @@ internal sealed class LibraryGameRow(string id) : LibraryBindable
     public bool CanMove => MoveBlocked is null;
     public string MoveUpToolTip => MoveBlocked ?? "Move up (Alt+Up)";
     public string MoveDownToolTip => MoveBlocked ?? "Move down (Alt+Down)";
-    public string Detail => string.Join(" · ", new[] { Source, Visible ? null : "Hidden" }
+    public string Detail => string.Join(" · ", new[] { Source, Playtime, Visible ? null : "Hidden" }
         .Where(part => !string.IsNullOrEmpty(part)));
     public string EyeGlyph => Visible ? "\uE7B3" : "\uED1A";
     public string EyeToolTip => Visible ? "Shown on the shelf. Hide (Space)" : "Hidden from the shelf. Show (Space)";

@@ -12,6 +12,8 @@ public sealed class SettingsSession(JsonSettingsStore store, ILogonStartup start
     public bool IsPreviewing => _previewOriginal is not null;
     public SettingsLoadResult Loaded { get; private set; } = new(new(), false);
     public UserSettings Current => Loaded.Settings;
+    /// <summary>The preferences on disk, without an unsaved dialog preview.</summary>
+    public UserSettings Saved => _previewOriginal ?? Current;
     public ILogonStartup Startup => startup;
     public void BeginPreview()
     {

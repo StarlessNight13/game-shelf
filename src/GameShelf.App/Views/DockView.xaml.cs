@@ -127,6 +127,8 @@ public sealed partial class DockView : UserControl
 
     /// <summary>Raised only for a validated release on the same current stable commit/game.</summary>
     public event EventHandler<GameShelfCoreCatalog.GameEntry>? GameLaunchRequested;
+    /// <summary>Raised when the user moves to another game, not when a refresh, scroll or closing menu changes it.</summary>
+    internal event EventHandler? GameHighlighted;
     /// <summary>Raised for Play/edit/artwork/favorite/order/remove requests; the host validates them.</summary>
     public event EventHandler<GameActionRequest>? GameActionRequested;
     /// <summary>Raised for the application menu from the tray background or keyboard.</summary>
@@ -987,22 +989,39 @@ public sealed partial class DockView : UserControl
     {
         if (AuroraBlocksInput || VisibilityBlocksInput) { e.Handled = true; return; }
         if (_suspended || _actions?.IsOpen == true) return;
-        var point = e.GetPosition(this);
+        MovePointer(e.GetPosition(this));
+    }
+
+    private void MovePointer(Point point)
+    {
+        // Layout raises MouseMove under a stationary pointer too.
+        var byUser = !_menuJustClosed && (_lastMove is not { } last || (point - last).Length >= 0.5);
+        _menuJustClosed = false;
+        _lastMove = point;
+        var previous = HighlightedId;
         _pointer = point;
         _pointerActive = true;
         _keyboardMode = false;
         var global = LiquidUpdatePointer(point);
         _pointerActive = _simulation.PointerActive;
         _hoverId = global >= 0 && global < _games.Count ? _games[global].Id : null;
+        if (byUser && _hoverId is not null && _hoverId != previous) GameHighlighted?.Invoke(this, EventArgs.Empty);
         UpdateGameCursor(point);
         RetargetLiquidMotion(coalesceIfAnimating: true);
     }
+
+    private string? HighlightedId => _keyboardMode ? _focusId : _hoverId;
+    /// <summary>The first move after a menu only restores the hover the menu took away.</summary>
+    private bool _menuJustClosed;
+    /// <summary>Last pointer position; unlike <see cref="_pointer"/> it survives refreshes and keyboard navigation.</summary>
+    private Point? _lastMove;
 
     /// <summary>The covers are drawn, not elements, so the hand follows the same hit test as a click.</summary>
     private void UpdateGameCursor(Point point) => Cursor = LiquidHitTest(point) >= 0 ? Cursors.Hand : null;
 
     private void DockView_MouseLeave(object sender, MouseEventArgs e)
     {
+        _lastMove = null;
         if (_actions?.IsOpen == true) return;
         _pointer = null;
         _pointerActive = false;
@@ -1207,7 +1226,9 @@ public sealed partial class DockView : UserControl
             Key.Right => Math.Min(_games.Count - 1, current + 1),
             _ => current
         };
+        var previous = HighlightedId;
         FocusIndex(current);
+        if (_focusId is not null && _keyboardMode && _focusId != previous) GameHighlighted?.Invoke(this, EventArgs.Empty);
     }
 
     private void FocusIndex(int index)
@@ -1241,7 +1262,11 @@ public sealed partial class DockView : UserControl
     {
         if (AuroraBlocksInput || VisibilityBlocksInput) return;
         if (sender is not Button { DataContext: GameCasePresentation presentation }) return;
+        // Tab between games. FocusIndex has already set the id, and a press has an active pointer.
+        var tabbed = !_pointerActive && _focusId != presentation.Game.Id
+            && e.OldFocus is Button { DataContext: GameCasePresentation };
         _focusId = presentation.Game.Id;
+        if (tabbed) GameHighlighted?.Invoke(this, EventArgs.Empty);
         if (!_pointerActive)
         {
             _keyboardMode = true;
@@ -1308,6 +1333,7 @@ public sealed partial class DockView : UserControl
         Add("Play", () => RequestLaunch(IndexOf(game.Id)));
         Add("Edit metadata…", () => Request(GameAction.EditMetadata), CanEditGames);
         Add("Artwork…", () => Request(GameAction.Artwork));
+        Add("Play history…", () => Request(GameAction.History), !game.IsDemo);
         Add("Toggle favorite", () => Request(GameAction.ToggleFavorite), CanEditGames);
         menu.Items.Add(new Separator());
         Add("Move left", () => Request(GameAction.MoveLeft), CanEditGames && CanReorderGames && index > 0);
@@ -1327,6 +1353,7 @@ public sealed partial class DockView : UserControl
             _outsideClick = null;
             _actions = null;
             _menuTargetId = null;
+            _menuJustClosed = true;
             _hoverId = null;
             _pointerActive = false;
             _simulation.ClearPointer();

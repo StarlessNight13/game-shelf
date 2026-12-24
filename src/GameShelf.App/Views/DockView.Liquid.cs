@@ -253,8 +253,10 @@ public sealed partial class DockView
             _horizontalPosition = normalized;
             if (_liquidInitialized)
             {
+                var restingChanged = StoreRestingDockBounds();
                 ApplyLiquidSnapshot();
                 InvalidateInteractiveBounds();
+                if (restingChanged) RestingDockBoundsChanged?.Invoke(this, EventArgs.Empty);
             }
         }
     }
@@ -493,6 +495,8 @@ public sealed partial class DockView
 
         _metricsGameCount = totalGames;
         _preferredSize = new Size(metrics.StageWidth, metrics.StageHeight);
+        // Stored before any notification, raised after the host has had the new size.
+        var restingChanged = StoreRestingDockBounds();
         if (_preferredSize != _notifiedPreferredSize)
         {
             _notifiedPreferredSize = _preferredSize;
@@ -500,6 +504,43 @@ public sealed partial class DockView
             Height = _preferredSize.Height;
             PreferredSizeChanged?.Invoke(this, EventArgs.Empty);
         }
+        if (restingChanged) RestingDockBoundsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Painted bounds of the Dock at rest (no hover, wave, launch or idle motion; no title or motion
+    /// envelope) in this view's DIPs; null without games. Follows the configured anchor at once and
+    /// ignores visibility animation, so it stays available while the Dock is hidden.
+    /// </summary>
+    internal Rect? RestingDockBounds { get; private set; }
+
+    /// <summary>Raised on the UI thread only when <see cref="RestingDockBounds"/> changes.</summary>
+    internal event EventHandler? RestingDockBoundsChanged;
+
+    private bool StoreRestingDockBounds()
+    {
+        Rect? bounds = null;
+        if (_games.Count > 0 && _windowCount > 0)
+        {
+            // The whole library with a flat wave: independent of the scroll window and simulation.
+            var shape = LiquidDockGeometry.BuildShape(_metrics,
+                _anchorStyle == LiquidDockAnchor.EdgeConnected ? 1 : 0,
+                _totalContentWidth * 0.5, new LiquidDockWaveField(_metrics.Scale));
+            bounds = PaintedBounds(shape, _maxScroll > 0.5 ? 0 : CenteredShiftX(), double.PositiveInfinity);
+        }
+        if (bounds == RestingDockBounds) return false;
+        RestingDockBounds = bounds;
+        return true;
+    }
+
+    // A library that fits moves within the stage slack according to the horizontal position.
+    private double CenteredShiftX()
+    {
+        var slack = Math.Max(0, _metrics.StageWidth * 0.5 - _stableActiveHalfWidth);
+        var horizontal = double.IsFinite(_horizontalPosition)
+            ? Math.Clamp(_horizontalPosition, 0.0, 1.0)
+            : UserSettings.DefaultDockHorizontalPosition;
+        return slack * (horizontal * 2 - 1);
     }
 
     private double _totalContentWidth;
@@ -541,11 +582,7 @@ public sealed partial class DockView
         {
             // The full reference stage moves with the window; offset the visible dock inside
             // its slack so the normalized horizontal position spans the whole work area.
-            var slack = Math.Max(0, stageWidth * 0.5 - _stableActiveHalfWidth);
-            var horizontal = double.IsFinite(_horizontalPosition)
-                ? Math.Clamp(_horizontalPosition, 0.0, 1.0)
-                : UserSettings.DefaultDockHorizontalPosition;
-            _shiftX = slack * (horizontal * 2 - 1);
+            _shiftX = CenteredShiftX();
         }
 
         var firstLocal = _windowCount;
@@ -1286,28 +1323,32 @@ public sealed partial class DockView
         return true;
     }
 
-    private Rect? GetLiquidDockBounds()
+    private Rect? GetLiquidDockBounds() =>
+        _numericSnapshot is null || _games.Count == 0 || _windowCount == 0
+            ? null
+            : PaintedBounds(_numericSnapshot.Shape, _shiftX, 64);
+
+    // sampleMargin limits the contour points considered for height to those near the stage.
+    private Rect? PaintedBounds(LiquidDockShapeSnapshot shape, double shiftX, double sampleMargin)
     {
-        if (_numericSnapshot is null || _games.Count == 0 || _windowCount == 0) return null;
-        var shape = _numericSnapshot.Shape;
         var stageWidth = _metrics.StageWidth;
         var stageHeight = _metrics.StageHeight;
-        var centerX = _metrics.CenterX + _shiftX;
+        var centerX = _metrics.CenterX + shiftX;
         var left = Math.Clamp(centerX - shape.ActiveHalfWidth, 0, stageWidth);
         var right = Math.Clamp(centerX + shape.ActiveHalfWidth, 0, stageWidth);
         var top = double.PositiveInfinity;
         foreach (var p in shape.TopPoints)
         {
-            var x = p.X + _shiftX;
-            if (x < -64 || x > stageWidth + 64) continue;
+            var x = p.X + shiftX;
+            if (x < -sampleMargin || x > stageWidth + sampleMargin) continue;
             if (p.Y < top) top = p.Y;
         }
         if (!double.IsFinite(top)) top = Math.Max(0, shape.FloatingShapeTopY);
         var bottom = double.NegativeInfinity;
         foreach (var p in shape.BottomPoints)
         {
-            var x = p.X + _shiftX;
-            if (x < -64 || x > stageWidth + 64) continue;
+            var x = p.X + shiftX;
+            if (x < -sampleMargin || x > stageWidth + sampleMargin) continue;
             if (p.Y > bottom) bottom = p.Y;
         }
         if (!double.IsFinite(bottom)) bottom = shape.DockBottomY;

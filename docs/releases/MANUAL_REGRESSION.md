@@ -1,5 +1,13 @@
 # Windows release acceptance checklist
 
+## Sound effects (2026-12-24)
+
+**Settings → General → Sound** adds opt-in hover, launch and failure sounds for Shelf and Dock, off by default.
+
+- Release solution build passed with zero warnings and errors in an isolated copy. Core, Settings `--background` and App `--background` passed on Windows. They use a silent recorder and a nonexistent audio device, so no sound has been played or heard.
+- [ ] Pending an authorized Windows desktop session: listen to all three sounds and **Test** at several volumes. In preview and Explorer-hosted Shelf and Dock, sweep the pointer, use arrows/Tab, open and close a game menu, launch an inert fixture and force a failure. Check loudness, latency, one sound per action, and none after a refresh, menu close or window activation. Confirm silence during a fullscreen app.
+- [ ] Pending audio hardware: switch the default device, unplug or disconnect one mid-sound, and run with no device. The app must stay responsive, and the next sound must use the current device.
+
 ## Edge-Connected Dock side gap (2026-12-24)
 
 At 100% Dock width, the Edge-Connected shape stopped 6 DIPs (scaled with Dock height) short of each side of the work area. It now fills the full width, as Floating already did.
@@ -1306,3 +1314,43 @@ Settings → Library & sources lists and counts only games in the current librar
 The artwork editor has a **Logo** tab. A saved logo replaces the title text in the Dock only; High Contrast keeps the text. SteamGridDB logos were checked against its published API description and fixtures, not the live service.
 
 - [ ] Pending an authorized Windows desktop session and a SteamGridDB key: list logos for a real match, save light, dark, wide and tall ones, and capture the Dock before/after with covers and heroes at 100% and 200% title size, at rest, hovered, at both ends and during a launch animation. Confirm **Reset this face** returns the title text and the Shelf is unchanged.
+
+## Smart Auto-Hide pending acceptance (2026-12-24)
+
+**Settings → Dock options → Visibility animation → Smart Auto-Hide** (off by default) lets the desktop-hosted Dock play Disappearance while another window overlaps its resting area, and Appearance after the space clears. Behaviour, ignored windows and limitations are in [Dock details](../layout-modes/dock.md#smart-auto-hide-opt-in-2026-12-24).
+
+Worker-run checks on copies of the working tree (2026-12-24; not run on the interactive desktop):
+
+- PASSED: `GameShelf.Core.SmokeTests`.
+- PASSED: `GameShelf.Settings.SmokeTests -- --background`.
+- PASSED: `GameShelf.App.SmokeTests -- --background --dock-only`, resting bounds only. This run came before the hide/show logic was added, so it does not cover auto-hide.
+- PASSED: `GameShelf.Hosting.SmokeTests -- --background --monitor 1 --overlap-only`.
+- PASSED: `GameShelf.Hosting.SmokeTests -- --check-resident-resources`, one run of 18 cycles: handles 1965 → 1970, GDI steady at 22.
+- Earlier, a full Hosting background run before the hide/show logic existed failed resident-resource growth (handles 1984 → 2021, GDI 22 → 32). It did not reproduce in the single run above. Its cause is not established.
+- NOT RUN: remaining suites, by user instruction. The `MainWindow` wiring is compiled only.
+
+Pending an authorized Windows desktop session:
+
+- [ ] Drag, snap and maximize windows over the Dock: the Dock hides after the delay and returns when the space clears.
+- [ ] Win+D and restore: the Dock hides and returns as expected.
+- [ ] Virtual desktops: the Dock follows the windows on the current desktop, hiding if one overlaps it there and showing if none does.
+- [ ] Start, Search and taskbar previews: confirm they do not hide the Dock.
+- [ ] Hold an open game menu, then launch a real game: confirm the hide is deferred until the menu closes and the launch animation ends.
+- [ ] Fullscreen exit: the Dock returns after the ~400 ms delay.
+- [ ] Explorer restart while the Dock is overlapped: confirm it re-attaches in the correct state.
+- [ ] Live Settings Preview, Save and Cancel: confirm the toggle takes effect and rolls back.
+- [ ] Multi-monitor and mixed DPI, reduced motion and High Contrast, and real third-party overlays.
+- [ ] Before/after desktop screenshots, compared with the expected behaviour and differences recorded.
+
+## Playtime tracking and session history (2026-12-24)
+
+Game menus have **Play history…**; **Settings → Library & sources → Playtime** has the switch and **Clear all history…**. Playtime uses its own monitor, so Dock running indicators and Shelf clicks are unchanged. Behaviour and limits are in the [README](../../README.md#playtime).
+
+A Release build plus `GameShelf.Core.SmokeTests`, `GameShelf.Launching.SmokeTests`, `GameShelf.Settings.SmokeTests --background` and `GameShelf.App.SmokeTests --background` passed. They use a fake clock and probe, except for one read-only native look-up of the test process. The `MainWindow` wiring and the Shelf/Dock menu entries are compiled only.
+
+Pending an authorized Windows desktop session:
+
+- [ ] Play a real Steam, Xbox/Store and manual game in fullscreen from both layouts; confirm time, start and end. Confirm Steam's running mark clears on exit, and that an Epic game records only with a launch executable.
+- [ ] Sleep and resume during a session; quit and reopen Game Shelf during one; end the process of Game Shelf during one.
+- [ ] Turn tracking off and on during a game, and clear history during a game.
+- [ ] Open the history window from Shelf and Dock in desktop and preview mode, and from Settings; check keyboard use and capture it and the settings group.

@@ -116,6 +116,12 @@ internal sealed class DockDesktopContentView : IDesktopContentView, IDockVisibil
         return _view.RequestHideDock();
     }
 
+    public void PrepareHidden()
+    {
+        _view.CancelAnimationPreview();
+        _view.PrepareForShow();
+    }
+
     /// <summary>Host adapter path for an immediate settled visible frame (never hidden bounds).</summary>
     public void ShowImmediately() => _view.CompleteVisibilityToVisible();
 

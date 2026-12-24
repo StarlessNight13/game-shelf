@@ -19,6 +19,7 @@
   <ItemGroup>
     <!-- The desktop shelf is layered and transparent; Fluent must not install a window backdrop. -->
     <RuntimeHostConfigurationOption Include="Switch.System.Windows.Appearance.DisableFluentThemeWindowBackdrop" Value="true" />
+    <EmbeddedResource Include="Audio/Sounds/*.wav" LogicalName="GameShelf.App.Audio.Sounds.%(Filename)%(Extension)" />
     <ProjectReference Include="../GameShelf.Core/GameShelf.Core.csproj" />
   </ItemGroup>
 </Project>

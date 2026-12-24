@@ -46,6 +46,11 @@ public sealed class WindowsDesktopHost : IDesktopHost
     private ShelfView? _sizedShelf;
     private DockView? _sizedDock;
     private EventHandler? _preferredSizeChanged;
+    // Smart Auto-Hide: a visibility input of its own, never part of IsSuspended.
+    private static readonly TimeSpan AutoHideAfter = TimeSpan.FromMilliseconds(150);
+    private static readonly TimeSpan AutoShowAfter = TimeSpan.FromMilliseconds(400);
+    private readonly DispatcherTimer _autoHide;
+    private bool _smartAutoHide, _autoHidden;
 
     public WindowsDesktopHost(Func<ShelfView> createShelf) : this(createShelf, ExplorerDesktopSurface.Find) { }
 
@@ -83,6 +88,8 @@ public sealed class WindowsDesktopHost : IDesktopHost
         _shellEvent = OnShellEvent;
         _refresh = new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = TimeSpan.FromMilliseconds(300) };
         _refresh.Tick += RefreshDesktop;
+        _autoHide = new DispatcherTimer(DispatcherPriority.Background, _dispatcher);
+        _autoHide.Tick += AutoHideElapsed;
         Monitors = DesktopNative.GetMonitors();
     }
 
@@ -99,6 +106,26 @@ public sealed class WindowsDesktopHost : IDesktopHost
     public double BottomOffset { get; set; } = 12;
     public double DockHorizontalPosition { get; set; } = 0.5;
     public double DockBottomOffset { get; set; } = 12;
+    /// <summary>Test seam: a hidden fixture that stands in for the desktop root in overlap checks.</summary>
+    internal nint? OverlapRootForTesting { get; set; }
+
+    /// <summary>Hides the desktop Dock while another program's window overlaps it. Applies live; Shelf ignores it.</summary>
+    public bool SmartAutoHide
+    {
+        get => _smartAutoHide;
+        set
+        {
+            _dispatcher.VerifyAccess();
+            value &= _layout == HostLayout.Dock;
+            if (_disposed || _smartAutoHide == value) return;
+            _smartAutoHide = value;
+            TrackAutoHide();
+            EvaluateAutoHide();
+        }
+    }
+
+    /// <summary>True while Smart Auto-Hide is keeping the Dock out of sight.</summary>
+    public bool IsAutoHidden => _autoHidden;
 
     public async Task SetModeAsync(DesktopHostMode mode, string? monitorDevice = null)
     {
@@ -195,6 +222,8 @@ public sealed class WindowsDesktopHost : IDesktopHost
                     catch (Exception error) when (error is Win32Exception or InvalidOperationException) { }
                 };
                 dockView.PreferredSizeChanged += _preferredSizeChanged;
+                dockView.RestingDockBoundsChanged += Dock_RestingBoundsChanged;
+                dockView.ActionsClosed += Dock_ActionsClosed;
                 // The adapter drops its subscribers when the child is released.
                 ((DockDesktopContentView)child.HostedContent).IdleAnimationChanged += (_, _) => ApplyIdleMotion();
             }
@@ -202,8 +231,13 @@ public sealed class WindowsDesktopHost : IDesktopHost
             HookShell(surface.ProcessId);
             _activity = new(monitor, ActivityChanged, ActivityIgnoredProcess);
             _activity.OcclusionChanged = ApplyIdleMotion;
-            if (!IsSuspended)
+            _activity.OverlapChanged = EvaluateAutoHide;
+            TrackAutoHide();
+            // Attaching under an open window starts hidden at once: nothing has been painted yet.
+            if (_activity.IsOverlapped) { _autoHide.Stop(); _autoHidden = true; }
+            if (!IsSuspended && !(_autoHidden && child.TryHideForAutoHide()))
             {
+                _autoHidden = false;
                 // Dock: place the hidden initial frame before the first visible frame; Shelf: no-op.
                 child.BeginInitialAppearanceIfSupported();
                 // Style/setup failure leaves the renderer's settled visible frame for the immediate
@@ -236,7 +270,66 @@ public sealed class WindowsDesktopHost : IDesktopHost
         _positioning = true;
         try { PositionCore(child, surface, monitor); }
         finally { _positioning = false; }
-        if (ReferenceEquals(child, _desktop)) ApplyIdleMotion(); // The dock rectangle may have changed.
+        if (!ReferenceEquals(child, _desktop)) return;
+        ApplyIdleMotion(); // The dock rectangle may have changed.
+        TrackAutoHide();
+    }
+
+    // Watches where the resting Dock is painted, in physical pixels; it stays watched while hidden.
+    private void TrackAutoHide()
+    {
+        if (_disposed || _activity is null || _desktop is not { } child) return;
+        Rect? target = null;
+        if (_smartAutoHide && _sizedDock?.RestingDockBounds is { } resting
+            && DesktopNative.GetWindowRect(child.Handle, out var window))
+        {
+            var dpi = DesktopNative.GetDpiForWindow(child.Handle);
+            var scale = (dpi == 0 ? 96 : dpi) / 96.0;
+            target = new Rect(window.Left + resting.X * scale, window.Top + resting.Y * scale,
+                resting.Width * scale, resting.Height * scale);
+        }
+        _activity.TrackOverlap(target, target is null ? 0 : OverlapRootForTesting ?? _surface?.Root ?? 0);
+    }
+
+    private void Dock_RestingBoundsChanged(object? sender, EventArgs e) => TrackAutoHide();
+    private void Dock_ActionsClosed(object? sender, EventArgs e) => EvaluateAutoHide();
+
+    /// <summary>The wait before auto-hide flips, or null when nothing should change. An open game menu holds a hide.</summary>
+    internal static TimeSpan? PendingAutoHideDelay(bool hidden, bool overlapped, bool menuOpen) =>
+        hidden == overlapped || overlapped && menuOpen ? null : overlapped ? AutoHideAfter : AutoShowAfter;
+
+    // Only starts and cancels the one-shot delay, so it is safe from inside placement and monitor callbacks.
+    private void EvaluateAutoHide()
+    {
+        if (_disposed || _desktop is null) { _autoHide.Stop(); return; }
+        if (!_smartAutoHide) { SetAutoHidden(false); return; }
+        var delay = PendingAutoHideDelay(_autoHidden, _activity?.IsOverlapped == true, _sizedDock?.IsActionsOpen == true);
+        if (delay is null) { _autoHide.Stop(); return; }
+        if (_autoHide.IsEnabled) return; // Already counting toward the opposite of the current state.
+        _autoHide.Interval = delay.Value;
+        _autoHide.Start();
+    }
+
+    private void AutoHideElapsed(object? sender, EventArgs e)
+    {
+        _autoHide.Stop();
+        var overlapped = _activity?.IsOverlapped == true;
+        if (_smartAutoHide && PendingAutoHideDelay(_autoHidden, overlapped, _sizedDock?.IsActionsOpen == true) is not null)
+            SetAutoHidden(overlapped);
+    }
+
+    private void SetAutoHidden(bool hidden)
+    {
+        _autoHide.Stop();
+        if (_autoHidden == hidden || _desktop is not { } child) return;
+        _autoHidden = hidden;
+        // A pause already keeps the child out of sight; ApplyPause settles it when the pause ends.
+        if (IsSuspended) return;
+        if (_surface is not { IsAlive: true } || !DesktopNative.IsWindow(child.Handle))
+            ScheduleRefresh("Desktop shelf surface was lost", true);
+        else if (!hidden) child.ResumeFromHostActivity();
+        // A Dock that cannot be hidden safely stays visible until the next overlap change.
+        else if (!child.TryHideForAutoHide() && ReferenceEquals(_desktop, child)) _autoHidden = false;
     }
 
     // Stops only the Dock's idle motion while it cannot be seen; it stays shown and interactive.
@@ -412,6 +505,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
         // Native child generation guard: child interaction below (for example Show) may trigger
         // synchronous host state changes; do not apply status/refresh to a replaced child.
         var childGeneration = _childGeneration;
+        var wasPaused = IsSuspended;
         IsSuspended = paused;
         if (paused)
         {
@@ -427,7 +521,13 @@ public sealed class WindowsDesktopHost : IDesktopHost
         }
         else
         {
-            child.ResumeFromHostActivity();
+            // Leaving a pause under an open window stays hidden, without first showing for the hide delay.
+            if (wasPaused && _smartAutoHide && _activity?.IsOverlapped == true) { _autoHide.Stop(); _autoHidden = true; }
+            if (!(_autoHidden && child.TryHideForAutoHide()) && ReferenceEquals(_desktop, child))
+            {
+                _autoHidden = false;
+                child.ResumeFromHostActivity();
+            }
             if (_pendingRefresh) ScheduleRefresh("Desktop returned after fullscreen", false);
         }
         if (childGeneration != _childGeneration || !ReferenceEquals(_desktop, child)) return;
@@ -535,6 +635,13 @@ public sealed class WindowsDesktopHost : IDesktopHost
             if (_sizedShelf is not null) _sizedShelf.PreferredSizeChanged -= _preferredSizeChanged;
             if (_sizedDock is not null) _sizedDock.PreferredSizeChanged -= _preferredSizeChanged;
         }
+        if (_sizedDock is not null)
+        {
+            _sizedDock.RestingDockBoundsChanged -= Dock_RestingBoundsChanged;
+            _sizedDock.ActionsClosed -= Dock_ActionsClosed;
+        }
+        _autoHide.Stop();
+        _autoHidden = false;
         _sizedShelf = null; _sizedDock = null; _preferredSizeChanged = null;
         _activity?.Dispose();
         _activity = null;
@@ -608,6 +715,7 @@ public sealed class WindowsDesktopHost : IDesktopHost
         _refresh.Stop();
         _refresh.Tick -= RefreshDesktop;
         ReleaseDesktop();
+        _autoHide.Tick -= AutoHideElapsed;
         _presence?.Dispose();
         _notifications.RemoveHook(NotificationMessage);
         _notifications.Dispose();

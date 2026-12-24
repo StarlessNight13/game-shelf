@@ -571,6 +571,66 @@ internal static class DockChecks
         CheckLiquidViewportRegressions();
         CheckResponsiveLiquidMetrics();
         CheckFloatingBleedBidirectionalBulge();
+        CheckRestingDockBounds();
+    }
+
+    private static void CheckRestingDockBounds()
+    {
+        static GameEntry[] Games(int count) => Enumerable.Range(0, count)
+            .Select(i => new GameEntry($"rest-{i}", $"Resting {i}", "Fixture", "#384F63")).ToArray();
+        static bool Near(Rect a, Rect b) => Math.Abs(a.Left - b.Left) < 0.5 && Math.Abs(a.Top - b.Top) < 0.5
+            && Math.Abs(a.Right - b.Right) < 0.5 && Math.Abs(a.Bottom - b.Bottom) < 0.5;
+        foreach (var anchor in new[] { DockAnchorMode.EdgeConnected, DockAnchorMode.Floating })
+        {
+            var dock = new DockView { AvailableWidth = 1040, DockWidthPercent = 60, AnchorMode = anchor, IsHitTestVisible = false };
+            var changes = 0;
+            dock.RestingDockBoundsChanged += (_, _) => changes++;
+            Require(dock.RestingDockBounds is null, "An empty Dock reported resting bounds.");
+            dock.SetGames(Games(8));
+            LayoutDock(dock);
+            dock.SettleLiquidForTesting();
+            Rect Resting() => dock.RestingDockBounds ?? throw new InvalidOperationException($"Missing {anchor} resting bounds.");
+            var rest = Resting();
+            Require(changes == 1 && Near(rest, (Rect)InvokeDock(dock, "GetLiquidDockBounds")!),
+                $"{anchor} resting bounds {rest} differ from the settled Dock, or were reported {changes} times.");
+            Require(rest.Top > 0 && rest.Width <= dock.LiquidMetrics.StageWidth
+                && (anchor == DockAnchorMode.EdgeConnected
+                    ? Math.Abs(rest.Bottom - dock.LiquidMetrics.StageHeight) < 0.5
+                    : rest.Bottom < dock.LiquidMetrics.StageHeight - 1),
+                $"{anchor} resting bounds {rest} include the motion envelope or miss the anchor.");
+
+            InvokeDock(dock, "FocusIndex", 4);
+            dock.SettleLiquidForTesting();
+            Require(((Rect)InvokeDock(dock, "GetLiquidDockBounds")!).Top < rest.Top - 1
+                && Resting() == rest && changes == 1, $"{anchor} resting bounds followed hover.");
+            dock.ForceHideDockImmediate();
+            Require(Resting() == rest && changes == 1, $"{anchor} resting bounds were lost while hidden.");
+
+            var previous = rest;
+            void Changed(string what, Action change)
+            {
+                var before = changes;
+                change();
+                Require(changes > before && Resting() != previous, $"{anchor} resting bounds ignored a {what} change.");
+                previous = Resting();
+            }
+            Changed("width", () => dock.DockWidthPercent = 40);
+            Changed("height", () => dock.DockHeight = 320);
+            Changed("anchor", () => dock.AnchorMode = anchor == DockAnchorMode.Floating
+                ? DockAnchorMode.EdgeConnected : DockAnchorMode.Floating);
+            Changed("work area", () => dock.AvailableWidth = 900);
+            // Liquid Bleed fills its width, so a new library keeps the same resting rectangle.
+            dock.SetGames(Games(400));
+            previous = Resting();
+            Require(dock.MaximumScroll > 0 && previous.Left == 0
+                && Math.Abs(previous.Right - dock.LiquidMetrics.StageWidth) < 0.5,
+                $"A scrolling library did not fill the stage at rest ({previous}).");
+            var settled = changes;
+            InvokeDock(dock, "LiquidScrollBy", dock.MaximumScroll * 0.5);
+            Require(changes == settled && Resting() == previous, "Scrolling changed the resting bounds.");
+            dock.SetGames([]);
+            Require(dock.RestingDockBounds is null && changes == settled + 1, "Emptying the library kept resting bounds.");
+        }
     }
 
     private static void CheckFloatingBleedBidirectionalBulge()

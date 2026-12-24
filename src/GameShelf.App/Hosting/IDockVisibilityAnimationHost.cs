@@ -41,6 +41,9 @@ internal interface IDockVisibilityAnimationHost
     /// </summary>
     bool BeginDisappearance();
 
+    /// <summary>Snaps a Dock that is not on screen to the hidden state; <see cref="BeginAppearance"/> brings it back.</summary>
+    void PrepareHidden();
+
     /// <summary>
     /// Forces a settled visible end state immediately (no animation) so the host can either
     /// show a real visible Dock when click-through suppression cannot be established on resume

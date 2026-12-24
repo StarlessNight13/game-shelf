@@ -172,6 +172,32 @@
         <Button x:Name="ResetLibraryOptions" Content="Reset source options" Style="{StaticResource SubtleButton}" Click="Reset_Click"
                 HorizontalAlignment="Left" Margin="-11,8,0,0" AutomationProperties.Name="Reset source options to defaults"
                 ToolTip="Turns installed games off and restores the default sort. Order and visibility are kept."/>
+        <TextBlock Text="Playtime" Style="{StaticResource SectionHeading}" Margin="0,16,0,8"/>
+        <Border Style="{StaticResource SettingsGroup}">
+          <StackPanel>
+            <Grid Margin="16,10" MinHeight="32">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock Text="&#xE823;" Style="{StaticResource GlyphText}" FontSize="20" Width="20" Margin="0,0,16,0"/>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock Text="Track playtime" Style="{StaticResource BodyText}"/>
+                <TextBlock Style="{StaticResource CaptionText}" Margin="0,2,0,0" TextWrapping="Wrap"
+                           Text="Records when your games run while Game Shelf is open. Kept on this PC only. Epic games need a launch executable set under Edit details."/>
+              </StackPanel>
+              <CheckBox x:Name="TrackPlaytime" Grid.Column="2" Style="{StaticResource ToggleSwitch}" Margin="16,0,0,0" HorizontalAlignment="Right"
+                        Checked="TrackPlaytime_Changed" Unchecked="TrackPlaytime_Changed" AutomationProperties.Name="Track playtime"/>
+            </Grid>
+            <Border Style="{StaticResource GroupDivider}"/>
+            <Grid Margin="16,10" MinHeight="32">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel VerticalAlignment="Center" Margin="36,0,0,0">
+                <TextBlock Text="Play history" Style="{StaticResource BodyText}"/>
+                <TextBlock x:Name="PlaytimeWarning" Style="{StaticResource CaptionText}" TextWrapping="Wrap" Margin="0,2,0,0" Visibility="Collapsed"/>
+              </StackPanel>
+              <Button x:Name="ClearHistory" Grid.Column="1" Content="Clear all history…" Style="{StaticResource PageButton}" Margin="16,0,0,0"
+                      VerticalAlignment="Center" Click="ClearHistory_Click"/>
+            </Grid>
+          </StackPanel>
+        </Border>
       </StackPanel>
     </ScrollViewer>
 

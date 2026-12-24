@@ -26,7 +26,7 @@ internal static partial class Program
     {
         var samples = new List<object>();
         var seam = BindShelfMethod<Func<Point, GameCase?>>(shelf, "FindCaseNearSeam");
-        var update = BindShelfMethod<Action<Point>>(shelf, "UpdatePointer");
+        var update = BindShelfMethod<Action<Point, bool>>(shelf, "UpdatePointer");
         Require(GetCursorPos(out var original), "Could not preserve the original pointer position.");
         try
         {
@@ -54,7 +54,7 @@ internal static partial class Program
                     }));
                     samples.Add(await Sample("pointer-empty", count, repetition, () =>
                     {
-                        for (var i = 0; i < 1000; i++) update(new Point(20 + i % 2, 2));
+                        for (var i = 0; i < 1000; i++) update(new Point(20 + i % 2, 2), true);
                         return Task.CompletedTask;
                     }));
                     samples.Add(await Sample("physical-sweep", count, repetition, async () =>

@@ -52,8 +52,11 @@ internal static class Program
                 await SaveKeepsSettingsOpenAsync(root);
                 await CoordinatorAsync(root);
                 await DockSettingsAsync(root);
+                await SmartAutoHideSettingsAsync(root);
+                await SoundSettingsAsync(root);
                 await BoardPreviewRoundTripAsync(root);
                 await LibraryPageContractsAsync(root);
+                await PlaytimeChecks.RunAsync(root);
                 NativeStartup(root);
                 Instance(root);
                 await TrayAsync(!background && args.Contains("--desktop"));
@@ -1977,6 +1980,113 @@ internal static class Program
         finally { editor.Close(); await closed.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
         Check(session.Current.BottomOffset == 42 && !session.IsPreviewing,
             "Close after further edits must restore the latest save, not the initial settings.");
+    }
+
+    private static async Task SmartAutoHideSettingsAsync(string root)
+    {
+        var path = Path.Combine(root, "smart-auto-hide-settings.json");
+        var session = new SettingsSession(new JsonSettingsStore(path), new FixtureStartup());
+        await session.LoadAsync();
+        await session.SaveAsync(session.Current with { Layout = LayoutMode.Dock }, updateStartup: false);
+        Check(!session.Current.DockSmartAutoHide && !(await new JsonSettingsStore(path).LoadAsync()).Settings.DockSmartAutoHide,
+            "Smart Auto-Hide must default to off.");
+        var previewCalls = 0;
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var editor = new SettingsWindow(session, [], [], () => Task.CompletedTask,
+            previewAnimation: (_, _) => { previewCalls++; return "Preview"; });
+        editor.Closed += (_, _) => closed.TrySetResult();
+        var autoHide = (CheckBox)editor.FindName("DockSmartAutoHide");
+        var save = (Button)editor.FindName("Save");
+        var apply = (Button)editor.FindName("Apply");
+        var sectionReset = (Button)editor.FindName("ResetVisibilityAnimationOptions");
+        var dockReset = (Button)editor.FindName("ResetDockOptionsButton");
+        try
+        {
+            Check(autoHide.IsChecked == false && !save.IsEnabled, "Smart Auto-Hide must load its default and leave Save disabled.");
+            var beforeToggle = previewCalls;
+            autoHide.IsChecked = true;
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(save.IsEnabled && previewCalls == beforeToggle, "Toggling Smart Auto-Hide must dirty the draft without starting an animation preview.");
+            Check(!session.Current.DockSmartAutoHide, "A Smart Auto-Hide toggle must stay in the draft until Preview or Save.");
+            apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(session.Current.DockSmartAutoHide && session.IsPreviewing, "Preview must carry Smart Auto-Hide into the session.");
+            save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for (var wait = 0; editor.IsSaving && wait < 500; wait++) await Task.Delay(10);
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(!editor.IsSaving && !closed.Task.IsCompleted && (await new JsonSettingsStore(path).LoadAsync()).Settings.DockSmartAutoHide,
+                "Save must keep Settings open and persist Smart Auto-Hide.");
+            var beforeSectionReset = previewCalls;
+            sectionReset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(autoHide.IsChecked == false && save.IsEnabled && previewCalls == beforeSectionReset,
+                "The visibility animation section reset must clear Smart Auto-Hide in the draft without starting a preview.");
+            autoHide.IsChecked = true;
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            dockReset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(autoHide.IsChecked == false, "Reset all Dock options must clear Smart Auto-Hide in the draft.");
+            apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(!session.Current.DockSmartAutoHide, "Preview must carry the reset default into the session.");
+            save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for (var wait = 0; editor.IsSaving && wait < 500; wait++) await Task.Delay(10);
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(!(await new JsonSettingsStore(path).LoadAsync()).Settings.DockSmartAutoHide,
+                "Save must persist the reset default as off.");
+            autoHide.IsChecked = true;
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(session.Current.DockSmartAutoHide && session.IsPreviewing, "An unsaved Smart Auto-Hide preview must be applied before Cancel.");
+        }
+        finally { editor.Close(); await closed.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+        Check(!session.Current.DockSmartAutoHide && !session.IsPreviewing
+            && !(await new JsonSettingsStore(path).LoadAsync()).Settings.DockSmartAutoHide,
+            "Cancel must restore the last saved Smart Auto-Hide value and leave the saved file unchanged.");
+    }
+
+    private static async Task SoundSettingsAsync(string root)
+    {
+        var path = Path.Combine(root, "sound-settings.json");
+        var session = new SettingsSession(new JsonSettingsStore(path), new FixtureStartup());
+        await session.LoadAsync();
+        var tested = new List<double>();
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var editor = new SettingsWindow(session, [], [], () => Task.CompletedTask, previewSound: tested.Add);
+        editor.Closed += (_, _) => closed.TrySetResult();
+        var enabled = (CheckBox)editor.FindName("SoundEffectsEnabled");
+        var hover = (CheckBox)editor.FindName("HoverSoundEnabled");
+        var volume = (Slider)editor.FindName("SoundEffectsVolumeSlider");
+        var options = (StackPanel)editor.FindName("SoundOptions");
+        var save = (Button)editor.FindName("Save");
+        void Click(string name) => ((Button)editor.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        async Task IdleAsync() => await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        try
+        {
+            await IdleAsync();
+            Check(enabled.IsChecked == false && hover.IsChecked == true && volume.Value == 50 && !options.IsEnabled && !save.IsEnabled,
+                "Sound options must load off, with dependent rows disabled.");
+            enabled.IsChecked = true;
+            hover.IsChecked = false;
+            volume.Value = 30;
+            await IdleAsync();
+            Check(options.IsEnabled && save.IsEnabled && !session.Current.SoundEffectsEnabled, "Sound edits must stay in the draft.");
+            Click("TestSound");
+            Check(tested.SequenceEqual([30d]) && !session.Current.SoundEffectsEnabled, "Test must play the unsaved volume without applying it.");
+            Click("Save");
+            for (var wait = 0; editor.IsSaving && wait < 500; wait++) await Task.Delay(10);
+            Check((await new JsonSettingsStore(path).LoadAsync()).Settings
+                is { SoundEffectsEnabled: true, SoundEffectsVolumePercent: 30, HoverSoundEnabled: false }, "Save must persist sound options.");
+            Click("ResetGeneralOptions");
+            Check(enabled.IsChecked == false && hover.IsChecked == true && volume.Value == 50, "The General reset must restore sound defaults.");
+            Click("Apply");
+            await IdleAsync();
+            Check(!session.Current.SoundEffectsEnabled, "Preview must carry sound options into the session.");
+        }
+        finally { editor.Close(); await closed.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+        Check(session.Current is { SoundEffectsEnabled: true, SoundEffectsVolumePercent: 30, HoverSoundEnabled: false },
+            "Cancel must restore the saved sound options.");
     }
 
     private static async Task CoordinatorAsync(string root)
