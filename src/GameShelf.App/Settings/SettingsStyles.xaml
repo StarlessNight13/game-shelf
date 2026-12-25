@@ -179,6 +179,32 @@
     <Setter Property="FontFamily" Value="{StaticResource GlyphFontFamily}"/>
   </Style>
 
+  <!-- Actions and sliders inside option rows -->
+  <Style x:Key="SectionReset" TargetType="Button" BasedOn="{StaticResource SubtleButton}">
+    <Setter Property="Content" Value="Reset"/>
+    <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+  </Style>
+  <Style x:Key="RowActionButton" TargetType="Button" BasedOn="{StaticResource SubtleIconButton}">
+    <Setter Property="Margin" Value="0,0,4,0"/>
+    <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+  </Style>
+  <Style x:Key="SliderReset" TargetType="Button" BasedOn="{StaticResource RowActionButton}">
+    <Setter Property="Content" Value="&#xE7A7;"/>
+    <Setter Property="ToolTip" Value="Reset to default"/>
+  </Style>
+  <Style x:Key="RowSlider" TargetType="Slider" BasedOn="{StaticResource {x:Type Slider}}">
+    <Setter Property="Width" Value="160"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+  </Style>
+  <Style x:Key="SliderValue" TargetType="TextBlock" BasedOn="{StaticResource BodyText}">
+    <Setter Property="Width" Value="52"/>
+    <Setter Property="TextWrapping" Value="NoWrap"/>
+    <Setter Property="TextAlignment" Value="Right"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+  </Style>
+
   <Style x:Key="CompactListItem" TargetType="ListBoxItem">
     <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
     <Setter Property="Padding" Value="12,6"/>

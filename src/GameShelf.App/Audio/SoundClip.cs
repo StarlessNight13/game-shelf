@@ -3,19 +3,10 @@ using System.IO;
 
 namespace GameShelf.App.Audio;
 
-/// <summary>An embedded cue: 16-bit mono PCM at <see cref="SampleRate"/>.</summary>
+/// <summary>WAV clips: 16-bit mono PCM at <see cref="SampleRate"/>.</summary>
 internal static class SoundClip
 {
     internal const int SampleRate = 44100;
-
-    internal static short[] Load(SoundCue cue)
-    {
-        using var stream = typeof(SoundClip).Assembly.GetManifestResourceStream($"GameShelf.App.Audio.Sounds.{cue}.wav")
-            ?? throw new InvalidDataException($"Missing sound: {cue}.");
-        using var memory = new MemoryStream();
-        stream.CopyTo(memory);
-        return Parse(memory.ToArray());
-    }
 
     internal static short[] Parse(ReadOnlySpan<byte> wav)
     {

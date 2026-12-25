@@ -186,13 +186,15 @@ public partial class MainWindow : Window
         Menu.WidgetCommand += BoardWidgetCommand;
         Menu.UpdateGameCounts(_games.Count, CalculateShelfFilter().MatchingCount, false);
         ApplyBoardAppearance();
-        _sounds = new(new WaveOutSoundOutput(), () => Preferences, () => _host?.IsSuspended == true);
+        _sounds = new(new WaveOutSoundOutput(), () => Preferences, () => _host?.IsSuspended == true,
+            defer: action => Dispatcher.BeginInvoke(DispatcherPriority.Background, action));
         Shelf.GameHighlighted += View_GameHighlighted;
         Shelf.PopulateAppActions = PopulateAppActions;
         Shelf.ClearFiltersRequested += (_, _) => ClearShelfFilters();
         Shelf.PreferredSizeChanged += Shelf_PreferredSizeChanged;
         Shelf.LaunchFeedbackEnded += (_, _) => QueueUsageReprojection();
-        Shelf.ActionsClosed += (_, _) => QueueUsageReprojection();
+        Shelf.ActionsOpened += View_ActionsOpened;
+        Shelf.ActionsClosed += View_ActionsClosed;
         // Retain the legacy controller for settings compatibility; its board stays detached.
         _drag = new(Menu, () => _host?.Monitors.FirstOrDefault(m => m.DeviceName == _monitorDevice)?.WorkArea)
         { IsEnabled = Preferences.EnableShelfDragging };
@@ -677,7 +679,7 @@ public partial class MainWindow : Window
                     ? "The running Dock must be visible and unpaused to preview idle animations."
                     : _host is WindowsDesktopHost { IsAutoHidden: true } ? AutoHiddenPreviewMessage
                     : ActiveDockView()?.PreviewIdleAnimation(draft) ?? "No running Dock is available.", library: _library,
-                previewSound: _sounds.PlayTest, playtime: _playtime) { Owner = this };
+                previewSound: _sounds.Preview, playtime: _playtime) { Owner = this };
             try { _settingsWindow.ShowDialog(); }
             finally { _settingsWindow = null; }
         }
@@ -887,6 +889,14 @@ public partial class MainWindow : Window
         : _previewDock;
 
     private void View_GameHighlighted(object? sender, EventArgs e) => _sounds.Play(SoundCue.Hover);
+
+    private void View_ActionsOpened(object? sender, EventArgs e) => _sounds.Play(SoundCue.MenuOpen);
+
+    private void View_ActionsClosed(object? sender, EventArgs e)
+    {
+        if (!_closing) _sounds.Play(SoundCue.MenuClose);
+        QueueUsageReprojection();
+    }
 
     private async void Shelf_CaseInvoked(object? sender, GameEntry game) => await LaunchGameAsync(game);
 
@@ -1495,7 +1505,8 @@ public partial class MainWindow : Window
         view.KeyDown += Window_KeyDown;
         // Raised when feedback expires and when launch animations or Aurora end.
         view.InteractiveBoundsInvalidated += (_, _) => QueueUsageReprojection();
-        view.ActionsClosed += (_, _) => QueueUsageReprojection();
+        view.ActionsOpened += View_ActionsOpened;
+        view.ActionsClosed += View_ActionsClosed;
     }
 
     private IDesktopHost CreateDesktopHost(string? artworkDirectory)
@@ -1545,6 +1556,7 @@ public partial class MainWindow : Window
                 DockHorizontalPosition = Preferences.DockHorizontalPosition, DockBottomOffset = 0,
                 SmartAutoHide = Preferences.DockSmartAutoHide
             };
+            host.AutoHiddenChanged += (_, _) => _sounds.Play(host.IsAutoHidden ? SoundCue.DockHide : SoundCue.DockShow);
             return host;
         }
 
@@ -1555,7 +1567,8 @@ public partial class MainWindow : Window
             view.SetTitleFont(Preferences.TitleFontFamily, Preferences.TitleSizePercent);
             view.ClearFiltersRequested += (_, _) => ClearShelfFilters();
             view.LaunchFeedbackEnded += (_, _) => QueueUsageReprojection();
-            view.ActionsClosed += (_, _) => QueueUsageReprojection();
+            view.ActionsOpened += View_ActionsOpened;
+            view.ActionsClosed += View_ActionsClosed;
             ApplyShelfFilter(view, CalculateShelfFilter(), artworkDirectory);
             view.CaseInvoked += Shelf_CaseInvoked;
             view.GameHighlighted += View_GameHighlighted;
@@ -1628,6 +1641,8 @@ public partial class MainWindow : Window
             menu.Items.Add(new MenuItem { Header = "No games found. Add a local executable or open Settings.", IsEnabled = false });
         menu.Items.Add(new Separator());
         PopulateAppActions(menu);
+        menu.Opened += (_, _) => _sounds.Play(SoundCue.MenuOpen);
+        menu.Closed += (_, _) => { if (!_closing) _sounds.Play(SoundCue.MenuClose); };
         menu.IsOpen = true;
     }
 

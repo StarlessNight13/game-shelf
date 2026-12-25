@@ -126,6 +126,8 @@ public sealed class WindowsDesktopHost : IDesktopHost
 
     /// <summary>True while Smart Auto-Hide is keeping the Dock out of sight.</summary>
     public bool IsAutoHidden => _autoHidden;
+    /// <summary>Raised when Smart Auto-Hide hides the Dock or brings it back; not for pauses or attachment.</summary>
+    internal event EventHandler? AutoHiddenChanged;
 
     public async Task SetModeAsync(DesktopHostMode mode, string? monitorDevice = null)
     {
@@ -326,10 +328,14 @@ public sealed class WindowsDesktopHost : IDesktopHost
         // A pause already keeps the child out of sight; ApplyPause settles it when the pause ends.
         if (IsSuspended) return;
         if (_surface is not { IsAlive: true } || !DesktopNative.IsWindow(child.Handle))
+        {
             ScheduleRefresh("Desktop shelf surface was lost", true);
-        else if (!hidden) child.ResumeFromHostActivity();
+            return;
+        }
+        if (!hidden) child.ResumeFromHostActivity();
         // A Dock that cannot be hidden safely stays visible until the next overlap change.
         else if (!child.TryHideForAutoHide() && ReferenceEquals(_desktop, child)) _autoHidden = false;
+        if (_autoHidden == hidden) AutoHiddenChanged?.Invoke(this, EventArgs.Empty);
     }
 
     // Stops only the Dock's idle motion while it cannot be seen; it stays shown and interactive.

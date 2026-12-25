@@ -23,6 +23,17 @@ Steam games show the total and last played date from the local Steam client next
 - [ ] Pending visual acceptance: before/after captures on dark and bright wallpapers with permitted artwork; text legibility without a card, especially small captions on bright wallpapers; the faded game picture; ignition, beam, dust and fade smoothness and CPU/GPU use; alignment with the cover while the Shelf expands and the Dock morphs; animations off and High Contrast.
 - [ ] Pending hardware: 125%/150% and mixed DPI, a secondary monitor with a negative origin, and all taskbar edges.
 
+## Sound packs (2026-12-25)
+
+While **Settings → General → Sound effects** is on, a **Sounds** page offers 13 built-in packs, the user's own packs, volume, and a sound and switch for each of nine events. Menu, Game details and Dock (Smart Auto-Hide) sounds are new; the Dock ones start off. This replaces the General page's volume, **Test** and hover rows.
+
+- Core, Settings `--background` and App `--background` passed on Windows from an isolated copy, and the solution built in Release. They cover pack storage and naming, custom sounds, picker filtering, Save/Cancel/Reset, one sound per action, and decoding every bundled clip. The decoded clips were also compared with ffmpeg's output. Nothing was played or heard.
+- The Sounds page, picker and name dialog were rendered off-screen only.
+- [ ] Pending an authorized Windows desktop session: listen to every pack at several volumes and judge loudness against the Game Shelf pack, hover latency on first use, and the default cue for each event. Browse the picker by mouse and arrow keys, click a selected sound again, search, and use Enter, Escape and double-click.
+- [ ] Pending an authorized Windows desktop session: in Shelf and Dock, open and close game menus, choose Play, Details and Settings from them, open details on another game while one is lit, and close details by Escape and by clicking elsewhere. Each action must play one sound. Turn on the Dock sounds and cover and uncover the Dock.
+- [ ] Pending: a Windows "N" edition without the Media Feature Pack. The Game Shelf pack must play, the other packs stay silent, and the page must say why.
+- [ ] Not run: Hosting checks need a secondary display, so the new Smart Auto-Hide notification is only compiled.
+
 ## Sound effects (2026-12-24)
 
 **Settings → General → Sound** adds opt-in hover, launch and failure sounds for Shelf and Dock, off by default.

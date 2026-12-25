@@ -53,7 +53,7 @@ internal static class Program
                 await CoordinatorAsync(root);
                 await DockSettingsAsync(root);
                 await SmartAutoHideSettingsAsync(root);
-                await SoundSettingsAsync(root);
+                await SoundSettingsChecks.RunAsync(root);
                 await BoardPreviewRoundTripAsync(root);
                 await LibraryPageContractsAsync(root);
                 await PlaytimeChecks.RunAsync(root);
@@ -2044,49 +2044,6 @@ internal static class Program
         Check(!session.Current.DockSmartAutoHide && !session.IsPreviewing
             && !(await new JsonSettingsStore(path).LoadAsync()).Settings.DockSmartAutoHide,
             "Cancel must restore the last saved Smart Auto-Hide value and leave the saved file unchanged.");
-    }
-
-    private static async Task SoundSettingsAsync(string root)
-    {
-        var path = Path.Combine(root, "sound-settings.json");
-        var session = new SettingsSession(new JsonSettingsStore(path), new FixtureStartup());
-        await session.LoadAsync();
-        var tested = new List<double>();
-        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var editor = new SettingsWindow(session, [], [], () => Task.CompletedTask, previewSound: tested.Add);
-        editor.Closed += (_, _) => closed.TrySetResult();
-        var enabled = (CheckBox)editor.FindName("SoundEffectsEnabled");
-        var hover = (CheckBox)editor.FindName("HoverSoundEnabled");
-        var volume = (Slider)editor.FindName("SoundEffectsVolumeSlider");
-        var options = (StackPanel)editor.FindName("SoundOptions");
-        var save = (Button)editor.FindName("Save");
-        void Click(string name) => ((Button)editor.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        async Task IdleAsync() => await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-        try
-        {
-            await IdleAsync();
-            Check(enabled.IsChecked == false && hover.IsChecked == true && volume.Value == 50 && !options.IsEnabled && !save.IsEnabled,
-                "Sound options must load off, with dependent rows disabled.");
-            enabled.IsChecked = true;
-            hover.IsChecked = false;
-            volume.Value = 30;
-            await IdleAsync();
-            Check(options.IsEnabled && save.IsEnabled && !session.Current.SoundEffectsEnabled, "Sound edits must stay in the draft.");
-            Click("TestSound");
-            Check(tested.SequenceEqual([30d]) && !session.Current.SoundEffectsEnabled, "Test must play the unsaved volume without applying it.");
-            Click("Save");
-            for (var wait = 0; editor.IsSaving && wait < 500; wait++) await Task.Delay(10);
-            Check((await new JsonSettingsStore(path).LoadAsync()).Settings
-                is { SoundEffectsEnabled: true, SoundEffectsVolumePercent: 30, HoverSoundEnabled: false }, "Save must persist sound options.");
-            Click("ResetGeneralOptions");
-            Check(enabled.IsChecked == false && hover.IsChecked == true && volume.Value == 50, "The General reset must restore sound defaults.");
-            Click("Apply");
-            await IdleAsync();
-            Check(!session.Current.SoundEffectsEnabled, "Preview must carry sound options into the session.");
-        }
-        finally { editor.Close(); await closed.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
-        Check(session.Current is { SoundEffectsEnabled: true, SoundEffectsVolumePercent: 30, HoverSoundEnabled: false },
-            "Cancel must restore the saved sound options.");
     }
 
     private static async Task CoordinatorAsync(string root)

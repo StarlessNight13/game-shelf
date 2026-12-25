@@ -3,6 +3,7 @@ using System.Windows.Controls.Primitives;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation;
+using GameShelf.App.Audio;
 using GameShelf.App.Hosting;
 using GameShelf.App.Playtime;
 using GameShelf.Core.Catalog;
@@ -28,7 +29,6 @@ public partial class SettingsWindow : Window
     private readonly Func<UserSettings, DockVisibilityDirection?, string>? _previewAnimation;
     private readonly Func<UserSettings, string>? _previewIdleAnimation;
     private readonly Action? _cancelAnimationPreview;
-    private readonly Action<double>? _previewSound;
     private readonly Func<UserSettings, Task>? _rollbackApplied;
     private readonly IReadOnlyList<GameEntry> _games;
     private readonly IReadOnlyList<DesktopMonitor> _monitors;
@@ -55,7 +55,7 @@ public partial class SettingsWindow : Window
         Func<UserSettings, Task>? rollbackApplied = null,
         Func<UserSettings, DockVisibilityDirection?, string>? previewAnimation = null, Action? cancelAnimationPreview = null,
         Func<UserSettings, string>? previewIdleAnimation = null,
-        LibraryController? library = null, Action<double>? previewSound = null,
+        LibraryController? library = null, Action<string, double>? previewSound = null,
         PlaytimeService? playtime = null)
     {
         InitializeComponent();
@@ -63,7 +63,6 @@ public partial class SettingsWindow : Window
         _previewAnimation = previewAnimation;
         _previewIdleAnimation = previewIdleAnimation;
         _cancelAnimationPreview = cancelAnimationPreview;
-        _previewSound = previewSound;
         _session = session; _applied = applied; _previewEnded = previewEnded; _rollbackApplied = rollbackApplied; _games = games; _monitors = monitors;
         var styleRoot = styleDataDirectory ?? (Application.Current as App)?.DataDirectory;
         if (!previewStarted) _session.BeginPreview();
@@ -73,6 +72,9 @@ public partial class SettingsWindow : Window
         _ready = true;
         LibraryView.Attach(library, editArtwork, playtime);
         LibraryView.MergeScope = MergeLibrary;
+        SoundsView.Attach(styleRoot is null ? null : new SoundPackLibrary(styleRoot), previewSound);
+        SoundsView.Changed += (_, _) => QueueSaveRefresh();
+        SoundsView.StatusChanged += (_, message) => Status.Text = message;
         Populate();
         _savedDraft = DraftFingerprint();
         RefreshSaveState();
@@ -90,6 +92,7 @@ public partial class SettingsWindow : Window
         LibraryView.SetSourcesStatus(sources);
         LibraryView.Changed += (_, _) => QueueSaveRefresh();
         ArtworkView.Changed += (_, _) => QueueSaveRefresh();
+        SoundsView.ResetRequested += (_, _) => ResetGroup("Sounds");
         LibraryView.ResetRequested += (_, _) => ResetGroup("Library");
         ArtworkView.ResetRequested += (_, _) => ResetGroup("Artwork");
         ArtworkView.Attach(session, games.Count, connection, artworkQueue, editArtwork);
@@ -154,8 +157,7 @@ public partial class SettingsWindow : Window
             var current = _session.Current;
             Desktop.IsChecked = current.DesktopMode;
             SoundEffectsEnabled.IsChecked = current.SoundEffectsEnabled;
-            SoundEffectsVolumeSlider.Value = current.SoundEffectsVolumePercent;
-            HoverSoundEnabled.IsChecked = current.HoverSoundEnabled;
+            SoundsView.Populate(current);
             ArtworkView.Populate(current);
             LayoutDock.IsChecked = current.Layout == LayoutMode.Dock;
             LayoutShelf.IsChecked = current.Layout != LayoutMode.Dock;
@@ -254,7 +256,6 @@ public partial class SettingsWindow : Window
     {
         foreach (var (reset, slider) in new[]
         {
-            (ResetSoundEffectsVolumeSlider, SoundEffectsVolumeSlider),
             (ResetItemSize, ItemSize),
             (ResetHorizontal, Horizontal),
             (ResetBottom, Bottom),
@@ -279,7 +280,6 @@ public partial class SettingsWindow : Window
 
     private static double DefaultOf(Slider slider) => slider.Name switch
     {
-        "SoundEffectsVolumeSlider" => Defaults.SoundEffectsVolumePercent,
         "ItemSize" => Defaults.ShelfItemScale * 100,
         "Horizontal" => Defaults.HorizontalPosition,
         "Bottom" => Defaults.BottomOffset,
@@ -306,9 +306,8 @@ public partial class SettingsWindow : Window
         _ => slider.Value
     };
 
-    private void SoundEffects_Changed(object sender, RoutedEventArgs e) => SoundOptions.IsEnabled = SoundEffectsEnabled.IsChecked == true;
-
-    private void TestSound_Click(object sender, RoutedEventArgs e) => _previewSound?.Invoke(SoundEffectsVolumeSlider.Value);
+    private void SoundEffects_Changed(object sender, RoutedEventArgs e) =>
+        SoundsCategory.Visibility = SoundEffectsEnabled.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
 
     private void ResetOptions_Click(object sender, RoutedEventArgs e)
     {
@@ -326,8 +325,6 @@ public partial class SettingsWindow : Window
                 case "General":
                     Desktop.IsChecked = Defaults.DesktopMode;
                     SoundEffectsEnabled.IsChecked = Defaults.SoundEffectsEnabled;
-                    SoundEffectsVolumeSlider.Value = Defaults.SoundEffectsVolumePercent;
-                    HoverSoundEnabled.IsChecked = Defaults.HoverSoundEnabled;
                     if (Startup.IsEnabled) Startup.IsChecked = Defaults.LaunchAtLogon;
                     break;
                 case "Shelf":
@@ -336,6 +333,7 @@ public partial class SettingsWindow : Window
                     Bottom.Value = Defaults.BottomOffset;
                     Monitors.SelectedIndex = 0;
                     break;
+                case "Sounds": SoundsView.ResetToDefaults(); break;
                 case "Library": LibraryView.ResetToDefaults(); break;
                 case "Artwork": ArtworkView.ResetToDefaults(); break;
                 case "Layout": LayoutShelf.IsChecked = true; break;
@@ -937,8 +935,6 @@ public partial class SettingsWindow : Window
             ShelfItemScale = ItemSize.Value / 100,
             DesktopMode = Desktop.IsChecked == true,
             SoundEffectsEnabled = SoundEffectsEnabled.IsChecked == true,
-            SoundEffectsVolumePercent = SoundEffectsVolumeSlider.Value,
-            HoverSoundEnabled = HoverSoundEnabled.IsChecked == true,
             Layout = LayoutDock.IsChecked == true ? LayoutMode.Dock : LayoutMode.Shelf,
             DockWidthPercent = DockWidthSlider.Value,
             DockHeight = DockHeightSlider.Value,
@@ -984,7 +980,7 @@ public partial class SettingsWindow : Window
             LaunchAtLogon = _startupReadable ? Startup.IsChecked == true : current.LaunchAtLogon,
             Metadata = new(current.Metadata, StringComparer.Ordinal)
         };
-        return ArtworkView.ApplyTo(LibraryView.ApplyTo(DraftDynamicAmbientLightingValues().ApplyTo(draft)));
+        return ArtworkView.ApplyTo(LibraryView.ApplyTo(SoundsView.ApplyTo(DraftDynamicAmbientLightingValues().ApplyTo(draft))));
     }
 
     private static string ReadDockColor(TextBox field, string current)
@@ -1130,6 +1126,7 @@ public partial class SettingsWindow : Window
         if ((category == SettingsCategory.ShelfOptions && LayoutDock.IsChecked == true)
             || (category == SettingsCategory.DockOptions && LayoutDock.IsChecked != true))
             category = SettingsCategory.Appearance;
+        if (category == SettingsCategory.Sounds && SoundEffectsEnabled.IsChecked != true) category = SettingsCategory.General;
         var item = CategoryItem(category);
         if (!ReferenceEquals(Categories.SelectedItem, item)) Categories.SelectedItem = item;
         ApplyPageVisibility(category);
@@ -1138,6 +1135,7 @@ public partial class SettingsWindow : Window
     private SettingsCategory? CategoryOf(object? item)
     {
         if (ReferenceEquals(item, GeneralCategory)) return SettingsCategory.General;
+        if (ReferenceEquals(item, SoundsCategory)) return SettingsCategory.Sounds;
         if (ReferenceEquals(item, ShelfOptionsCategory)) return SettingsCategory.ShelfOptions;
         if (ReferenceEquals(item, DockOptionsCategory)) return SettingsCategory.DockOptions;
         if (ReferenceEquals(item, LibraryCategory)) return SettingsCategory.Library;
@@ -1148,6 +1146,7 @@ public partial class SettingsWindow : Window
     private ListBoxItem CategoryItem(SettingsCategory category) => category switch
     {
         SettingsCategory.General => GeneralCategory,
+        SettingsCategory.Sounds => SoundsCategory,
         SettingsCategory.ShelfOptions => ShelfOptionsCategory,
         SettingsCategory.DockOptions => DockOptionsCategory,
         SettingsCategory.Library => LibraryCategory,
@@ -1158,6 +1157,7 @@ public partial class SettingsWindow : Window
     private void ApplyPageVisibility(SettingsCategory category)
     {
         GeneralPage.Visibility = category == SettingsCategory.General ? Visibility.Visible : Visibility.Collapsed;
+        SoundsView.Visibility = category == SettingsCategory.Sounds ? Visibility.Visible : Visibility.Collapsed;
         ShelfOptionsPage.Visibility = category == SettingsCategory.ShelfOptions ? Visibility.Visible : Visibility.Collapsed;
         DockOptionsPage.Visibility = category == SettingsCategory.DockOptions ? Visibility.Visible : Visibility.Collapsed;
         LibraryView.Visibility = category == SettingsCategory.Library ? Visibility.Visible : Visibility.Collapsed;

@@ -1,0 +1,73 @@
+<UserControl x:Class="GameShelf.App.Settings.SoundSettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:GameShelf.App.Controls"
+             xmlns:settings="clr-namespace:GameShelf.App.Settings"
+             Focusable="False">
+  <UserControl.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="SettingsStyles.xaml"/></ResourceDictionary.MergedDictionaries>
+      <BooleanToVisibilityConverter x:Key="Show"/>
+      <Style x:Key="PageButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Padding" Value="12,5"/>
+        <Setter Property="MinHeight" Value="32"/>
+      </Style>
+      <Style TargetType="controls:AnimationSelectorComboBox" BasedOn="{StaticResource {x:Type ComboBox}}"/>
+
+      <DataTemplate x:Key="EventTemplate">
+        <StackPanel>
+          <Border Style="{StaticResource GroupDivider}" Visibility="{Binding ShowDivider, Converter={StaticResource Show}}"/>
+          <settings:SettingsRow Header="{Binding Name}" Description="{Binding Description}">
+            <StackPanel Orientation="Horizontal">
+              <Button Style="{StaticResource RowActionButton}" Content="&#xE768;" ToolTip="Play" Click="PlaySound_Click"
+                      AutomationProperties.Name="{Binding PlayName}"/>
+              <Button Style="{StaticResource PageButton}" Width="196" HorizontalContentAlignment="Left" ToolTip="Choose a sound" Click="ChooseSound_Click"
+                      AutomationProperties.Name="{Binding ChooseName}">
+                <TextBlock Text="{Binding SoundName}" TextTrimming="CharacterEllipsis"/>
+              </Button>
+              <CheckBox Style="{StaticResource ToggleSwitch}" Margin="12,0,0,0" IsChecked="{Binding IsOn}" AutomationProperties.Name="{Binding ToggleName}"/>
+            </StackPanel>
+          </settings:SettingsRow>
+        </StackPanel>
+      </DataTemplate>
+    </ResourceDictionary>
+  </UserControl.Resources>
+  <settings:SettingsPage AutomationProperties.Name="Sounds">
+    <StackPanel>
+      <DockPanel Margin="0,0,0,16">
+        <Button x:Name="ResetSounds" DockPanel.Dock="Right" Style="{StaticResource SectionReset}" Click="Reset_Click"
+                ToolTip="Reset sounds to defaults. Your saved packs are kept." AutomationProperties.Name="Reset sounds to defaults"/>
+        <TextBlock Text="Sounds" Style="{StaticResource PageHeading}" Margin="0"/>
+      </DockPanel>
+      <Border Style="{StaticResource SettingsGroup}">
+        <StackPanel>
+          <settings:SettingsRow x:Name="PackRow" Header="Sound pack">
+            <controls:AnimationSelectorComboBox x:Name="Packs" Width="260" MinHeight="32" DisplayMemberPath="Label" SelectionChanged="Packs_SelectionChanged"
+                                                AutomationProperties.Name="Sound pack"/>
+          </settings:SettingsRow>
+          <WrapPanel x:Name="PackActions" Margin="16,0,16,12" HorizontalAlignment="Right" Visibility="Collapsed">
+            <Button x:Name="DeletePack" Style="{StaticResource PageButton}" Content="Delete…" Margin="8,0,0,0" Click="DeletePack_Click"/>
+            <Button x:Name="RenamePack" Style="{StaticResource PageButton}" Content="Rename…" Margin="8,0,0,0" Click="RenamePack_Click"/>
+            <Button x:Name="UpdatePack" Style="{StaticResource PageButton}" MaxWidth="260" Margin="8,0,0,0" Click="UpdatePack_Click"/>
+            <Button x:Name="SavePack" Style="{StaticResource PageButton}" Content="Save as new pack…" Margin="8,0,0,0" Click="SavePack_Click"/>
+          </WrapPanel>
+          <Border Style="{StaticResource GroupDivider}"/>
+          <settings:SettingsRow Header="Volume" Description="Relative to the Windows volume for Game Shelf.">
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="ResetVolume" Style="{StaticResource SliderReset}" Click="ResetVolume_Click" AutomationProperties.Name="Reset sound effects volume"/>
+              <Slider x:Name="Volume" Style="{StaticResource RowSlider}" Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" Value="50"
+                      ValueChanged="Volume_Changed" AutomationProperties.Name="Sound effects volume"/>
+              <TextBlock Style="{StaticResource SliderValue}" Text="{Binding ElementName=Volume, Path=Value, StringFormat={}{0:0}%}"/>
+            </StackPanel>
+          </settings:SettingsRow>
+        </StackPanel>
+      </Border>
+      <TextBlock x:Name="CodecNote" Style="{StaticResource CaptionText}" Margin="0,8,0,0" Visibility="Collapsed"
+                 Text="This edition of Windows cannot play most of these sounds. Install the Media Feature Pack from Windows optional features, or keep the Game Shelf pack."/>
+      <TextBlock Text="Events" Style="{StaticResource SectionHeading}" Margin="0,24,0,8"/>
+      <Border Style="{StaticResource SettingsGroup}">
+        <ItemsControl x:Name="Events" Focusable="False" ItemTemplate="{StaticResource EventTemplate}"/>
+      </Border>
+    </StackPanel>
+  </settings:SettingsPage>
+</UserControl>

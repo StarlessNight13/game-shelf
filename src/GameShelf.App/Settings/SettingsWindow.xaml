@@ -104,33 +104,9 @@
 
     <!-- Option rows: a 32-wide action, then a 212-wide control ending at the card edge. -->
     <settings:HexColorBrushConverter x:Key="HexColorBrush"/>
-    <Style x:Key="SectionReset" TargetType="Button" BasedOn="{StaticResource SubtleButton}">
-      <Setter Property="Content" Value="Reset"/>
-      <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
-      <Setter Property="VerticalAlignment" Value="Center"/>
-    </Style>
-    <Style x:Key="RowActionButton" TargetType="Button" BasedOn="{StaticResource SubtleIconButton}">
-      <Setter Property="Margin" Value="0,0,4,0"/>
-      <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
-    </Style>
-    <Style x:Key="SliderReset" TargetType="Button" BasedOn="{StaticResource RowActionButton}">
-      <Setter Property="Content" Value="&#xE7A7;"/>
-      <Setter Property="ToolTip" Value="Reset to default"/>
-    </Style>
     <Style x:Key="PreviewAnimationButton" TargetType="Button" BasedOn="{StaticResource RowActionButton}">
       <Setter Property="Content" Value="&#xE768;"/>
       <Setter Property="ToolTip" Value="Preview animation"/>
-    </Style>
-    <Style x:Key="RowSlider" TargetType="Slider" BasedOn="{StaticResource {x:Type Slider}}">
-      <Setter Property="Width" Value="160"/>
-      <Setter Property="VerticalAlignment" Value="Center"/>
-    </Style>
-    <Style x:Key="SliderValue" TargetType="TextBlock" BasedOn="{StaticResource BodyText}">
-      <Setter Property="Width" Value="52"/>
-      <Setter Property="TextWrapping" Value="NoWrap"/>
-      <Setter Property="TextAlignment" Value="Right"/>
-      <Setter Property="VerticalAlignment" Value="Center"/>
-      <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
     </Style>
     <Style x:Key="RowNote" TargetType="TextBlock" BasedOn="{StaticResource CaptionText}">
       <Setter Property="Margin" Value="16,0,16,12"/>
@@ -185,6 +161,7 @@
       <Grid.ColumnDefinitions><ColumnDefinition Width="192"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <ListBox x:Name="Categories" SelectedIndex="0" SelectionChanged="Category_Changed" ItemContainerStyle="{StaticResource CategoryItemStyle}" AutomationProperties.Name="Settings categories" Margin="0,12,20,0" Padding="0" BorderThickness="0" Background="Transparent">
         <ListBoxItem x:Name="GeneralCategory" Tag="&#xE713;" Content="General"/>
+        <ListBoxItem x:Name="SoundsCategory" Tag="&#xE767;" Content="Sounds" Visibility="Collapsed"/>
         <ListBoxItem x:Name="ShelfOptionsCategory" Tag="&#xE93C;" Content="Shelf options"/>
         <ListBoxItem x:Name="DockOptionsCategory" Tag="&#xE90E;" Content="Dock options" Visibility="Collapsed"/>
         <ListBoxItem x:Name="LibraryCategory" Tag="&#xE8F1;" Content="Library &amp; sources"/>
@@ -212,24 +189,9 @@
             <TextBlock Text="Sound" Style="{StaticResource SectionHeading}" Margin="0,24,0,8"/>
             <Border Style="{StaticResource SettingsGroup}">
               <StackPanel>
-                <settings:SettingsRow Header="Sound effects" Description="Plays short sounds when a game is highlighted, launched or fails to launch.">
+                <settings:SettingsRow Header="Sound effects" Description="Plays short sounds as you use the shelf. Turn on to choose them on the Sounds page.">
                   <CheckBox x:Name="SoundEffectsEnabled" Style="{StaticResource ToggleSwitch}" Margin="0" AutomationProperties.Name="Sound effects" Checked="SoundEffects_Changed" Unchecked="SoundEffects_Changed"/>
                 </settings:SettingsRow>
-                <StackPanel x:Name="SoundOptions" IsEnabled="False">
-                  <Border Style="{StaticResource GroupDivider}"/>
-                  <settings:SettingsRow Header="Volume" Description="Relative to the Windows volume for Game Shelf.">
-                    <StackPanel Orientation="Horizontal">
-                      <Button x:Name="ResetSoundEffectsVolumeSlider" Style="{StaticResource SliderReset}" Tag="{Binding ElementName=SoundEffectsVolumeSlider}" Click="ResetSlider_Click" AutomationProperties.Name="Reset sound effects volume"/>
-                      <Slider x:Name="SoundEffectsVolumeSlider" Style="{StaticResource RowSlider}" Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" Value="50" AutomationProperties.Name="Sound effects volume"/>
-                      <TextBlock Style="{StaticResource SliderValue}" Text="{Binding ElementName=SoundEffectsVolumeSlider, Path=Value, StringFormat={}{0:0}%}"/>
-                      <Button x:Name="TestSound" Content="Test" MinHeight="32" Padding="12,5" Margin="8,0,0,0" Click="TestSound_Click" AutomationProperties.Name="Test sound effects volume"/>
-                    </StackPanel>
-                  </settings:SettingsRow>
-                  <Border Style="{StaticResource GroupDivider}"/>
-                  <settings:SettingsRow Header="Hover sound" Description="Turn off to hear only launches and failures.">
-                    <CheckBox x:Name="HoverSoundEnabled" Style="{StaticResource ToggleSwitch}" Margin="0" IsChecked="True" AutomationProperties.Name="Hover sound"/>
-                  </settings:SettingsRow>
-                </StackPanel>
               </StackPanel>
             </Border>
             <TextBlock Text="Updates" Style="{StaticResource SectionHeading}" Margin="0,24,0,8"/>
@@ -258,6 +220,7 @@
             </Border>
           </StackPanel>
         </settings:SettingsPage>
+        <settings:SoundSettingsView x:Name="SoundsView" Visibility="Collapsed"/>
         <settings:SettingsPage x:Name="ShelfOptionsPage" AutomationProperties.Name="Shelf options" Visibility="Collapsed">
           <StackPanel>
             <DockPanel Margin="0,0,0,16">

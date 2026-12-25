@@ -187,11 +187,24 @@ public sealed record UserSettings
     /// <summary>Show the total and last played date that the local Steam client keeps for its games.</summary>
     public bool UseSteamPlaytime { get; init; } = true;
     public bool UsageSortingEnabled { get; init; } = true;
-    /// <summary>Opt-in hover, launch and failure sounds for every layout.</summary>
+    /// <summary>Opt-in sounds for every layout.</summary>
     public bool SoundEffectsEnabled { get; init; }
     public double SoundEffectsVolumePercent { get; init; } = DefaultSoundEffectsVolumePercent;
-    /// <summary>Applies only while <see cref="SoundEffectsEnabled"/> is on.</summary>
+    /// <summary>The built-in or saved pack that <see cref="Sounds"/> came from; only a label, since the pack may since have changed or gone.</summary>
+    public string SoundPack { get; init; } = SoundSet.DefaultPack;
+    /// <summary>The sounds that play. Kept here in full, so a missing pack file never silences or changes them.</summary>
+    public SoundSet Sounds { get; init; } = new();
+    // Each applies only while SoundEffectsEnabled is on.
     public bool HoverSoundEnabled { get; init; } = true;
+    public bool LaunchSoundEnabled { get; init; } = true;
+    public bool ErrorSoundEnabled { get; init; } = true;
+    public bool MenuOpenSoundEnabled { get; init; } = true;
+    public bool MenuCloseSoundEnabled { get; init; } = true;
+    public bool DetailsOpenSoundEnabled { get; init; } = true;
+    public bool DetailsCloseSoundEnabled { get; init; } = true;
+    /// <summary>Off by default, because Smart Auto-Hide can move the Dock often.</summary>
+    public bool DockShowSoundEnabled { get; init; }
+    public bool DockHideSoundEnabled { get; init; }
     public UsageSortDirection UsageSortDirection { get; init; } = UsageSortDirection.CenterOut;
     public Dictionary<string, long> GameLaunchCounts { get; init; } = new(StringComparer.Ordinal);
     public string[] GameOrder { get; init; } = [];
@@ -232,6 +245,7 @@ public sealed record UserSettings
             || !double.IsFinite(DockVisibilityAnimationSpeedPercent) || DockVisibilityAnimationSpeedPercent is < MinimumDockVisibilityAnimationSpeedPercent or > MaximumDockVisibilityAnimationSpeedPercent
             || !double.IsFinite(DockVisibilityAnimationIntensityPercent) || DockVisibilityAnimationIntensityPercent is < MinimumDockVisibilityAnimationIntensityPercent or > MaximumDockVisibilityAnimationIntensityPercent
             || !double.IsFinite(SoundEffectsVolumePercent) || SoundEffectsVolumePercent is < 0 or > 100
+            || !SoundSet.IsPackId(SoundPack) || Sounds is null || !Sounds.IsValid
             || !double.IsFinite(DynamicAmbientLightingIntensityPercent) || DynamicAmbientLightingIntensityPercent is < MinimumDynamicAmbientLightingIntensityPercent or > MaximumDynamicAmbientLightingIntensityPercent
             || !double.IsFinite(DynamicAmbientLightingRadiusDip) || DynamicAmbientLightingRadiusDip is < MinimumDynamicAmbientLightingRadiusDip or > MaximumDynamicAmbientLightingRadiusDip
             || !double.IsFinite(DynamicAmbientLightingTransitionSpeedPercent) || DynamicAmbientLightingTransitionSpeedPercent is < MinimumDynamicAmbientLightingTransitionSpeedPercent or > MaximumDynamicAmbientLightingTransitionSpeedPercent
@@ -279,6 +293,20 @@ public sealed record UserSettings
         BoardWidgets?.Validate();
         if (BoardWidgets is null) throw new InvalidDataException("Invalid board widget preferences.");
     }
+
+    public bool IsSoundEnabled(SoundCue cue) => cue switch
+    {
+        SoundCue.Hover => HoverSoundEnabled,
+        SoundCue.Launch => LaunchSoundEnabled,
+        SoundCue.Error => ErrorSoundEnabled,
+        SoundCue.MenuOpen => MenuOpenSoundEnabled,
+        SoundCue.MenuClose => MenuCloseSoundEnabled,
+        SoundCue.DetailsOpen => DetailsOpenSoundEnabled,
+        SoundCue.DetailsClose => DetailsCloseSoundEnabled,
+        SoundCue.DockShow => DockShowSoundEnabled,
+        SoundCue.DockHide => DockHideSoundEnabled,
+        _ => throw new ArgumentOutOfRangeException(nameof(cue))
+    };
 
     /// <summary>A plain family name; path and URI characters could make WPF load a font from elsewhere.</summary>
     public static bool IsFontFamilyName(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 128

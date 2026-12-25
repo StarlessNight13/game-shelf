@@ -410,6 +410,8 @@ public sealed partial class DockView : UserControl, IGameDetailsSource
     internal double MaximumScroll => _maxScroll;
     /// <summary>Raised when an action menu closes.</summary>
     internal event EventHandler? ActionsClosed;
+    /// <summary>Raised when an action menu is on screen.</summary>
+    internal event EventHandler? ActionsOpened;
     /// <summary>Stands in for a real popup, which background checks must not open.</summary>
     internal bool? ActionsOpenForTesting { get; set; }
     internal bool IsActionsOpen => ActionsOpenForTesting ?? _actions?.IsOpen == true;
@@ -1393,6 +1395,7 @@ public sealed partial class DockView : UserControl, IGameDetailsSource
         {
             _outsideClick?.Dispose();
             _outsideClick = new DockOutsideClick(menu, () => menu.IsOpen, () => menu.IsOpen = false, this);
+            ActionsOpened?.Invoke(this, EventArgs.Empty);
         };
         menu.Items.Add(new MenuItem { Header = game.Title, IsEnabled = false });
         menu.Items.Add(new Separator());

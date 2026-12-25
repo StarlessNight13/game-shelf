@@ -1,0 +1,570 @@
+{
+ "packs": [
+  {
+   "id": "minimal",
+   "name": "Minimal",
+   "description": "Dry, precise, almost invisible."
+  },
+  {
+   "id": "soft",
+   "name": "Soft",
+   "description": "Rounded felt, warm and reassuring."
+  },
+  {
+   "id": "glass",
+   "name": "Glass",
+   "description": "Bright, crystalline, and premium."
+  },
+  {
+   "id": "arcade",
+   "name": "Arcade",
+   "description": "Chunky pixels and cheerful voltage."
+  },
+  {
+   "id": "mechanical",
+   "name": "Mechanical",
+   "description": "Switches, relays, and firm detents."
+  },
+  {
+   "id": "organic",
+   "name": "Organic",
+   "description": "Wood, water, breath, and small stones."
+  },
+  {
+   "id": "dreamy",
+   "name": "Dreamy",
+   "description": "Airy blooms, soft light, and slow sparkle."
+  },
+  {
+   "id": "scifi",
+   "name": "Sci-fi",
+   "description": "Clean holographic pings with a restrained digital shimmer."
+  },
+  {
+   "id": "rubber",
+   "name": "Rubber",
+   "description": "Tactile elastic taps with a quick, friendly rebound."
+  },
+  {
+   "id": "cinematic",
+   "name": "Cinematic",
+   "description": "Deep impacts, polished tails, and quiet scale."
+  },
+  {
+   "id": "studio",
+   "name": "Studio",
+   "description": "Tactile editing precision with warm cinematic restraint."
+  },
+  {
+   "id": "zen",
+   "name": "Zen",
+   "description": "Pure tones, dry wood, and brief washi detail."
+  }
+ ],
+ "cues": [
+  {
+   "id": "hover",
+   "name": "Hover",
+   "category": "Input",
+   "description": "Fine-pointer discovery without commitment.",
+   "volume": 0.12
+  },
+  {
+   "id": "press",
+   "name": "Press",
+   "category": "Input",
+   "description": "A control is physically engaged.",
+   "volume": 0.2
+  },
+  {
+   "id": "release",
+   "name": "Release",
+   "category": "Input",
+   "description": "A pressed control springs back.",
+   "volume": 0.18
+  },
+  {
+   "id": "double-click",
+   "name": "Double click",
+   "category": "Input",
+   "description": "A rapid secondary activation.",
+   "volume": 0.2
+  },
+  {
+   "id": "focus",
+   "name": "Focus",
+   "category": "Input",
+   "description": "A control becomes ready for keyboard or text input.",
+   "volume": 0.12
+  },
+  {
+   "id": "long-press",
+   "name": "Long press",
+   "category": "Input",
+   "description": "A sustained press reveals a secondary action.",
+   "volume": 0.18
+  },
+  {
+   "id": "select",
+   "name": "Select",
+   "category": "Selection",
+   "description": "An item enters the active set.",
+   "volume": 0.2
+  },
+  {
+   "id": "deselect",
+   "name": "Deselect",
+   "category": "Selection",
+   "description": "An item leaves the active set.",
+   "volume": 0.17
+  },
+  {
+   "id": "toggle-on",
+   "name": "Toggle on",
+   "category": "Selection",
+   "description": "A binary setting becomes active.",
+   "volume": 0.2
+  },
+  {
+   "id": "toggle-off",
+   "name": "Toggle off",
+   "category": "Selection",
+   "description": "A binary setting becomes inactive.",
+   "volume": 0.18
+  },
+  {
+   "id": "check",
+   "name": "Check",
+   "category": "Selection",
+   "description": "A checkbox or task enters its completed state.",
+   "volume": 0.17
+  },
+  {
+   "id": "uncheck",
+   "name": "Uncheck",
+   "category": "Selection",
+   "description": "A checkbox or task returns to its incomplete state.",
+   "volume": 0.15
+  },
+  {
+   "id": "delete",
+   "name": "Delete",
+   "category": "Editing",
+   "description": "A destructive removal is committed.",
+   "volume": 0.22
+  },
+  {
+   "id": "cancel",
+   "name": "Cancel",
+   "category": "Editing",
+   "description": "A pending action is abandoned without applying.",
+   "volume": 0.17
+  },
+  {
+   "id": "undo",
+   "name": "Undo",
+   "category": "Editing",
+   "description": "The most recent change is reversed.",
+   "volume": 0.18
+  },
+  {
+   "id": "redo",
+   "name": "Redo",
+   "category": "Editing",
+   "description": "A reversed change is applied again.",
+   "volume": 0.18
+  },
+  {
+   "id": "copy",
+   "name": "Copy",
+   "category": "Editing",
+   "description": "Selected content is placed on the clipboard.",
+   "volume": 0.15
+  },
+  {
+   "id": "paste",
+   "name": "Paste",
+   "category": "Editing",
+   "description": "Clipboard content is inserted into the current context.",
+   "volume": 0.17
+  },
+  {
+   "id": "open",
+   "name": "Open",
+   "category": "Navigation",
+   "description": "A menu, sheet, panel, or detail view appears.",
+   "volume": 0.18
+  },
+  {
+   "id": "close",
+   "name": "Close",
+   "category": "Navigation",
+   "description": "A menu, sheet, panel, or detail view recedes.",
+   "volume": 0.17
+  },
+  {
+   "id": "back",
+   "name": "Back",
+   "category": "Navigation",
+   "description": "Navigation returns to the previous place.",
+   "volume": 0.17
+  },
+  {
+   "id": "forward",
+   "name": "Forward",
+   "category": "Navigation",
+   "description": "Navigation advances to the next place.",
+   "volume": 0.17
+  },
+  {
+   "id": "expand",
+   "name": "Expand",
+   "category": "Navigation",
+   "description": "A collapsed region reveals more detail.",
+   "volume": 0.16
+  },
+  {
+   "id": "collapse",
+   "name": "Collapse",
+   "category": "Navigation",
+   "description": "An expanded region returns to its compact state.",
+   "volume": 0.15
+  },
+  {
+   "id": "drag-start",
+   "name": "Drag start",
+   "category": "Movement",
+   "description": "An object lifts from its resting place.",
+   "volume": 0.18
+  },
+  {
+   "id": "drop",
+   "name": "Drop",
+   "category": "Movement",
+   "description": "A dragged object lands in a valid target.",
+   "volume": 0.22
+  },
+  {
+   "id": "snap",
+   "name": "Snap",
+   "category": "Movement",
+   "description": "An object locks into a precise position.",
+   "volume": 0.2
+  },
+  {
+   "id": "swipe",
+   "name": "Swipe",
+   "category": "Movement",
+   "description": "A touch gesture moves content spatially.",
+   "volume": 0.14
+  },
+  {
+   "id": "reorder",
+   "name": "Reorder",
+   "category": "Movement",
+   "description": "An item settles into a new position in a sequence.",
+   "volume": 0.18
+  },
+  {
+   "id": "invalid-drop",
+   "name": "Invalid drop",
+   "category": "Movement",
+   "description": "A dragged object cannot land in the current target.",
+   "volume": 0.19
+  },
+  {
+   "id": "send",
+   "name": "Send",
+   "category": "Communication",
+   "description": "A message or object leaves the user.",
+   "volume": 0.2
+  },
+  {
+   "id": "receive",
+   "name": "Receive",
+   "category": "Communication",
+   "description": "A response or object arrives.",
+   "volume": 0.2
+  },
+  {
+   "id": "notification",
+   "name": "Notification",
+   "category": "Communication",
+   "description": "New information is available, without urgency.",
+   "volume": 0.2
+  },
+  {
+   "id": "mention",
+   "name": "Mention",
+   "category": "Communication",
+   "description": "The user is directly addressed.",
+   "volume": 0.22
+  },
+  {
+   "id": "typing",
+   "name": "Typing",
+   "category": "Communication",
+   "description": "A brief key contact during text entry.",
+   "volume": 0.065
+  },
+  {
+   "id": "reaction",
+   "name": "Reaction",
+   "category": "Communication",
+   "description": "A lightweight social response is added.",
+   "volume": 0.17
+  },
+  {
+   "id": "success",
+   "name": "Success",
+   "category": "Feedback",
+   "description": "An action finished with the expected result.",
+   "volume": 0.23
+  },
+  {
+   "id": "error",
+   "name": "Error",
+   "category": "Feedback",
+   "description": "An action failed and needs attention.",
+   "volume": 0.22
+  },
+  {
+   "id": "warning",
+   "name": "Warning",
+   "category": "Feedback",
+   "description": "A risky or consequential state needs review.",
+   "volume": 0.22
+  },
+  {
+   "id": "info",
+   "name": "Info",
+   "category": "Feedback",
+   "description": "A neutral system fact is surfaced.",
+   "volume": 0.16
+  },
+  {
+   "id": "blocked",
+   "name": "Blocked",
+   "category": "Feedback",
+   "description": "An action cannot continue in the current state.",
+   "volume": 0.2
+  },
+  {
+   "id": "retry",
+   "name": "Retry",
+   "category": "Feedback",
+   "description": "A failed action is attempted again.",
+   "volume": 0.18
+  },
+  {
+   "id": "start",
+   "name": "Start",
+   "category": "Progress",
+   "description": "A process, recording, or session begins.",
+   "volume": 0.19
+  },
+  {
+   "id": "stop",
+   "name": "Stop",
+   "category": "Progress",
+   "description": "A process, recording, or session ends.",
+   "volume": 0.19
+  },
+  {
+   "id": "progress-step",
+   "name": "Progress step",
+   "category": "Progress",
+   "description": "A discrete step advances inside a longer process.",
+   "volume": 0.12
+  },
+  {
+   "id": "complete",
+   "name": "Complete",
+   "category": "Progress",
+   "description": "A multi-step process reaches its final state.",
+   "volume": 0.24
+  },
+  {
+   "id": "queued",
+   "name": "Queued",
+   "category": "Progress",
+   "description": "Work is accepted and waiting to begin.",
+   "volume": 0.14
+  },
+  {
+   "id": "checkpoint",
+   "name": "Checkpoint",
+   "category": "Progress",
+   "description": "A meaningful stage in a longer process is saved.",
+   "volume": 0.18
+  },
+  {
+   "id": "play",
+   "name": "Play",
+   "category": "Media",
+   "description": "Media playback begins or resumes.",
+   "volume": 0.18
+  },
+  {
+   "id": "pause",
+   "name": "Pause",
+   "category": "Media",
+   "description": "Media playback pauses at the current position.",
+   "volume": 0.17
+  },
+  {
+   "id": "seek",
+   "name": "Seek",
+   "category": "Media",
+   "description": "The playback position moves to a new point.",
+   "volume": 0.13
+  },
+  {
+   "id": "volume-change",
+   "name": "Volume change",
+   "category": "Media",
+   "description": "Playback loudness moves to a new level.",
+   "volume": 0.11
+  },
+  {
+   "id": "skip-next",
+   "name": "Skip next",
+   "category": "Media",
+   "description": "Playback advances to the next item.",
+   "volume": 0.16
+  },
+  {
+   "id": "skip-previous",
+   "name": "Skip previous",
+   "category": "Media",
+   "description": "Playback returns to the previous item.",
+   "volume": 0.16
+  },
+  {
+   "id": "connect",
+   "name": "Connect",
+   "category": "System",
+   "description": "A device, service, or live session becomes available.",
+   "volume": 0.2
+  },
+  {
+   "id": "disconnect",
+   "name": "Disconnect",
+   "category": "System",
+   "description": "A device, service, or live session goes offline.",
+   "volume": 0.19
+  },
+  {
+   "id": "lock",
+   "name": "Lock",
+   "category": "System",
+   "description": "Access closes or a protected state engages.",
+   "volume": 0.2
+  },
+  {
+   "id": "unlock",
+   "name": "Unlock",
+   "category": "System",
+   "description": "Access opens or a protected state disengages.",
+   "volume": 0.2
+  },
+  {
+   "id": "wake",
+   "name": "Wake",
+   "category": "System",
+   "description": "A device or dormant interface becomes active.",
+   "volume": 0.17
+  },
+  {
+   "id": "sleep",
+   "name": "Sleep",
+   "category": "System",
+   "description": "A device or interface enters a dormant state.",
+   "volume": 0.15
+  },
+  {
+   "id": "reward",
+   "name": "Reward",
+   "category": "Reward",
+   "description": "The user receives a small unit of value.",
+   "volume": 0.22
+  },
+  {
+   "id": "level-up",
+   "name": "Level up",
+   "category": "Reward",
+   "description": "Capability, rank, or progression increases.",
+   "volume": 0.25
+  },
+  {
+   "id": "achievement",
+   "name": "Achievement",
+   "category": "Reward",
+   "description": "A rare milestone deserves a fuller celebration.",
+   "volume": 0.26
+  },
+  {
+   "id": "streak",
+   "name": "Streak",
+   "category": "Reward",
+   "description": "Repeated participation extends an active streak.",
+   "volume": 0.21
+  },
+  {
+   "id": "badge",
+   "name": "Badge",
+   "category": "Reward",
+   "description": "A collectible distinction is awarded.",
+   "volume": 0.22
+  },
+  {
+   "id": "bonus",
+   "name": "Bonus",
+   "category": "Reward",
+   "description": "An unexpected extra reward is revealed.",
+   "volume": 0.24
+  },
+  {
+   "id": "add-to-cart",
+   "name": "Add to cart",
+   "category": "Commerce",
+   "description": "An item enters a cart or pending order.",
+   "volume": 0.19
+  },
+  {
+   "id": "remove-from-cart",
+   "name": "Remove from cart",
+   "category": "Commerce",
+   "description": "An item leaves a cart or pending order.",
+   "volume": 0.17
+  },
+  {
+   "id": "checkout",
+   "name": "Checkout",
+   "category": "Commerce",
+   "description": "A cart advances into the payment flow.",
+   "volume": 0.2
+  },
+  {
+   "id": "purchase",
+   "name": "Purchase",
+   "category": "Commerce",
+   "description": "A paid transaction or value exchange completes.",
+   "volume": 0.22
+  },
+  {
+   "id": "coupon",
+   "name": "Coupon",
+   "category": "Commerce",
+   "description": "A discount or promotional code is accepted.",
+   "volume": 0.18
+  },
+  {
+   "id": "refund",
+   "name": "Refund",
+   "category": "Commerce",
+   "description": "Value returns after a completed transaction.",
+   "volume": 0.2
+  }
+ ]
+}

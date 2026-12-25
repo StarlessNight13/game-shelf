@@ -9,6 +9,8 @@ public sealed class SettingsPage : ContentControl;
 public enum SettingsCategory
 {
     General,
+    /// <summary>Shown only while sound effects are on.</summary>
+    Sounds,
     ShelfOptions,
     DockOptions,
     Library,

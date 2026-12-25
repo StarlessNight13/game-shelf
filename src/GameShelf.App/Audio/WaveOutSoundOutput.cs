@@ -12,11 +12,12 @@ internal sealed class WaveOutSoundOutput(uint deviceId = WaveOutSoundOutput.Defa
 {
     private const uint DefaultDevice = uint.MaxValue; // WAVE_MAPPER
     private const int MaximumVoices = 4;
+    private const int MaximumClips = 32;
     private const int IdleMilliseconds = 3000;
     /// <summary>A cue held up by a slow device is worse than none.</summary>
     private static readonly TimeSpan MaximumDelay = TimeSpan.FromMilliseconds(400);
 
-    private readonly record struct Request(SoundCue Cue, float Gain, long Timestamp);
+    private readonly record struct Request(string Sound, float Gain, SoundMix Mix, long Timestamp);
     private readonly BlockingCollection<Request> _requests = new(8);
     private Thread? _worker;
     private bool _disposed;
@@ -28,7 +29,7 @@ internal sealed class WaveOutSoundOutput(uint deviceId = WaveOutSoundOutput.Defa
     private int _started, _handled;
 
     /// <summary>Called on the UI thread only, like <see cref="Dispose"/>.</summary>
-    public void Play(SoundCue cue, float gain)
+    public void Play(string sound, float gain, SoundMix mix)
     {
         if (_disposed) return;
         if (_worker is null)
@@ -36,7 +37,7 @@ internal sealed class WaveOutSoundOutput(uint deviceId = WaveOutSoundOutput.Defa
             _worker = new Thread(Run) { IsBackground = true, Name = "Sound effects" };
             _worker.Start();
         }
-        _requests.TryAdd(new(cue, gain, Stopwatch.GetTimestamp()));
+        _requests.TryAdd(new(sound, gain, mix, Stopwatch.GetTimestamp()));
     }
 
     public void Dispose()
@@ -50,7 +51,7 @@ internal sealed class WaveOutSoundOutput(uint deviceId = WaveOutSoundOutput.Defa
 
     private void Run()
     {
-        var clips = new Dictionary<SoundCue, short[]>();
+        var clips = new Dictionary<string, short[]>(StringComparer.Ordinal);
         var voices = new List<Voice>();
         while (!_requests.IsCompleted)
         {
@@ -71,17 +72,22 @@ internal sealed class WaveOutSoundOutput(uint deviceId = WaveOutSoundOutput.Defa
         _requests.Dispose();
     }
 
-    private bool Start(Request request, Dictionary<SoundCue, short[]> clips, List<Voice> voices)
+    private bool Start(Request request, Dictionary<string, short[]> clips, List<Voice> voices)
     {
-        if (!clips.TryGetValue(request.Cue, out var clip)) clips[request.Cue] = clip = SoundClip.Load(request.Cue);
-        // A failure replaces the launch chime instead of blending with it.
-        if (request.Cue == SoundCue.Error)
+        if (!clips.TryGetValue(request.Sound, out var clip))
+        {
+            clip = SoundCatalog.Load(request.Sound);
+            // Browsing the picker must not keep hundreds of decoded clips.
+            if (clips.Count >= MaximumClips) clips.Clear();
+            clips[request.Sound] = clip;
+        }
+        if (request.Mix == SoundMix.Replace)
             foreach (var playing in voices) playing.Stop();
 
         var voice = voices.Find(candidate => candidate.IsDone);
         if (voice is null && voices.Count >= MaximumVoices)
         {
-            if (request.Cue == SoundCue.Hover) return false;
+            if (request.Mix == SoundMix.Optional) return false;
             voice = voices[0];
             voice.Stop();
         }
@@ -141,7 +147,7 @@ internal sealed class WaveOutSoundOutput(uint deviceId = WaveOutSoundOutput.Defa
             var buffer = Marshal.AllocHGlobal(HeaderSize + bytes);
             Marshal.StructureToPtr(new WaveHeader { Data = buffer + HeaderSize, Length = (uint)bytes }, buffer, false);
             for (var i = 0; i < clip.Length; i++)
-                Marshal.WriteInt16(buffer, HeaderSize + i * 2, (short)(clip[i] * gain));
+                Marshal.WriteInt16(buffer, HeaderSize + i * 2, (short)Math.Clamp(clip[i] * gain, short.MinValue, short.MaxValue));
             if (waveOutPrepareHeader(_device, buffer, HeaderSize) != 0)
             {
                 Marshal.FreeHGlobal(buffer);

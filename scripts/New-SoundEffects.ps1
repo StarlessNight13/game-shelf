@@ -1,4 +1,4 @@
-# Regenerates the app's original sound effects. No third-party samples are used.
+# Regenerates the original Game Shelf sounds. The other packs come from uisfx.zip and are not generated here.
 # To use other sounds, replace the WAVs with 16-bit mono PCM files at 44.1 kHz that may be redistributed.
 [CmdletBinding()]
 param([string] $OutputDirectory = (Join-Path $PSScriptRoot '../src/GameShelf.App/Audio/Sounds'))
@@ -35,6 +35,6 @@ function Write-Sound([string] $Name, [double] $Seconds, [double] $Attack, [objec
 }
 
 $directory = (New-Item -ItemType Directory -Force -Path $OutputDirectory).FullName
-Write-Sound 'Hover' 0.05 0.0015 @(, @(0.0, 1180.0, 0.28, 0.009))
-Write-Sound 'Launch' 0.55 0.004 @(@(0.0, 523.25, 0.34, 0.10), @(0.09, 783.99, 0.38, 0.13))
-Write-Sound 'Error' 0.42 0.005 @(@(0.0, 311.13, 0.42, 0.07), @(0.12, 233.08, 0.46, 0.09))
+Write-Sound 'game-shelf-hover' 0.05 0.0015 @(, @(0.0, 1180.0, 0.28, 0.009))
+Write-Sound 'game-shelf-launch' 0.55 0.004 @(@(0.0, 523.25, 0.34, 0.10), @(0.09, 783.99, 0.38, 0.13))
+Write-Sound 'game-shelf-error' 0.42 0.005 @(@(0.0, 311.13, 0.42, 0.07), @(0.12, 233.08, 0.46, 0.09))

@@ -1,11 +1,13 @@
 using System.Windows;
 using System.Windows.Threading;
 using GameShelf.App.Artwork;
+using GameShelf.App.Audio;
 using GameShelf.App.Controls;
 using GameShelf.App.Details;
 using GameShelf.App.Hosting;
 using GameShelf.App.Views;
 using GameShelf.Core.Catalog;
+using GameShelf.Core.Settings;
 
 namespace GameShelf.App;
 
@@ -38,8 +40,10 @@ public partial class MainWindow
         minute.Tick += (_, _) => Refresh();
         var playtime = _playtime;
         if (playtime is not null) playtime.Changed += Changed;
+        var opened = false;
         spotlight.Closed += (_, _) =>
         {
+            if (opened && !_closing) _sounds.Play(SoundCue.DetailsClose);
             minute.Stop();
             if (playtime is not null) playtime.Changed -= Changed;
             if (!ReferenceEquals(_spotlight, spotlight)) return;
@@ -54,7 +58,10 @@ public partial class MainWindow
         _spotlight = spotlight;
         minute.Start();
         StartSpotlight(spotlight);
-        if (ReferenceEquals(_spotlight, spotlight) && !spotlight.Panel.HasLogo) _ = LoadLogoAsync(spotlight);
+        if (!ReferenceEquals(_spotlight, spotlight)) return; // The game was no longer on screen.
+        opened = true;
+        _sounds.Play(SoundCue.DetailsOpen);
+        if (!spotlight.Panel.HasLogo) _ = LoadLogoAsync(spotlight);
     }
 
     /// <summary>Shelf never loads logos, so the panel reads the saved one itself.</summary>

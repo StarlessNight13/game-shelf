@@ -13,14 +13,14 @@ internal static partial class Program
 {
     private sealed class SoundRecorder : ISoundOutput
     {
-        internal List<(SoundCue Cue, float Gain)> Played { get; } = [];
-        public void Play(SoundCue cue, float gain) => Played.Add((cue, gain));
+        internal List<(string Sound, float Gain, SoundMix Mix)> Played { get; } = [];
+        public void Play(string sound, float gain, SoundMix mix) => Played.Add((sound, gain, mix));
         public void Dispose() { }
         internal string Take()
         {
-            var cues = string.Join(",", Played.Select(item => item.Cue));
+            var sounds = string.Join(",", Played.Select(item => item.Sound));
             Played.Clear();
-            return cues;
+            return sounds;
         }
     }
 
@@ -34,13 +34,7 @@ internal static partial class Program
     private static async Task CheckSoundsAsync()
     {
         CheckSoundPolicy();
-        foreach (var cue in Enum.GetValues<SoundCue>())
-        {
-            var clip = SoundClip.Load(cue);
-            var peak = clip.Max(sample => Math.Abs((int)sample));
-            Require(clip.Length is > 1000 and < 44100 && peak is > 3000 and < 32000 && clip[0] == 0 && clip[^1] == 0,
-                $"The {cue} sound is silent, clipped, too long or ends abruptly (peak {peak}).");
-        }
+        CheckSoundCatalog();
         foreach (var bad in new[] { Array.Empty<byte>(), new byte[64], "RIFF\0\0\0\0WAVEdata~~~~"u8.ToArray() })
         {
             try { SoundClip.Parse(bad); }
@@ -49,24 +43,53 @@ internal static partial class Program
         }
 
         var output = new WaveOutSoundOutput(deviceId: 9999);
-        for (var i = 0; i < 3; i++) output.Play(SoundCue.Launch, 1);
+        for (var i = 0; i < 3; i++) output.Play("game-shelf/launch", 1, SoundMix.Overlap);
         await UntilAsync(() => output.Handled == 3);
         Require(output.Started == 0, "A missing audio device accepted a sound.");
         output.Dispose();
         output.Dispose();
-        output.Play(SoundCue.Launch, 1);
+        output.Play("game-shelf/launch", 1, SoundMix.Overlap);
         CheckShelfHighlight();
         CheckDockHighlight();
-        Console.WriteLine("PASS: sound policy, embedded clips, missing device and Shelf/Dock highlight cues (silent).");
+        Console.WriteLine("PASS: sound policy, bundled packs and clips, missing device and Shelf/Dock highlight cues (silent).");
+    }
+
+    private static void CheckSoundCatalog()
+    {
+        Require(SoundCatalog.Packs.Count == 13 && SoundCatalog.Sounds.Count == 3 + 12 * 72, "A bundled sound pack is incomplete.");
+        foreach (var pack in SoundCatalog.Packs)
+            foreach (var cue in Enum.GetValues<SoundCue>())
+                Require(SoundCatalog.Find(pack.Sounds.Get(cue)) is not null, $"{pack.Name} has no {cue} sound.");
+        var defaults = Enum.GetValues<SoundCue>().Select(cue => new SoundSet().Get(cue)).ToArray();
+        foreach (var sound in SoundCatalog.Sounds)
+        {
+            // Windows N editions have no MP3 codec; the default pack must work there too.
+            if (!Mp3Decoder.IsAvailable && !defaults.Contains(sound.Id)) continue;
+            var clip = SoundCatalog.Load(sound.Id);
+            var peak = clip.Max(sample => Math.Abs((int)sample));
+            Require(clip.Length is > 300 and < 88200 && peak is > 2000 and < 32000 && peak * sound.Gain < 32768
+                && Math.Abs((int)clip[0]) < 3000 && Math.Abs((int)clip[^1]) < 1000,
+                $"{sound.Id} is silent, clipped, too long or ends abruptly (length {clip.Length}, peak {peak}, edges {clip[0]} and {clip[^1]}).");
+        }
+        if (!Mp3Decoder.IsAvailable) Console.WriteLine("SKIP: uisfx decoding; this Windows has no MP3 codec.");
+        foreach (var unknown in new[] { "glass/missing", "../hover", "glass/hover.mp3" })
+        {
+            try { SoundCatalog.Load(unknown); }
+            catch (System.IO.InvalidDataException) { continue; }
+            throw new Exception($"An unknown sound was loaded: {unknown}.");
+        }
     }
 
     private static void CheckSoundPolicy()
     {
+        const string hover = "game-shelf/hover", launch = "game-shelf/launch", error = "game-shelf/error";
         var settings = new UserSettings();
         var paused = false;
         var time = new ManualTime();
         var recorder = new SoundRecorder();
-        using var sounds = new SoundEffects(recorder, () => settings, () => paused, time);
+        var deferred = new List<Action>();
+        void RunDeferred() { var actions = deferred.ToArray(); deferred.Clear(); foreach (var action in actions) action(); }
+        using var sounds = new SoundEffects(recorder, () => settings, () => paused, time, deferred.Add);
         sounds.Play(SoundCue.Launch);
         Require(recorder.Take() == "", "Sound effects must be silent by default.");
 
@@ -78,13 +101,44 @@ internal static partial class Program
         time.Now = 70;
         sounds.Play(SoundCue.Hover);
         Require(recorder.Played.All(item => item.Gain == 0.25f), "50% volume must play at a quarter amplitude.");
-        Require(recorder.Take() == "Hover,Launch,Hover", "Hover must be limited without delaying other cues.");
+        Require(recorder.Take() == $"{hover},{launch},{hover}", "Hover must be limited without delaying other cues.");
 
         time.Now = 1000;
         settings = settings with { HoverSoundEnabled = false };
         sounds.Play(SoundCue.Hover);
         sounds.Play(SoundCue.Error);
-        Require(recorder.Take() == "Error", "Hover must be mutable on its own.");
+        Require(recorder.Played is [(error, _, SoundMix.Replace)], "Hover must be mutable on its own, and a failure must replace other sounds.");
+        recorder.Take();
+
+        time.Now = 2000;
+        sounds.Play(SoundCue.MenuClose);
+        Require(recorder.Take() == "", "A closing sound must wait for the action that may follow.");
+        RunDeferred();
+        Require(recorder.Take() == "minimal/close", "A menu that only closes must be heard.");
+        sounds.Play(SoundCue.DetailsClose);
+        sounds.Play(SoundCue.Launch);
+        RunDeferred();
+        time.Now = 2200;
+        sounds.Play(SoundCue.MenuClose);
+        RunDeferred();
+        Require(recorder.Take() == launch, "A launch must not blend with what it closes, before or after.");
+        time.Now = 3000;
+        sounds.Play(SoundCue.MenuClose);
+        sounds.Play(SoundCue.DetailsOpen);
+        RunDeferred();
+        Require(recorder.Take() == "minimal/expand", "Opening details from a menu must play one sound.");
+        sounds.Play(SoundCue.DockShow);
+        sounds.Play(SoundCue.DockHide);
+        Require(recorder.Take() == "", "Dock movement must be silent by default.");
+        settings = settings with { DockHideSoundEnabled = true };
+        sounds.Play(SoundCue.DockHide);
+        Require(recorder.Take() == "minimal/sleep", "Dock hiding must be audible once enabled.");
+
+        settings = settings with { Sounds = settings.Sounds.With(SoundCue.Launch, "glass/achievement").With(SoundCue.Error, "future/unknown") };
+        sounds.Play(SoundCue.Launch);
+        sounds.Play(SoundCue.Error);
+        Require(recorder.Take() == $"glass/achievement,{error}", "Chosen sounds must play, and unknown ones must fall back to the default.");
+
         paused = true;
         sounds.Play(SoundCue.Error);
         paused = false;
@@ -92,8 +146,9 @@ internal static partial class Program
         sounds.Play(SoundCue.Launch);
         Require(recorder.Take() == "", "A paused desktop or zero volume must be silent.");
         settings = new();
-        sounds.PlayTest(100);
-        Require(recorder.Played is [(SoundCue.Launch, 1f)], "Test must play at the given volume while sounds are off.");
+        sounds.Preview("game-shelf/launch", 100);
+        sounds.Preview("glass/missing", 100);
+        Require(recorder.Played is [(launch, 1f, SoundMix.Replace)], "A preview must play at the given volume while sounds are off.");
     }
 
     private static void CheckShelfHighlight()
@@ -168,9 +223,9 @@ internal static partial class Program
         var recorder = new SoundRecorder();
         SetField(controller, "_sounds", new SoundEffects(recorder, () => new() { SoundEffectsEnabled = true }, () => false));
         await fixture.LaunchAsync("refresh-a");
-        Require(recorder.Take() == "Launch", "An accepted launch must play exactly one sound.");
+        Require(recorder.Take() == "game-shelf/launch", "An accepted launch must play exactly one sound.");
         InvokePrivate(controller, "ShowLaunchFeedback", "refresh-a", CaseLaunchState.Failed);
-        Require(recorder.Take() == "Error", "A failed launch must play the failure sound once.");
+        Require(recorder.Take() == "game-shelf/error", "A failed launch must play the failure sound once.");
         foreach (var state in new[] { CaseLaunchState.Cancelled, CaseLaunchState.Suppressed, CaseLaunchState.None })
             InvokePrivate(controller, "ShowLaunchFeedback", "refresh-a", state);
         Require(recorder.Take() == "", "Cancelled, suppressed and cleared launches must be silent.");

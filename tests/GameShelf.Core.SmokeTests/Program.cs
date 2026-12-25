@@ -153,6 +153,15 @@ Require(defaults.DockAppearanceAnimation == DockVisibilityAnimationKind.Unfold
     "Default dock visibility/idle animation settings must be Unfold / Match Appearance / 100% / 100% / respect reduced motion / idle None.");
 Require(!defaults.DockSmartAutoHide && !UserSettings.DefaultDockSmartAutoHide,
     "Smart Auto-Hide must default to off.");
+Require(Enum.GetValues<SoundCue>().All(cue => defaults.IsSoundEnabled(cue) == cue is not (SoundCue.DockShow or SoundCue.DockHide))
+        && defaults.SoundPack == "game-shelf" && defaults.Sounds == new SoundSet(),
+    "Every sound but the Dock's must default to on, using the Game Shelf pack.");
+foreach (var cue in Enum.GetValues<SoundCue>())
+{
+    var changed = new SoundSet().With(cue, "glass/drop");
+    Require(changed.Get(cue) == "glass/drop" && Enum.GetValues<SoundCue>().Count(other => changed.Get(other) != new SoundSet().Get(other)) == 1,
+        $"Changing the {cue} sound must change only that one.");
+}
 Require(defaults is { SoundEffectsEnabled: false, SoundEffectsVolumePercent: 50, HoverSoundEnabled: true },
     "Sound effects must default to off, at 50% volume with hover included.");
 var expectedVisibilityValues = new[] { 0, 1, 2, 3, 5, 6, 8, 12 };
@@ -284,9 +293,11 @@ try
     await autoHideStore.SaveAsync(autoHideOn.Settings with { DockSmartAutoHide = false });
     var autoHideOff = await autoHideStore.LoadAsync();
     Require(autoHideOff.CanSave && !autoHideOff.Settings.DockSmartAutoHide, "Smart Auto-Hide must round-trip as disabled.");
-    await autoHideStore.SaveAsync(new UserSettings { SoundEffectsEnabled = true, SoundEffectsVolumePercent = 35, HoverSoundEnabled = false });
+    await autoHideStore.SaveAsync(new UserSettings { SoundEffectsEnabled = true, SoundEffectsVolumePercent = 35, HoverSoundEnabled = false,
+        SoundPack = "glass", Sounds = new() { Launch = "zen/drop" }, DockShowSoundEnabled = true });
     var sounds = await autoHideStore.LoadAsync();
-    Require(sounds.CanSave && sounds.Settings is { SoundEffectsEnabled: true, SoundEffectsVolumePercent: 35, HoverSoundEnabled: false },
+    Require(sounds.CanSave && sounds.Settings is { SoundEffectsEnabled: true, SoundEffectsVolumePercent: 35, HoverSoundEnabled: false,
+            SoundPack: "glass", Sounds.Launch: "zen/drop", Sounds.Hover: "game-shelf/hover", DockShowSoundEnabled: true },
         "Sound settings must round-trip.");
     foreach (var kind in Enum.GetValues<DockIdleAnimationKind>())
     {
@@ -330,6 +341,12 @@ try
         visSaved with { DockDisappearanceAnimation = (DockVisibilityAnimationKind)999 },
         visSaved with { DockAppearanceAnimation = (DockVisibilityAnimationKind)4 },
         visSaved with { SoundEffectsVolumePercent = -1 },
+        visSaved with { SoundPack = "" },
+        visSaved with { SoundPack = "../pack" },
+        visSaved with { Sounds = null! },
+        visSaved with { Sounds = new() { Hover = null! } },
+        visSaved with { Sounds = new() { Hover = "hover" } },
+        visSaved with { Sounds = new() { Hover = "../secret/hover" } },
         visSaved with { SoundEffectsVolumePercent = 101 },
         visSaved with { SoundEffectsVolumePercent = double.NaN },
         visSaved with { TitleFontFamily = " " },

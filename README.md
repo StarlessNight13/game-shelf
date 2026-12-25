@@ -44,6 +44,12 @@ Settings covers desktop/preview mode, optional logon startup, Shelf and Dock opt
 
 The **Artwork** page can connect to SteamGridDB with one shared key. If automatic fetching is enabled, confident matches can receive covers and derived spines. You can also choose local covers and spines, plus optional Dock hero and logo art. Selected artwork is cached for offline use. Use SteamGridDB only within your account permissions and its [API terms](https://www.steamgriddb.com/terms); community uploads do not grant rights to redistribute game artwork.
 
+## Sounds
+
+**Settings → General → Sound effects** is off by default. Turning it on adds a **Sounds** page with the original Game Shelf pack and twelve packs from [uisfx](https://github.com/romainsimon/uisfx), plus volume and a switch for each event: hover, launch, failed launch, menus, Game details, and Smart Auto-Hide showing or hiding the Dock.
+
+Choose any bundled sound for an event to make the pack **Custom**; built-in packs never change. **Save as new pack…** keeps your version under its own name at once. Which pack is active still follows **Save** and **Cancel**. Your own audio files and pack import/export are not supported. Windows "N" editions need the Media Feature Pack for all packs except Game Shelf.
+
 ## Playtime
 
 Playtime tracking is on by default and stores sessions locally. It recognizes manual games and games with a launch executable by process path, Steam games through Steam's running mark, and Xbox/Store games through their registered application ID. Epic games are tracked when a launch executable is set. Sessions shorter than one minute are not recorded, and sleep is excluded. Steam's locally stored total and last-played date can also be shown; Steam's total is not added to Game Shelf's recorded sessions.
