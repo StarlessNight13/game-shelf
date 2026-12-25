@@ -22,6 +22,7 @@ try
 {
     await CheckRequestsAsync();
     await CheckManualAsync();
+    await CheckElevationAsync();
     await CheckFreshSourcesAsync();
     await CheckRepeatAndCancellationAsync();
     await CheckRunningServiceAsync();
@@ -139,6 +140,38 @@ async Task CheckManualAsync()
         var unsafeGame = game with { Installation = game.Installation! with { UserSelectedExecutable = unsafePath } };
         Require((await Launcher(unsafeGame, executor).LaunchAsync(unsafeGame)).Outcome == LaunchOutcome.InvalidTarget, "Non-local/executable target was accepted.");
     }
+}
+
+async Task CheckElevationAsync()
+{
+    var selected = Path.Combine(root, "Elevated game.exe");
+    await File.WriteAllBytesAsync(selected, Pe());
+    var manual = new ManualGameLibrarySource(Path.Combine(root, "elevated-manual.json"));
+    await manual.AddExecutableAsync(selected);
+    var game = (await manual.ScanAsync()).Single();
+    var prompts = new List<string>();
+    GameLauncher Prompting(GameEntry current, RecordingExecutor executor)
+        => new((_, _) => Task.FromResult<GameEntry?>(current), executor, elevationPrompting: prompts.Add);
+
+    var executor = new RecordingExecutor { Failure = new Win32Exception(740) };
+    Require((await Prompting(game, executor).LaunchAsync(game)).Outcome == LaunchOutcome.Accepted
+        && executor.Requests is [LaunchRequest.Executable { Elevated: false } first, LaunchRequest.Executable { Elevated: true } second]
+        && second == first with { Elevated = true } && prompts.SequenceEqual([game.Id]),
+        "An executable requiring elevation was not retried once with the same validated target.");
+
+    executor = new() { Failure = new Win32Exception(740), ElevatedFailure = new Win32Exception(1223, "SECRET") };
+    var declined = await Prompting(game, executor).LaunchAsync(game);
+    Require(declined is { Outcome: LaunchOutcome.Cancelled, IsError: false } && !declined.Message.Contains("SECRET")
+        && executor.Requests.Count == 2, "Declining the permission prompt was reported as an error or retried.");
+
+    prompts.Clear();
+    executor = new() { Failure = new Win32Exception(5) };
+    Require((await Prompting(game, executor).LaunchAsync(game)).Outcome == LaunchOutcome.AccessDenied
+        && executor.Requests.Count == 1 && prompts.Count == 0, "Plain access denial requested elevation.");
+    var steam = Game("steam", "123");
+    executor = new() { Failure = new Win32Exception(740) };
+    Require((await Prompting(steam, executor).LaunchAsync(steam)).Outcome == LaunchOutcome.AccessDenied
+        && executor.Requests.Count == 1 && prompts.Count == 0, "A platform protocol was elevated.");
 }
 
 async Task CheckFreshSourcesAsync()
@@ -525,6 +558,7 @@ internal sealed class RecordingExecutor : ILaunchExecutor
 {
     internal List<LaunchRequest> Requests { get; } = [];
     internal Exception? Failure { get; init; }
+    internal Exception? ElevatedFailure { get; init; }
     internal Task? Wait { get; init; }
     internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public async Task ExecuteAsync(LaunchRequest request, CancellationToken cancellationToken)
@@ -532,7 +566,8 @@ internal sealed class RecordingExecutor : ILaunchExecutor
         cancellationToken.ThrowIfCancellationRequested();
         Requests.Add(request);
         Entered.TrySetResult();
-        if (Failure is not null) throw Failure;
+        var failure = request is LaunchRequest.Executable { Elevated: true } ? ElevatedFailure : Failure;
+        if (failure is not null) throw failure;
         if (Wait is not null) await Wait.WaitAsync(cancellationToken);
     }
 }

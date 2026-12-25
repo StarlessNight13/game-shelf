@@ -10,11 +10,14 @@ internal sealed class GameLauncher(
     Func<string, CancellationToken, Task<GameEntry?>> find,
     ILaunchExecutor executor,
     TimeProvider? timeProvider = null,
-    Func<string, string?>? executableOverride = null) : IGameLauncher
+    Func<string, string?>? executableOverride = null,
+    Action<string>? elevationPrompting = null) : IGameLauncher
 {
     private readonly object _gate = new();
     private readonly Dictionary<string, long?> _attempts = new(StringComparer.Ordinal);
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
+    private const int ElevationRequired = 740; // ERROR_ELEVATION_REQUIRED
+    private const int PromptDeclined = 1223; // ERROR_CANCELLED
     private static readonly TimeSpan RepeatDelay = TimeSpan.FromSeconds(2);
 
     public async Task<LaunchResult> LaunchAsync(GameEntry game, CancellationToken cancellationToken = default)
@@ -38,11 +41,15 @@ internal sealed class GameLauncher(
             if (current.Id != game.Id || current.IsDemo) return Result(LaunchOutcome.InvalidTarget);
             var request = await Task.Run(() => LaunchRequest.CreateAsync(current, cancellationToken, selected), cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            LaunchProcessEvidence? evidence = null;
-            if (executor is ILaunchEvidenceExecutor evidenceExecutor)
-                evidence = await evidenceExecutor.ExecuteWithEvidenceAsync(request, cancellationToken).ConfigureAwait(false);
-            else
-                await executor.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
+            LaunchProcessEvidence? evidence;
+            try { evidence = await DispatchAsync(request, cancellationToken).ConfigureAwait(false); }
+            catch (Win32Exception e) when (e.NativeErrorCode == ElevationRequired && request is LaunchRequest.Executable)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // The user decides at the Windows prompt, which can stay open for any length of time.
+                elevationPrompting?.Invoke(game.Id);
+                evidence = await DispatchAsync((LaunchRequest.Executable)request with { Elevated = true }, cancellationToken).ConfigureAwait(false);
+            }
             if (evidence is not null && request is LaunchRequest.Executable executable
                 && evidence.ExecutablePath is not null
                 && string.Equals(evidence.ExecutablePath, executable.Path, StringComparison.OrdinalIgnoreCase))
@@ -51,9 +58,10 @@ internal sealed class GameLauncher(
             return evidence is null ? Result(LaunchOutcome.Accepted) : Result(LaunchOutcome.Accepted) with { ProcessEvidence = evidence };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return Result(LaunchOutcome.Cancelled); }
+        catch (Win32Exception e) when (e.NativeErrorCode == PromptDeclined) { return Result(LaunchOutcome.Cancelled); }
         catch (LaunchValidationException e) { return Result(e.Outcome); }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return Result(LaunchOutcome.Missing); }
-        catch (Exception e) when (e is UnauthorizedAccessException || e is Win32Exception { NativeErrorCode: 5 or 740 }
+        catch (Exception e) when (e is UnauthorizedAccessException || e is Win32Exception { NativeErrorCode: 5 or ElevationRequired }
             || e is COMException { HResult: unchecked((int)0x80070005) }) { return Result(LaunchOutcome.AccessDenied); }
         catch (Exception e) when (e is InvalidDataException or EndOfStreamException or ArgumentException or NotSupportedException) { return Result(LaunchOutcome.InvalidTarget); }
         catch (Win32Exception e) when (e.NativeErrorCode is 2 or 3 or 1155) { return Result(LaunchOutcome.Unavailable); }
@@ -69,6 +77,14 @@ internal sealed class GameLauncher(
         }
     }
 
+    private async Task<LaunchProcessEvidence?> DispatchAsync(LaunchRequest request, CancellationToken cancellationToken)
+    {
+        if (executor is ILaunchEvidenceExecutor evidenceExecutor)
+            return await evidenceExecutor.ExecuteWithEvidenceAsync(request, cancellationToken).ConfigureAwait(false);
+        await executor.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
+        return null;
+    }
+
     internal static LaunchResult Result(LaunchOutcome outcome) => new(outcome, outcome switch
     {
         LaunchOutcome.Accepted => "Launch request accepted. The game or its launcher may require login or updates.",
@@ -78,8 +94,8 @@ internal sealed class GameLauncher(
         LaunchOutcome.Incomplete => "This installation is incomplete. Finish installing or verify it in its launcher, then refresh the library.",
         LaunchOutcome.InvalidTarget => "The local launch identity or executable is invalid or unsupported. Refresh the library; use the platform launcher or re-add a local .exe.",
         LaunchOutcome.Unavailable => "The platform launcher or registered application is unavailable. Install or repair it and try launching there first.",
-        LaunchOutcome.AccessDenied => "Windows denied this launch or the executable requires elevation. Check permissions or launch it directly; Game Shelf does not request elevation.",
-        LaunchOutcome.Cancelled => "Launch cancelled before dispatch.",
+        LaunchOutcome.AccessDenied => "Windows denied this launch. Check the game's file permissions and security software, or try launching it directly.",
+        LaunchOutcome.Cancelled => "Launch cancelled.",
         _ => "Windows could not accept the launch request. Try the platform launcher or selected executable directly, then refresh the library."
     });
 }

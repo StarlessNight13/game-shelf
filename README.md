@@ -38,6 +38,8 @@ A fresh profile starts with inert demo cases. To show installed games, enable **
 
 Game Shelf rechecks local launch identities before dispatch. Artwork, provider metadata, and manifest launch commands are not executed. Manually added games must be local `.exe` files.
 
+If a manual game or a chosen launch executable needs administrator rights, Windows shows its permission (UAC) prompt; choosing **No** cancels the launch. Game Shelf itself keeps running without administrator rights. Steam, Epic and Xbox/Store launchers handle their own prompts.
+
 ## Settings and artwork
 
 Settings covers desktop/preview mode, optional logon startup, Shelf and Dock options, library sources, artwork, and appearance. Preference edits can be previewed, saved, or cancelled. Appearance selects the layout and shared game-title font and size; Dock options appear only while Dock is selected.

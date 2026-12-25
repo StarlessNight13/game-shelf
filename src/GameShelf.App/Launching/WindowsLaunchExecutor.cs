@@ -26,6 +26,14 @@ internal sealed class WindowsLaunchExecutor : ILaunchEvidenceExecutor
                     // Protocol dispatch starts a platform launcher, not a verified game process; report no game identity.
                     using (Process.Start(new ProcessStartInfo(protocol.Uri) { UseShellExecute = true, Verb = "open", ErrorDialog = false })) { }
                     return null;
+                case LaunchRequest.Executable { Elevated: true } elevated:
+                    // Same validated path, no arguments. Only the shell can show the UAC prompt; Game Shelf stays unelevated.
+                    using (var started = Process.Start(new ProcessStartInfo(elevated.Path)
+                    {
+                        UseShellExecute = true, Verb = "runas", WorkingDirectory = elevated.WorkingDirectory, ErrorDialog = false
+                    }))
+                        return started is null ? null : new LaunchProcessEvidence(started.Id, elevated.Path,
+                            WindowsRunningProcessProbe.TryReadStartTimeUtcTicks(started.Id));
                 case LaunchRequest.Executable executable:
                     using (var started = Process.Start(new ProcessStartInfo(executable.Path)
                     {

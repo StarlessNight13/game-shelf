@@ -10,7 +10,11 @@ internal abstract record LaunchRequest
 {
     internal sealed record Protocol(string Uri, string Scheme) : LaunchRequest;
     internal sealed record StoreApplication(string Aumid) : LaunchRequest;
-    internal sealed record Executable(string Path, string WorkingDirectory) : LaunchRequest;
+    internal sealed record Executable(string Path, string WorkingDirectory) : LaunchRequest
+    {
+        /// <summary>Set only after Windows reported that this executable requires elevation; shows the UAC prompt.</summary>
+        internal bool Elevated { get; init; }
+    }
 
     internal static async Task<LaunchRequest> CreateAsync(GameEntry game, CancellationToken token, string? executableOverride = null)
     {

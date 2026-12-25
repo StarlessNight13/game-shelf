@@ -1,5 +1,12 @@
 # Windows release acceptance checklist
 
+## Games that need administrator rights (2026-12-25)
+
+When Windows reports that a manual game or launch executable requires elevation, Game Shelf retries the same validated file through the Windows permission prompt. The 15-second launch timeout stops while the prompt is open.
+
+- Release solution build passed with zero warnings and errors in an isolated copy. Launching and App `--background` passed on Windows. They cover the single retry, a declined prompt, plain access denial and platform protocols with a recording executor; no real permission prompt was shown.
+- [ ] Pending an authorized Windows desktop session, from Shelf and Dock: launch a game that needs administrator rights and choose **Yes**, then **No**; leave the prompt open for more than 15 seconds; confirm the prompt comes to the front, and check the running indicator, playtime and focusing the running elevated game.
+
 ## Steam playtime (2026-12-24)
 
 Steam games show the total and last played date from the local Steam client next to Game Shelf's own sessions. **Settings → Library & sources → Playtime → Use Steam playtime** turns it off.

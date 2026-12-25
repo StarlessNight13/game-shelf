@@ -236,7 +236,8 @@ public partial class MainWindow : Window
                 options?.DataDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameShelf"), "manual-games.json"));
             _launcher = new GameLauncher((id, token) => WindowsLibrarySources.FindAsync(id, manual,
                 options?.SteamRoots, options?.EpicManifestDirectories, token), new WindowsLaunchExecutor(),
-                executableOverride: id => Preferences.ExecutableOverrides.GetValueOrDefault(id));
+                executableOverride: id => Preferences.ExecutableOverrides.GetValueOrDefault(id),
+                elevationPrompting: id => Dispatcher.BeginInvoke(() => OnElevationPrompting(id)));
             _runningService = new GameRunningService(new WindowsRunningProcessProbe(), new WindowsRunningWindowActivator(), Dispatcher);
             _runningService.RunningChanged += (_, _) => ApplyRunningStateToDocks();
             _library = new LibraryController(WindowsLibrarySources.Create(manual, options?.SteamRoots, options?.EpicManifestDirectories), manual);
@@ -1002,6 +1003,15 @@ public partial class MainWindow : Window
             if (!completed && !attempt.TimedOut) ShowLaunchFeedback(current.Id, CaseLaunchState.None);
             QueueUsageReprojection();
         }
+    }
+
+    /// <summary>The Windows permission prompt waits for the user, so it must not count as a hung launch.</summary>
+    private void OnElevationPrompting(string gameId)
+    {
+        if (_closing || !_inFlightLaunches.TryGetValue(gameId, out var attempt)) return;
+        attempt.Watchdog.Stop();
+        _launchStatus = "Waiting for the Windows permission prompt…";
+        UpdateStatus();
     }
 
     private void OnLaunchWatchdog(GameEntry game, LaunchAttempt attempt)
