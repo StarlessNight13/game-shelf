@@ -48,7 +48,15 @@ public sealed record LiquidDockItemSnapshot(
     double TitleY,
     double TitleOpacity,
     double LocalWaveHeight,
-    double WaveRatio);
+    double WaveRatio)
+{
+    /// <summary>Position of the light band crossing this cover, 0..1; 1 when none is.</summary>
+    public double SweepProgress { get; init; } = 1;
+    public double SweepOpacity { get; init; }
+
+    /// <summary>Darkening added to the idle veil while another cover is open.</summary>
+    public double ExtraDim { get; init; }
+}
 
 /// <summary>Complete WPF-neutral numeric snapshot for renderer/integration consumption.</summary>
 public sealed record LiquidDockSnapshot(
@@ -380,8 +388,16 @@ public sealed class LiquidDockSimulation
         }
     }
 
+    private const double SweepDurationSeconds = 0.7;
+    // A launch surge keeps its own timing and spring whatever the hover style.
+    private const double LaunchWaveSeconds = 1;
+
     private readonly LiquidDockMetrics _metrics;
     private readonly LiquidDockWaveField _wave;
+    private readonly LiquidDockHoverRipples _ripples = new();
+    private readonly double[] _rippleHeights = new double[LiquidDockPhysics.WaveNodeCount];
+    private LiquidDockHoverStyle _hoverStyle = LiquidDockHoverStyle.Default;
+    private double _launchWaveRemaining;
 
     private Spring _edge;
     private Spring _contentHalf;
@@ -390,6 +406,7 @@ public sealed class LiquidDockSimulation
     private Spring[] _itemWidth = [];
     private Spring[] _itemHover = [];
     private Spring[] _itemTitle = [];
+    private double[] _itemSweep = [];
     private double[] _targetWidths = [];
     private double[] _targetCenters = [];
     private double[] _rowLefts = [];
@@ -430,6 +447,37 @@ public sealed class LiquidDockSimulation
     public bool IsSuspended => _suspended;
     public bool IsSettled => _suspended || (!_needsStep && AllSpringsSettled());
 
+    /// <summary>How covers and surface react to hover/focus; changing it eases from the current pose.</summary>
+    public LiquidDockHoverStyle HoverStyle
+    {
+        get => _hoverStyle;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (_hoverStyle == value) return;
+            _hoverStyle = value;
+            EndHoverEffects();
+            _needsStep = true;
+        }
+    }
+
+    private void EndHoverEffects()
+    {
+        _ripples.Clear();
+        _wave.SetOverlay(null);
+        Array.Fill(_itemSweep, 1);
+    }
+
+    private void SetPrimary(int index)
+    {
+        if (index == _primaryIndex) return;
+        _primaryIndex = index;
+        if (index < 0 || index >= _count) return;
+        if (_hoverStyle.RippleAmplitude > 0) _ripples.Start(_itemX[index].Value);
+        // Returning to a cover whose band is still crossing lets it finish instead of jumping back.
+        if (_hoverStyle.SweepOpacity > 0 && _itemSweep[index] >= 1) _itemSweep[index] = 0;
+    }
+
     public LiquidDockAnchor Anchor
     {
         get => _anchor;
@@ -461,6 +509,9 @@ public sealed class LiquidDockSimulation
         _itemWidth = new Spring[count];
         _itemHover = new Spring[count];
         _itemTitle = new Spring[count];
+        _itemSweep = new double[count];
+        EndHoverEffects();
+        _launchWaveRemaining = 0;
         _targetWidths = new double[count];
         _targetCenters = new double[count];
         _rowLefts = new double[count];
@@ -505,6 +556,7 @@ public sealed class LiquidDockSimulation
             _itemTitle[i].StopPreservingValue(LiquidDockPhysics.DimensionlessPositionTolerance);
         }
         _wave.ZeroVelocity();
+        EndHoverEffects();
     }
 
     public void Resume()
@@ -601,7 +653,7 @@ public sealed class LiquidDockSimulation
         _focusedIndex = -1;
         if (!_pointerActive)
         {
-            _primaryIndex = -1;
+            SetPrimary(-1);
             _needsStep = true;
         }
     }
@@ -629,7 +681,8 @@ public sealed class LiquidDockSimulation
 
     // An open Bleed cover rises above the resting dock and keeps the pointer up to its raised top.
     private double PointerHeadroom => _primaryIndex >= 0
-        ? Math.Max(LiquidDockLayout.PointerRegionHeadroom, LiquidDockGeometry.PeakHeight(_metrics) / _metrics.Scale)
+        ? Math.Max(LiquidDockLayout.PointerRegionHeadroom,
+            _hoverStyle.PeakHeight(_metrics, _anchor == LiquidDockAnchor.EdgeConnected ? 1 : 0) / _metrics.Scale)
         : LiquidDockLayout.PointerRegionHeadroom;
 
     private int SelectPointerTarget(double stageX) =>
@@ -645,6 +698,7 @@ public sealed class LiquidDockSimulation
             _itemX[index].Value,
             _metrics.CenterX - activeHalf,
             _metrics.CenterX + activeHalf);
+        _launchWaveRemaining = LaunchWaveSeconds;
         _needsStep = true;
     }
 
@@ -661,6 +715,7 @@ public sealed class LiquidDockSimulation
             strength,
             upwardBias,
             widthScale);
+        _launchWaveRemaining = LaunchWaveSeconds;
         _needsStep = true;
     }
 
@@ -686,6 +741,17 @@ public sealed class LiquidDockSimulation
         if (_suspended) return false;
 
         var deltaSeconds = Math.Min(elapsed.TotalSeconds, LiquidDockPhysics.MaximumDeltaSeconds);
+        var hoverSeconds = deltaSeconds * _hoverStyle.Speed;
+        // Faster styles take several bounded steps, keeping the explicit springs stable.
+        var substeps = Math.Max(1, (int)Math.Ceiling(hoverSeconds / LiquidDockPhysics.MaximumDeltaSeconds - 1e-9));
+        for (var i = 0; i < substeps; i++) StepOnce(deltaSeconds / substeps, hoverSeconds / substeps);
+        _needsStep = !AllSpringsSettled();
+        return _needsStep;
+    }
+
+    private void StepOnce(double deltaSeconds, double hoverSeconds)
+    {
+        var style = _hoverStyle;
         var scale = _metrics.Scale;
         var positionTolerance = LiquidDockPhysics.ScaledPositionTolerance * scale;
         var velocityTolerance = LiquidDockPhysics.ScaledVelocityTolerance * scale;
@@ -710,7 +776,10 @@ public sealed class LiquidDockSimulation
             cursor += _targetWidths[i];
         }
 
-        _contentHalf.Step(totalTargetWidth * 0.5, 170, 21, deltaSeconds, positionTolerance, velocityTolerance);
+        var widthStiffness = 170 * style.WidthStiffness;
+        var widthDamping = 21 * style.WidthDamping;
+        if (style.IsInstant) _contentHalf.Snap(totalTargetWidth * 0.5);
+        _contentHalf.Step(totalTargetWidth * 0.5, widthStiffness, widthDamping, hoverSeconds, positionTolerance, velocityTolerance);
         var activeHalf = LiquidDockGeometry.ActiveHalfWidth(_contentHalf.Value, edgeT, _metrics);
         var activeLeft = _metrics.CenterX - activeHalf;
         var activeRight = _metrics.CenterX + activeHalf;
@@ -726,26 +795,61 @@ public sealed class LiquidDockSimulation
                 rawFocus,
                 activeLeft + 24 * scale,
                 activeRight - 24 * scale);
-            _focus.Step(clampedFocus, 210, 24, deltaSeconds, positionTolerance, velocityTolerance);
+            _focus.Step(clampedFocus, 210, 24, hoverSeconds, positionTolerance, velocityTolerance);
         }
 
-        var peakHeight = LiquidDockGeometry.PeakHeight(_metrics);
-        var sigma = LiquidDockGeometry.Sigma(_metrics);
-        _wave.Step(deltaSeconds, activeLeft, activeRight, waveActive, _focus.Value, peakHeight, sigma);
+        var peakHeight = style.PeakHeight(_metrics, edgeT);
+        var sigma = LiquidDockGeometry.Sigma(_metrics) * style.SigmaScale;
+        if (_launchWaveRemaining > 0)
+        {
+            _launchWaveRemaining -= deltaSeconds;
+            _wave.Step(deltaSeconds, activeLeft, activeRight, waveActive, _focus.Value, peakHeight, sigma);
+        }
+        else
+        {
+            _wave.Step(hoverSeconds, activeLeft, activeRight, waveActive, _focus.Value, peakHeight, sigma,
+                style.WaveAttract, style.WaveDamping);
+        }
+        AdvanceRipples(hoverSeconds, activeLeft, activeRight);
 
         for (var i = 0; i < _count; i++)
         {
-            _itemX[i].Step(_targetCenters[i], 170, 21, deltaSeconds, positionTolerance, velocityTolerance);
-            _itemWidth[i].Step(_targetWidths[i], 170, 21, deltaSeconds, positionTolerance, velocityTolerance);
             var hoverTarget = i == _primaryIndex ? 1.0 : 0.0;
-            _itemHover[i].Step(hoverTarget, 170 * 1.15, 21 * 1.05, deltaSeconds,
+            if (style.IsInstant)
+            {
+                _itemX[i].Snap(_targetCenters[i]);
+                _itemWidth[i].Snap(_targetWidths[i]);
+                _itemHover[i].Snap(hoverTarget);
+                _itemTitle[i].Snap(hoverTarget);
+                continue;
+            }
+            _itemX[i].Step(_targetCenters[i], widthStiffness, widthDamping, hoverSeconds, positionTolerance, velocityTolerance);
+            _itemWidth[i].Step(_targetWidths[i], widthStiffness, widthDamping, hoverSeconds, positionTolerance, velocityTolerance);
+            _itemHover[i].Step(hoverTarget, 170 * 1.15 * style.FadeStiffness, 21 * 1.05 * style.FadeDamping, hoverSeconds,
                 parameterPositionTolerance, parameterVelocityTolerance);
-            _itemTitle[i].Step(hoverTarget, 170 * 1.2, 21 * 1.05, deltaSeconds,
+            _itemTitle[i].Step(hoverTarget, 170 * 1.2 * style.FadeStiffness, 21 * 1.05 * style.FadeDamping, hoverSeconds,
                 parameterPositionTolerance, parameterVelocityTolerance);
+            if (_itemSweep[i] < 1) _itemSweep[i] = Math.Min(1, _itemSweep[i] + hoverSeconds / SweepDurationSeconds);
         }
+    }
 
-        _needsStep = !AllSpringsSettled();
-        return _needsStep;
+    private void AdvanceRipples(double seconds, double activeLeft, double activeRight)
+    {
+        if (!_ripples.IsActive) return;
+        _ripples.Advance(seconds);
+        if (!_ripples.IsActive)
+        {
+            _wave.SetOverlay(null);
+            return;
+        }
+        var scale = _metrics.Scale;
+        var amplitude = _hoverStyle.RippleAmplitude * scale;
+        for (var i = 0; i < _rippleHeights.Length; i++)
+        {
+            var x = LiquidDockPhysics.Lerp(activeLeft, activeRight, i / (double)(_rippleHeights.Length - 1));
+            _rippleHeights[i] = _ripples.Evaluate(x, amplitude, scale);
+        }
+        _wave.SetOverlay(_rippleHeights);
     }
 
     /// <summary>Builds a complete renderer-facing numeric snapshot without allocating motion state.</summary>
@@ -754,6 +858,9 @@ public sealed class LiquidDockSimulation
         var edgeT = LiquidDockPhysics.Clamp01(_edge.Value);
         var contentHalf = _contentHalf.Value;
         var shape = LiquidDockGeometry.BuildShape(_metrics, edgeT, contentHalf, _wave);
+        // Slot dividers are drawn up to this height, so it has to cover the style's tallest crest.
+        var tallestCrest = _hoverStyle.PeakHeight(_metrics, edgeT) * _hoverStyle.Overshoot + _hoverStyle.RippleAmplitude * _metrics.Scale;
+        if (tallestCrest > shape.PeakHeight) shape = shape with { PeakHeight = tallestCrest };
         var targetLayout = LiquidDockLayout.ComputeAccordion(_count, _primaryIndex, edgeT, _metrics);
         var items = new LiquidDockItemSnapshot[_count];
         if (_count > 0)
@@ -774,13 +881,17 @@ public sealed class LiquidDockSimulation
             var rowLefts = _rowLefts;
             var rowRights = _rowRights;
             var rowCursor = center - contentHalf;
+            var openness = 0.0;
             for (var i = 0; i < _count; i++)
             {
                 var width = Math.Max(0, _itemWidth[i].Value);
                 rowLefts[i] = rowCursor;
                 rowCursor += width;
                 rowRights[i] = rowCursor;
+                openness += LiquidDockPhysics.Clamp01(_itemHover[i].Value);
             }
+            // Summed, so moving between two covers does not flash the rest.
+            var extraDim = _hoverStyle.ExtraDim * Math.Min(1, openness);
 
             for (var i = 0; i < _count; i++)
             {
@@ -855,7 +966,13 @@ public sealed class LiquidDockSimulation
                     titleY,
                     titleOpacity,
                     localWaveHeight,
-                    waveRatio);
+                    waveRatio)
+                {
+                    SweepProgress = _itemSweep[i],
+                    // Fades with the cover, so leaving mid-crossing does not cut the band off.
+                    SweepOpacity = _itemSweep[i] < 1 ? _hoverStyle.SweepOpacity * hover : 0,
+                    ExtraDim = extraDim * (1 - hover)
+                };
             }
         }
 
@@ -884,24 +1001,24 @@ public sealed class LiquidDockSimulation
     {
         if (_pointerActive)
         {
-            _primaryIndex = SelectPointerTarget(_pointerX);
+            SetPrimary(SelectPointerTarget(_pointerX));
         }
         else
         {
-            _primaryIndex = _focusedIndex >= 0 && _focusedIndex < _count ? _focusedIndex : -1;
+            SetPrimary(_focusedIndex >= 0 && _focusedIndex < _count ? _focusedIndex : -1);
         }
     }
 
     private bool AllSpringsSettled()
     {
-        if (!_edge.IsSettled || !_contentHalf.IsSettled || !_wave.IsSettled)
+        if (!_edge.IsSettled || !_contentHalf.IsSettled || !_wave.IsSettled || _ripples.IsActive)
             return false;
         if (_primaryIndex >= 0 && _primaryIndex < _count && !_focus.IsSettled)
             return false;
         for (var i = 0; i < _count; i++)
         {
             if (!_itemX[i].IsSettled || !_itemWidth[i].IsSettled ||
-                !_itemHover[i].IsSettled || !_itemTitle[i].IsSettled)
+                !_itemHover[i].IsSettled || !_itemTitle[i].IsSettled || _itemSweep[i] < 1)
                 return false;
         }
         return true;

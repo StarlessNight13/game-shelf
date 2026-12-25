@@ -10,6 +10,7 @@ using GameShelf.App.Artwork;
 using GameShelf.App.Audio;
 using GameShelf.App.Details;
 using GameShelf.App.Presentation.LaunchAnimations;
+using GameShelf.App.Presentation.LiquidDock;
 using Microsoft.Win32;
 using GameShelf.App.Discovery;
 using GameShelf.App.Hosting;
@@ -679,7 +680,11 @@ public partial class MainWindow : Window
                 previewIdleAnimation: draft => _layoutMode != LayoutMode.Dock || _host?.IsSuspended == true
                     ? "The running Dock must be visible and unpaused to preview idle animations."
                     : _host is WindowsDesktopHost { IsAutoHidden: true } ? AutoHiddenPreviewMessage
-                    : ActiveDockView()?.PreviewIdleAnimation(draft) ?? "No running Dock is available.", library: _library,
+                    : ActiveDockView()?.PreviewIdleAnimation(draft) ?? "No running Dock is available.",
+                previewHoverAnimation: (draft, play) => _layoutMode != LayoutMode.Dock || _host?.IsSuspended == true
+                    ? "The running Dock must be visible and unpaused to preview hover animations."
+                    : _host is WindowsDesktopHost { IsAutoHidden: true } ? AutoHiddenPreviewMessage
+                    : ActiveDockView()?.PreviewHoverAnimation(draft, play) ?? "No running Dock is available.", library: _library,
                 previewSound: _sounds.Preview, playtime: _playtime) { Owner = this };
             try { _settingsWindow.ShowDialog(); }
             finally { _settingsWindow = null; }
@@ -817,6 +822,7 @@ public partial class MainWindow : Window
         // intensity, idle animation and reduced-motion policy apply to the live Dock immediately.
         view.VisibilityAnimation = DockVisibilityAnimationSpec.From(settings);
         view.IdleAnimation = settings.DockIdleAnimation;
+        view.HoverStyle = LiquidDockHoverStyle.From(settings);
         view.CommitAnimationPreviewBaseline();
     }
 
@@ -1482,6 +1488,7 @@ public partial class MainWindow : Window
             LaunchAnimation = GameShelf.App.Presentation.LaunchAnimations.DockLaunchAnimationSpec.From(Preferences),
             VisibilityAnimation = DockVisibilityAnimationSpec.From(Preferences),
             IdleAnimation = Preferences.DockIdleAnimation,
+            HoverStyle = LiquidDockHoverStyle.From(Preferences),
             AvailableWidth = workArea.Width
         };
         ConfigureDockView(view);
@@ -1540,7 +1547,8 @@ public partial class MainWindow : Window
                     ShadowOpacity = Preferences.DockShadowOpacity,
                     LaunchAnimation = GameShelf.App.Presentation.LaunchAnimations.DockLaunchAnimationSpec.From(Preferences),
                     VisibilityAnimation = DockVisibilityAnimationSpec.From(Preferences),
-                    IdleAnimation = Preferences.DockIdleAnimation
+                    IdleAnimation = Preferences.DockIdleAnimation,
+                    HoverStyle = LiquidDockHoverStyle.From(Preferences)
                 };
                 var built = _games;
                 view.SetGames(built, artworkDirectory, _cachedArtwork);

@@ -1773,12 +1773,14 @@ internal static class Program
         var runtimePreviews = 0;
         UserSettings? animationDraft = null;
         UserSettings? idleDraft = null;
+        (UserSettings Draft, bool Play)? hoverDraft = null;
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var editor = new SettingsWindow(session, [],
             [new("fixture-monitor", new Rect(0, 0, 1920, 1080), new Rect(0, 0, 1920, 1040), true)],
             () => { runtimePreviews++; return Task.CompletedTask; },
             previewAnimation: (draft, direction) => { animationDraft = draft; return "Live preview fixture"; },
-            previewIdleAnimation: draft => { idleDraft = draft; return "Idle preview fixture"; });
+            previewIdleAnimation: draft => { idleDraft = draft; return "Idle preview fixture"; },
+            previewHoverAnimation: (draft, play) => { hoverDraft = (draft, play); return "Hover preview fixture"; });
         editor.Closed += (_, _) => closed.TrySetResult();
         try
         {
@@ -1789,7 +1791,7 @@ internal static class Program
                 && editor.FindName("DockAppearancePreviewButton") is null
                 && editor.FindName("DockLiquidHoverPreview") is null,
                 "Settings must not contain embedded illustrations or illustration replay controls.");
-            foreach (var name in new[] { "PreviewLaunchAnimation", "PreviewAppearanceAnimation", "PreviewDisappearanceAnimation" })
+            foreach (var name in new[] { "PreviewLaunchAnimation", "PreviewAppearanceAnimation", "PreviewDisappearanceAnimation", "PreviewHoverAnimationButton" })
                 Check(editor.FindName(name) is Button { ToolTip: "Preview animation" } button
                     && AutomationProperties.GetName(button).StartsWith("Preview ", StringComparison.Ordinal),
                     "Each animation selector must expose an explicit Preview animation button.");
@@ -1854,7 +1856,7 @@ internal static class Program
             var regularSelector = (ComboBox)editor.FindName("DockStyleSelector");
             regularSelector.ApplyTemplate();
             foreach (var name in new[] { "DockLaunchAnimationSelector", "DockAppearanceAnimationSelector",
-                "DockDisappearanceAnimationSelector", "DockIdleAnimationSelector" })
+                "DockDisappearanceAnimationSelector", "DockIdleAnimationSelector", "DockHoverAnimationSelector" })
             {
                 var selector = (ComboBox)editor.FindName(name);
                 selector.ApplyTemplate();
@@ -1915,6 +1917,37 @@ internal static class Program
                 && animationDraft.DockAnchorMode == DockAnchorMode.Floating
                 && session.Current == saved && runtimePreviews == 0,
                 "Animation preview must forward the unsaved draft to the live Dock without saving or applying preferences.");
+            var hover = (GameShelf.App.Controls.AnimationSelectorComboBox)editor.FindName("DockHoverAnimationSelector");
+            var hoverSpeed = (Slider)editor.FindName("DockHoverAnimationSpeedSlider");
+            var hoverIntensity = (Slider)editor.FindName("DockHoverAnimationIntensitySlider");
+            Visibility HoverOption(string name) => ((StackPanel)editor.FindName($"DockHoverAnimation{name}Options")).Visibility;
+            Check(hover.Items.OfType<ComboBoxItem>().Select(item => item.Tag as string)
+                .SequenceEqual(["LiquidSwell", "Tidal", "Ripple", "Accordion", "Jelly", "SpotlightSweep", "None"])
+                && DockHoverAnimationSettingsHelper.SelectedKind(hover, DockHoverAnimationKind.None) == DockHoverAnimationKind.LiquidSwell,
+                "Hover animation selector must list every option in order and start on Liquid Swell.");
+            foreach (var kind in Enum.GetValues<DockHoverAnimationKind>().Reverse())
+            {
+                hoverDraft = null;
+                DockHoverAnimationSettingsHelper.TrySelectByTag(hover, kind);
+                Check(hoverDraft is { Play: true } && hoverDraft.Value.Draft.DockHoverAnimation == kind
+                    && ((TextBlock)editor.FindName("DockHoverAnimationDescription")).Text == DockHoverAnimationSettingsHelper.DescriptionFor(kind)
+                    && HoverOption("Speed") == (kind == DockHoverAnimationKind.None ? Visibility.Collapsed : Visibility.Visible)
+                    && HoverOption("Intensity") == (kind is DockHoverAnimationKind.None or DockHoverAnimationKind.Accordion ? Visibility.Collapsed : Visibility.Visible),
+                    $"Selecting {kind} must play it and show only the sliders it uses.");
+            }
+            DockHoverAnimationSettingsHelper.TrySelectByTag(hover, DockHoverAnimationKind.Jelly);
+            hoverSpeed.Value = 150;
+            hoverIntensity.Value = 75;
+            Check(hoverDraft is { Play: false, Draft: { DockHoverAnimationSpeedPercent: 150, DockHoverAnimationIntensityPercent: 75 } },
+                "Hover sliders must apply to the running Dock without replaying the tour.");
+            ((Button)editor.FindName("ResetHoverAnimationOptions")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(hoverDraft is { Play: false, Draft: { DockHoverAnimation: DockHoverAnimationKind.LiquidSwell, DockHoverAnimationSpeedPercent: 100, DockHoverAnimationIntensityPercent: 100 } },
+                "Resetting hover animation must restore Liquid Swell at 100% and show it on the Dock.");
+            DockHoverAnimationSettingsHelper.TrySelectByTag(hover, DockHoverAnimationKind.Jelly);
+            hoverSpeed.Value = 150;
+            ((Button)editor.FindName("PreviewHoverAnimationButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(hoverDraft is { Play: true, Draft.DockHoverAnimation: DockHoverAnimationKind.Jelly } && session.Current == saved && runtimePreviews == 0,
+                "Hover preview must play the unsaved draft without saving it.");
             var titleFont = (GameShelf.App.Controls.AnimationSelectorComboBox)editor.FindName("TitleFontSelector");
             var fonts = titleFont.Items.OfType<GameTitleFontChoice>().ToArray();
             Check(titleFont.SelectedIndex == 0 && fonts[0].Name is null && fonts.Length > 1,
@@ -1933,6 +1966,7 @@ internal static class Program
                 && session.Current.DockAnchorMode == DockAnchorMode.Floating
                 && session.Current.DockLaunchAnimation == DockLaunchAnimationKind.Ripple
                 && session.Current.DockIdleAnimation == DockIdleAnimationKind.Liquid
+                && session.Current is { DockHoverAnimation: DockHoverAnimationKind.Jelly, DockHoverAnimationSpeedPercent: 150 }
                 && session.Current is { TitleFontFamily: "Courier New", TitleSizePercent: 150 }
                 && session.Current.DockStyle == saved.DockStyle
                 && session.Current.DockBackground == saved.DockBackground

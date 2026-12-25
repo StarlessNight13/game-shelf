@@ -28,6 +28,7 @@ internal static partial class Program
             try
             {
                 DockChecks.CheckIdleAnimationContracts();
+                DockChecks.CheckHoverAnimationContracts();
                 Console.WriteLine("PASS: Dock idle animation and playback lifecycle contracts.");
                 await CheckSettingsPreviewRuntimeAsync();
                 DockChecks.Run();

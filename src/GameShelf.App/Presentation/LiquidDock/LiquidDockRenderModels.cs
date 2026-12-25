@@ -173,6 +173,15 @@ public sealed record LiquidDockItemRenderState
     /// <summary>Normalized hover/selection amount in <c>[0, 1]</c>.</summary>
     public double HoverProgress { get; init; }
 
+    /// <summary>Position in <c>[0, 1]</c> of the hover light band crossing this cover; see <see cref="SweepOpacity"/>.</summary>
+    public double SweepProgress { get; init; } = 1.0;
+
+    /// <summary>Peak opacity of the hover light band, or 0 for none.</summary>
+    public double SweepOpacity { get; init; }
+
+    /// <summary>Darkening added to the idle veil while another cover is open.</summary>
+    public double ExtraDim { get; init; }
+
     /// <summary>Normalized title reveal amount in <c>[0, 1]</c>.</summary>
     public double TitleVisibility { get; init; }
 

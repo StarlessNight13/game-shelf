@@ -472,13 +472,16 @@ public sealed class LiquidDockRenderer : FrameworkElement
                 dc.Pop();
 
             // Idle darkening veil fades cleanly to zero on the hovered cover.
-            var veilOpacity = veilBaseOpacity * (1.0 - hover);
+            var veilOpacity = Clamp01(veilBaseOpacity * (1.0 - hover) + Clamp01(item.ExtraDim));
             if (veilOpacity > 0.001 && !palette.HighContrast)
             {
                 var veilFill = LiquidDockVisualResources.GetBleedVeilFill(veilOpacity);
                 if (veilFill is not null)
                     dc.DrawRectangle(veilFill, null, slotRect);
             }
+
+            if (item.SweepOpacity > 0.001 && item.SweepProgress is > 0.0 and < 1.0 && !palette.HighContrast && !reducedMotion)
+                DrawHoverSweep(dc, item, slotRect);
 
             // Spotlight dim overlay for neighboring slices during Spotlight launch animations.
             var dimFactor = Clamp01(effect.DimFactor);
@@ -528,6 +531,39 @@ public sealed class LiquidDockRenderer : FrameworkElement
                 new Point(dividerX, stageH));
         }
 
+    }
+
+    /// <summary>One soft, slanted band of light crossing a newly reached cover; the caller clips it to the slot.</summary>
+    private static void DrawHoverSweep(DrawingContext dc, LiquidDockItemRenderState item, Rect slotRect)
+    {
+        // End covers fill the flanks too, so the band runs over the clipped slot, not the item's own width.
+        var bandWidth = Math.Max(1.0, slotRect.Width * 0.55);
+        var travel = item.SweepProgress * item.SweepProgress * (3.0 - 2.0 * item.SweepProgress);
+        var centerX = Lerp(slotRect.Left - bandWidth, slotRect.Right + bandWidth, travel);
+        var slant = new SkewTransform(-14.0, 0.0, centerX, slotRect.Bottom);
+        slant.Freeze();
+        dc.PushOpacity(Clamp01(item.SweepOpacity));
+        dc.PushTransform(slant);
+        dc.DrawRectangle(HoverSweepBrush, null, new Rect(centerX - bandWidth * 0.5, slotRect.Top, bandWidth, slotRect.Height));
+        dc.Pop();
+        dc.Pop();
+    }
+
+    private static readonly LinearGradientBrush HoverSweepBrush = CreateHoverSweepBrush();
+
+    private static LinearGradientBrush CreateHoverSweepBrush()
+    {
+        var brush = new LinearGradientBrush(
+            [
+                new(Color.FromArgb(0, 255, 255, 255), 0.0),
+                new(Color.FromArgb(90, 255, 255, 255), 0.3),
+                new(Color.FromArgb(255, 255, 255, 255), 0.5),
+                new(Color.FromArgb(90, 255, 255, 255), 0.7),
+                new(Color.FromArgb(0, 255, 255, 255), 1.0)
+            ],
+            new Point(0, 0), new Point(1, 0));
+        brush.Freeze();
+        return brush;
     }
 
     /// <summary>

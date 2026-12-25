@@ -27,6 +27,7 @@ foreach (var edge in new[] { 0.0, 1.0 })
 var clickableEdge = LiquidDockGeometry.BuildShape(responsive, 1, 800, new LiquidDockWaveField(1));
 Require(clickableEdge.TopPoints.All(point => point.Y <= responsive.StageHeight - 50),
     "Edge-connected cover ends must retain useful clickable height.");
+CheckHoverStyles();
 Throws<ArgumentOutOfRangeException>(() => (responsive with { FloatingCornerRadius = double.NaN }).Validate(),
     "Non-finite floating corner radius must be rejected.");
 
@@ -657,6 +658,129 @@ void Require(bool condition, string message)
 {
     checks++;
     if (!condition) throw new Exception($"FAILED: {message}");
+}
+
+void CheckHoverStyles()
+{
+    var frame = TimeSpan.FromSeconds(1 / 60.0);
+    LiquidDockSimulation Create(DockHoverAnimationKind kind, LiquidDockAnchor anchor, double speed = 100, double intensity = 100) =>
+        new(16, responsive, anchor) { HoverStyle = LiquidDockHoverStyle.Create(kind, speed, intensity) };
+    static int Settle(LiquidDockSimulation sim, TimeSpan frame, Action? each = null)
+    {
+        for (var i = 0; i < 1200; i++)
+        {
+            if (!sim.Step(frame)) { each?.Invoke(); return i; }
+            each?.Invoke();
+        }
+        throw new Exception("FAILED: hover animation never settled.");
+    }
+
+    Require(LiquidDockHoverStyle.Create(DockHoverAnimationKind.LiquidSwell) == LiquidDockHoverStyle.Default
+        && LiquidDockHoverStyle.From(new UserSettings()) == LiquidDockHoverStyle.Default
+        && LiquidDockHoverStyle.Create((DockHoverAnimationKind)99) == LiquidDockHoverStyle.Default,
+        "Default settings and unknown kinds must use the reference hover motion.");
+
+    foreach (var anchor in Enum.GetValues<LiquidDockAnchor>())
+    {
+        var reference = Create(DockHoverAnimationKind.LiquidSwell, anchor);
+        reference.SetFocus(7);
+        Settle(reference, frame);
+        var widths = reference.Snapshot().Items.Select(item => item.Width).ToArray();
+        foreach (var kind in Enum.GetValues<DockHoverAnimationKind>())
+        foreach (var speed in new[] { 50.0, 100, 200 })
+        foreach (var intensity in new[] { 50.0, 100, 150 })
+        {
+            var name = $"{kind} {anchor} speed {speed} intensity {intensity}";
+            var sim = Create(kind, anchor, speed, intensity);
+            var lowest = double.MaxValue;
+            // Sweep over covers quickly, then rest, as a pointer does.
+            for (var i = 0; i < 90; i++)
+            {
+                sim.UpdatePointer(300 + i * 9, responsive.StageHeight - 60);
+                sim.Step(frame);
+                lowest = Math.Min(lowest, sim.Snapshot().Shape.TopPoints.Min(point => point.Y));
+            }
+            sim.SetFocus(7);
+            Settle(sim, frame, () =>
+            {
+                var snap = sim.Snapshot();
+                Require(snap.Shape.TopPoints.All(IsFinitePoint) && snap.Items.All(item => double.IsFinite(item.Width)
+                    && item.SweepProgress is >= 0 and <= 1), $"{name} must stay finite.");
+                lowest = Math.Min(lowest, snap.Shape.TopPoints.Min(point => point.Y));
+            });
+            Require(lowest > 20, $"{name} must stay clear of the stage top (y={lowest:F1}).");
+            var settled = sim.Snapshot();
+            Require(settled.Items.Zip(widths).All(pair => Math.Abs(pair.First.Width - pair.Second) < 0.05),
+                $"{name} must end with the same cover widths as today.");
+            Require(settled.Items.All(item => item.SweepProgress == 1 && item.SweepOpacity == 0), $"{name} must finish its light band.");
+            var crest = settled.Shape.TopPoints.Min(point => point.Y);
+            Require(settled.Shape.BottomPoints.Max(point => point.Y) < responsive.StageHeight - (anchor == LiquidDockAnchor.Floating ? 1 : -0.001),
+                $"{name} must not cut the lower crest off.");
+            sim.ClearFocus();
+            Settle(sim, frame);
+            var rest = sim.Snapshot();
+            Require(rest.Items.All(item => item.Hover == 0 && item.ExtraDim == 0)
+                && rest.Items.Select(item => item.Width).Distinct().Count(width => Math.Abs(width - 100) > 0.05) == 0,
+                $"{name} must return to rest.");
+            var flat = kind is DockHoverAnimationKind.Accordion or DockHoverAnimationKind.None;
+            Require(flat == Math.Abs(crest - rest.Shape.TopPoints.Min(point => point.Y)) < 0.01,
+                $"{name} must {(flat ? "keep the surface flat" : "raise the surface")}.");
+        }
+
+        double Overshoot(DockHoverAnimationKind kind, double intensity = 100)
+        {
+            var sim = Create(kind, anchor, intensity: intensity);
+            var widest = 0.0;
+            sim.SetFocus(7);
+            Settle(sim, frame, () => widest = Math.Max(widest, sim.Snapshot().Items[7].Width));
+            return widest - widths[7];
+        }
+        Require(Overshoot(DockHoverAnimationKind.Accordion) < 0.01, "Accordion must not pass its final width.");
+        Require(Overshoot(DockHoverAnimationKind.Jelly) > 15
+            && Overshoot(DockHoverAnimationKind.Jelly, 150) > Overshoot(DockHoverAnimationKind.Jelly, 50),
+            "Jelly must visibly wobble, more so at higher intensity.");
+
+        var instant = Create(DockHoverAnimationKind.None, anchor);
+        instant.SetFocus(7);
+        instant.Step(frame);
+        Require(Math.Abs(instant.Snapshot().Items[7].Width - widths[7]) < 1e-6 && instant.Snapshot().Items[7].Hover == 1,
+            "None must open the cover on the first frame.");
+
+        int Frames(double speed) { var sim = Create(DockHoverAnimationKind.LiquidSwell, anchor, speed); sim.SetFocus(7); return Settle(sim, frame); }
+        Require(Frames(200) < Frames(100) && Frames(100) < Frames(50), "Speed must shorten and lengthen the motion.");
+
+        // A ripple reaches covers about 300 DIPs from the one it started on, then disappears.
+        var ripple = Create(DockHoverAnimationKind.Ripple, anchor);
+        var before = ripple.Snapshot().Shape.TopPoints[60].Y;
+        var farthest = 0.0;
+        ripple.SetFocus(4);
+        Settle(ripple, frame, () => farthest = Math.Max(farthest, Math.Abs(ripple.Snapshot().Shape.TopPoints[60].Y - before)));
+        Require(farthest > 1, $"Ripple must travel along the Dock ({farthest:F2}).");
+
+        var sweep = Create(DockHoverAnimationKind.SpotlightSweep, anchor);
+        sweep.SetFocus(3);
+        for (var i = 0; i < 12; i++) sweep.Step(frame);
+        var crossing = sweep.Snapshot();
+        Require(crossing.Items[3] is { SweepProgress: > 0 and < 1, SweepOpacity: > 0 } && crossing.Items[9].ExtraDim > 0,
+            "Spotlight Sweep must light the open cover and dim the others.");
+        sweep.SetFocus(4);
+        sweep.Step(frame);
+        Require(sweep.Snapshot().Items[3].SweepProgress > crossing.Items[3].SweepProgress && sweep.Snapshot().Items[4].SweepProgress < 0.1,
+            "Moving on must let the old band continue while a new one starts.");
+        sweep.Suspend();
+        Require(sweep.IsSettled && sweep.Snapshot().Items.All(item => item.SweepProgress == 1), "Suspending must end the light band.");
+
+        // Launch surges keep their own timing and shape whatever the hover style.
+        double[] Surge(DockHoverAnimationKind kind, double speed)
+        {
+            var sim = Create(kind, anchor, speed);
+            sim.InjectLaunchImpulse(5, 1);
+            for (var i = 0; i < 15; i++) sim.Step(frame);
+            return sim.Wave.CopyHeights();
+        }
+        Require(Surge(DockHoverAnimationKind.LiquidSwell, 100).SequenceEqual(Surge(DockHoverAnimationKind.Jelly, 100)),
+            "A launch surge must not change with the hover style.");
+    }
 }
 
 static void Throws<T>(Action action, string message) where T : Exception

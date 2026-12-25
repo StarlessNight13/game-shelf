@@ -1193,6 +1193,90 @@ internal static class DockChecks
         Require(dock.Cursor is null, "Empty space above the covers must keep the normal cursor.");
     }
 
+    internal static void CheckHoverAnimationContracts()
+    {
+        var games = Enumerable.Range(0, 8).Select(i => new GameEntry($"hover-{i}", $"Hover {i}", "Fixture", "#384F63")).ToArray();
+        var dock = new DockView { AvailableWidth = 900, IsHitTestVisible = false };
+        using var source = new HwndSource(new HwndSourceParameters("Game Shelf smoke hover animation")
+        {
+            WindowStyle = unchecked((int)0x80000000), // WS_POPUP without WS_VISIBLE.
+            ExtendedWindowStyle = 0x08000000, // WS_EX_NOACTIVATE.
+            Width = 0, Height = 0, PositionX = -32000, PositionY = -32000
+        });
+        source.RootVisual = dock;
+        SetDockField(dock, "_loaded", true);
+        dock.ApplyLaunchReducedMotion(false);
+        dock.SetGames(games);
+        LayoutDock(dock);
+        dock.SettleLiquidForTesting();
+        Require(dock.HoverStyle == LiquidDockHoverStyle.Default && dock.LiquidSimulation.HoverStyle == dock.HoverStyle,
+            "The Dock must start with the reference hover motion.");
+
+        // The light band and extra dimming reach the renderer, and the band is actually drawn.
+        dock.HoverStyle = LiquidDockHoverStyle.Create(DockHoverAnimationKind.SpotlightSweep);
+        dock.LiquidSimulation.SetFocus(3);
+        for (var i = 0; i < 21; i++) dock.LiquidSimulation.Step(TimeSpan.FromSeconds(1 / 60.0));
+        InvokeDock(dock, "ApplyLiquidSnapshot");
+        var lit = FindRenderItem(dock, "hover-3")!;
+        Require(lit is { SweepOpacity: > 0, SweepProgress: > 0 and < 1 } && FindRenderItem(dock, "hover-6")!.ExtraDim > 0,
+            "Spotlight Sweep must reach the rendered items.");
+        var renderer = (LiquidDockRenderer)dock.FindName("LiquidRenderer")!;
+        var withBand = CaptureDockPixels(dock);
+        renderer.Update(dock.CurrentRenderSnapshot! with
+        { Items = dock.CurrentRenderSnapshot.Items.Select(item => item with { SweepOpacity = 0 }).ToArray() });
+        Require(!withBand.SequenceEqual(CaptureDockPixels(dock)), "The hover light band must be visible.");
+
+        // A rebuilt simulation (resize, scroll, library change) keeps the chosen style.
+        dock.AvailableWidth = 1000;
+        Require(dock.LiquidSimulation.HoverStyle.Kind == DockHoverAnimationKind.SpotlightSweep, "Resizing the Dock lost its hover style.");
+        dock.HoverStyle = LiquidDockHoverStyle.Default;
+        dock.SettleLiquidForTesting();
+
+        var draft = new UserSettings { DockHoverAnimation = DockHoverAnimationKind.Jelly, DockHoverAnimationSpeedPercent = 200 };
+        Require(dock.PreviewHoverAnimation(draft, play: false).Contains("Jelly") && dock.HoverStyle.Kind == DockHoverAnimationKind.Jelly
+            && dock.LiquidSimulation.PrimaryIndex == -1 && !dock.IsAnimationPreviewPlaying,
+            "Applying a draft without playing must not open a cover.");
+        dock.CancelAnimationPreview();
+        Require(dock.HoverStyle == LiquidDockHoverStyle.Default, "Cancelling must restore the saved hover animation.");
+
+        dock.PreviewHoverAnimation(draft, play: true);
+        Require(dock.IsAnimationPreviewPlaying && dock.LiquidSimulation.PrimaryIndex >= 0, "Preview must open a cover by itself.");
+        var opened = new HashSet<int>();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (dock.IsAnimationPreviewPlaying && clock.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            opened.Add(dock.LiquidSimulation.PrimaryIndex);
+            var frame = new DispatcherFrame();
+            var tick = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(20) };
+            tick.Tick += (_, _) => { tick.Stop(); frame.Continue = false; };
+            tick.Start();
+            Dispatcher.PushFrame(frame);
+        }
+        Require(!dock.IsAnimationPreviewPlaying && opened.Count == 4 && dock.LiquidSimulation.PrimaryIndex == -1,
+            $"Preview must open four covers in turn and close the last (opened {opened.Count}).");
+        dock.CancelAnimationPreview();
+        Require(dock.HoverStyle == LiquidDockHoverStyle.Default, "Cancelling after a preview must restore the saved hover animation.");
+
+        dock.PreviewHoverAnimation(draft, play: true);
+        dock.CancelAnimationPreview();
+        Require(!dock.IsAnimationPreviewPlaying && dock.LiquidSimulation.PrimaryIndex == -1 && dock.HoverStyle == LiquidDockHoverStyle.Default,
+            "Cancelling mid-preview must close the cover and restore the saved hover animation.");
+
+        // Reduced motion shows the final pose at once for every style.
+        foreach (var kind in Enum.GetValues<DockHoverAnimationKind>())
+        {
+            dock.HoverStyle = LiquidDockHoverStyle.Create(kind);
+            dock.SetLiquidReducedMotionForTesting(true);
+            dock.LiquidSimulation.SetFocus(2);
+            InvokeDock(dock, "RetargetLiquidMotion", false);
+            Require(FindRenderItem(dock, "hover-2") is { HoverProgress: 1, SweepOpacity: 0 } && !dock.IsFrameLoopActive,
+                $"{kind} must open instantly with reduced motion.");
+            dock.LiquidSimulation.ClearFocus();
+            dock.SetLiquidReducedMotionForTesting(false);
+            dock.SettleLiquidForTesting();
+        }
+    }
+
     internal static void CheckIdleAnimationContracts()
     {
         var games = Enumerable.Range(0, 6)

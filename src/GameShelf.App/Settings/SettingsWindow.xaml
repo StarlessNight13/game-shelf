@@ -321,6 +321,42 @@
               </StackPanel>
             </Border>
             <DockPanel Margin="0,24,0,8">
+              <Button x:Name="ResetHoverAnimationOptions" DockPanel.Dock="Right" Style="{StaticResource SectionReset}" Tag="HoverAnimation" Click="ResetOptions_Click" ToolTip="Reset hover animation to defaults" AutomationProperties.Name="Reset hover animation to defaults"/>
+              <TextBlock Text="Hover animation" Style="{StaticResource SectionHeading}" Margin="0" VerticalAlignment="Center"/>
+            </DockPanel>
+            <Border Style="{StaticResource SettingsGroup}">
+              <StackPanel>
+                <settings:SettingsRow Header="When you point at a cover" Padding="16,10,16,4">
+                  <StackPanel Orientation="Horizontal">
+                    <Button x:Name="PreviewHoverAnimationButton" Style="{StaticResource PreviewAnimationButton}" Click="PreviewHoverAnimation_Click" AutomationProperties.Name="Preview hover animation"/>
+                    <controls:AnimationSelectorComboBox x:Name="DockHoverAnimationSelector" Width="212" MinHeight="32" ItemContainerStyle="{StaticResource AnimationSelectorItemStyle}" AutomationProperties.Name="Hover animation" SelectionChanged="DockHoverAnimation_Changed" OptionCommitted="DockHoverAnimation_Committed"/>
+                  </StackPanel>
+                </settings:SettingsRow>
+                <TextBlock x:Name="DockHoverAnimationDescription" Style="{StaticResource RowNote}" AutomationProperties.Name="Hover animation description"/>
+                <TextBlock x:Name="DockHoverAnimationReducedMotionNote" Style="{StaticResource RowNote}" Text="Covers open instantly because Windows reduced motion is on." Visibility="Collapsed" AutomationProperties.Name="Hover animation reduced motion note"/>
+                <StackPanel x:Name="DockHoverAnimationSpeedOptions">
+                  <Border Style="{StaticResource GroupDivider}"/>
+                  <settings:SettingsRow Header="Speed">
+                    <StackPanel Orientation="Horizontal">
+                      <Button x:Name="ResetDockHoverAnimationSpeedSlider" Style="{StaticResource SliderReset}" Tag="{Binding ElementName=DockHoverAnimationSpeedSlider}" Click="ResetSlider_Click" AutomationProperties.Name="Reset hover animation speed"/>
+                      <Slider x:Name="DockHoverAnimationSpeedSlider" Style="{StaticResource RowSlider}" Minimum="50" Maximum="200" TickFrequency="5" IsSnapToTickEnabled="True" Value="100" AutomationProperties.Name="Hover animation speed" ValueChanged="DockHoverAnimation_ValueChanged"/>
+                      <TextBlock Style="{StaticResource SliderValue}" Text="{Binding ElementName=DockHoverAnimationSpeedSlider, Path=Value, StringFormat={}{0:0}%}"/>
+                    </StackPanel>
+                  </settings:SettingsRow>
+                </StackPanel>
+                <StackPanel x:Name="DockHoverAnimationIntensityOptions">
+                  <Border Style="{StaticResource GroupDivider}"/>
+                  <settings:SettingsRow Header="Intensity" Description="Effect strength. Cover widths stay the same.">
+                    <StackPanel Orientation="Horizontal">
+                      <Button x:Name="ResetDockHoverAnimationIntensitySlider" Style="{StaticResource SliderReset}" Tag="{Binding ElementName=DockHoverAnimationIntensitySlider}" Click="ResetSlider_Click" AutomationProperties.Name="Reset hover animation intensity"/>
+                      <Slider x:Name="DockHoverAnimationIntensitySlider" Style="{StaticResource RowSlider}" Minimum="50" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" Value="100" AutomationProperties.Name="Hover animation intensity" ValueChanged="DockHoverAnimation_ValueChanged"/>
+                      <TextBlock Style="{StaticResource SliderValue}" Text="{Binding ElementName=DockHoverAnimationIntensitySlider, Path=Value, StringFormat={}{0:0}%}"/>
+                    </StackPanel>
+                  </settings:SettingsRow>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+            <DockPanel Margin="0,24,0,8">
               <Button x:Name="ResetLaunchAnimationOptions" DockPanel.Dock="Right" Style="{StaticResource SectionReset}" Tag="LaunchAnimation" Click="ResetOptions_Click" ToolTip="Reset launch animation to defaults" AutomationProperties.Name="Reset launch animation to defaults"/>
               <TextBlock Text="Launch animation" Style="{StaticResource SectionHeading}" Margin="0" VerticalAlignment="Center"/>
             </DockPanel>

@@ -13,6 +13,7 @@
     <Compile Include="../../src/GameShelf.App/Presentation/LiquidDock/LiquidDockPhysics.cs" Link="LiquidDockPhysics.cs" />
     <Compile Include="../../src/GameShelf.App/Presentation/LiquidDock/LiquidDockGeometry.cs" Link="LiquidDockGeometry.cs" />
     <Compile Include="../../src/GameShelf.App/Presentation/LiquidDock/LiquidDockLayout.cs" Link="LiquidDockLayout.cs" />
+    <Compile Include="../../src/GameShelf.App/Presentation/LiquidDock/LiquidDockHoverStyle.cs" Link="LiquidDockHoverStyle.cs" />
     <Compile Include="../../src/GameShelf.App/Presentation/LiquidDock/LiquidDockIdleWave.cs" Link="LiquidDockIdleWave.cs" />
     <Compile Include="../../src/GameShelf.App/Presentation/LiquidDock/LiquidDockIdleRipple.cs" Link="LiquidDockIdleRipple.cs" />
     <Compile Include="../../src/GameShelf.App/Presentation/LiquidDock/LiquidDockIdleTide.cs" Link="LiquidDockIdleTide.cs" />

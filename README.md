@@ -17,7 +17,7 @@ The Shelf preserves the physical DVD-case layout: narrow, packed spines at rest 
 
 ### Dock (opt-in)
 
-Choose **Settings → Appearance → Dock** to switch layouts. The current Dock is the **Surface-Tension Liquid Dock**, with Liquid Bleed covers and **Edge-Connected** or **Floating** placement. It supports hover motion, keyboard navigation, scrolling, shared game actions, and launch and visibility animations. **Smart Auto-Hide** is optional and applies only to the desktop-hosted Dock. Shelf remains the default.
+Choose **Settings → Appearance → Dock** to switch layouts. The current Dock is the **Surface-Tension Liquid Dock**, with Liquid Bleed covers and **Edge-Connected** or **Floating** placement. It supports seven hover animations (**Settings → Dock options → Hover animation**), keyboard navigation, scrolling, shared game actions, and launch and visibility animations. **Smart Auto-Hide** is optional and applies only to the desktop-hosted Dock. Shelf remains the default.
 
 Dock running-game indicators have identity limits: some Steam/Epic protocol launches, already-running Store games, and protected or unreadable processes are not detected. See the [Dock record](docs/layout-modes/dock.md) and [acceptance checklist](docs/releases/MANUAL_REGRESSION.md) for details.
 

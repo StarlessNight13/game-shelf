@@ -9,7 +9,7 @@ namespace GameShelf.App.Views;
 
 public sealed partial class DockView
 {
-    private (DockLaunchAnimationSpec Launch, DockVisibilityAnimationSpec Visibility, DockIdleAnimationKind Idle)? _settingsDraftBaseline;
+    private (DockLaunchAnimationSpec Launch, DockVisibilityAnimationSpec Visibility, DockIdleAnimationKind Idle, Presentation.LiquidDock.LiquidDockHoverStyle Hover)? _settingsDraftBaseline;
     private Action? _activePlaybackCleanup;
 
     /// <summary>True while a Settings preview is playing; it always ends with the Dock visible.</summary>
@@ -38,6 +38,7 @@ public sealed partial class DockView
             LaunchAnimation = baseline.Launch;
             VisibilityAnimation = baseline.Visibility;
             IdleAnimation = baseline.Idle;
+            HoverStyle = baseline.Hover;
             RaiseIdleAnimationApplied();
         }
     }
@@ -51,7 +52,7 @@ public sealed partial class DockView
 
     private void CapturePreviewBaselineIfNeeded()
     {
-        _settingsDraftBaseline ??= (LaunchAnimation, VisibilityAnimation, IdleAnimation);
+        _settingsDraftBaseline ??= (LaunchAnimation, VisibilityAnimation, IdleAnimation, HoverStyle);
     }
 
     internal string PreviewIdleAnimation(UserSettings draft)

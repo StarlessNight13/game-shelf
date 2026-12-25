@@ -32,6 +32,12 @@ public sealed record UserSettings
     public const double MaximumDockShadowOpacity = 1;
     public const double DefaultDockShadowOpacity = 0.5;
     public const double MaximumDockBottomOffset = 200;
+    public const double MinimumDockHoverAnimationSpeedPercent = 50;
+    public const double MaximumDockHoverAnimationSpeedPercent = 200;
+    public const double DefaultDockHoverAnimationSpeedPercent = 100;
+    public const double MinimumDockHoverAnimationIntensityPercent = 50;
+    public const double MaximumDockHoverAnimationIntensityPercent = 150;
+    public const double DefaultDockHoverAnimationIntensityPercent = 100;
     public const double MinimumDockLaunchAnimationSpeed = 0.5;
     public const double MaximumDockLaunchAnimationSpeed = 2.0;
     public const double DefaultDockLaunchAnimationSpeed = 1.0;
@@ -161,6 +167,12 @@ public sealed record UserSettings
     public bool DockRespectReducedMotion { get; init; } = true;
     /// <summary>Desktop-hosted Dock hides while another window overlaps it and returns when the space is clear; default off.</summary>
     public bool DockSmartAutoHide { get; init; } = DefaultDockSmartAutoHide;
+    /// <summary>How the Dock reacts when a cover is hovered or focused.</summary>
+    public DockHoverAnimationKind DockHoverAnimation { get; init; } = DockHoverAnimationKind.LiquidSwell;
+    /// <summary>Hover animation speed as percent (100 = normal).</summary>
+    public double DockHoverAnimationSpeedPercent { get; init; } = DefaultDockHoverAnimationSpeedPercent;
+    /// <summary>Hover animation effect strength as percent (100 = normal); cover widths do not depend on it.</summary>
+    public double DockHoverAnimationIntensityPercent { get; init; } = DefaultDockHoverAnimationIntensityPercent;
     /// <summary>Dock idle animation while visible and not actively transitioning.</summary>
     public DockIdleAnimationKind DockIdleAnimation { get; init; } = DockIdleAnimationKind.None;
     /// <summary>Shared Shelf/Dock Dynamic Ambient Lighting around the active cover; appearance only, default off.</summary>
@@ -242,6 +254,9 @@ public sealed record UserSettings
             || !Enum.IsDefined(DockAppearanceAnimation)
             || (DockDisappearanceAnimation is { } disappearance && !Enum.IsDefined(disappearance))
             || !Enum.IsDefined(DockIdleAnimation)
+            || !Enum.IsDefined(DockHoverAnimation)
+            || !double.IsFinite(DockHoverAnimationSpeedPercent) || DockHoverAnimationSpeedPercent is < MinimumDockHoverAnimationSpeedPercent or > MaximumDockHoverAnimationSpeedPercent
+            || !double.IsFinite(DockHoverAnimationIntensityPercent) || DockHoverAnimationIntensityPercent is < MinimumDockHoverAnimationIntensityPercent or > MaximumDockHoverAnimationIntensityPercent
             || !double.IsFinite(DockVisibilityAnimationSpeedPercent) || DockVisibilityAnimationSpeedPercent is < MinimumDockVisibilityAnimationSpeedPercent or > MaximumDockVisibilityAnimationSpeedPercent
             || !double.IsFinite(DockVisibilityAnimationIntensityPercent) || DockVisibilityAnimationIntensityPercent is < MinimumDockVisibilityAnimationIntensityPercent or > MaximumDockVisibilityAnimationIntensityPercent
             || !double.IsFinite(SoundEffectsVolumePercent) || SoundEffectsVolumePercent is < 0 or > 100

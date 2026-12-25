@@ -175,6 +175,13 @@ Require((int)DockIdleAnimationKind.None == 0 && (int)DockIdleAnimationKind.Liqui
     && (int)DockIdleAnimationKind.SurfaceSheen == 2 && (int)DockIdleAnimationKind.Ripples == 3
     && (int)DockIdleAnimationKind.BreathingTide == 4 && Enum.GetValues<DockIdleAnimationKind>().Length == 5,
     "Dock idle animation persistence values changed.");
+Require((int)DockHoverAnimationKind.LiquidSwell == 0 && (int)DockHoverAnimationKind.Tidal == 1
+    && (int)DockHoverAnimationKind.Ripple == 2 && (int)DockHoverAnimationKind.Accordion == 3
+    && (int)DockHoverAnimationKind.Jelly == 4 && (int)DockHoverAnimationKind.SpotlightSweep == 5
+    && (int)DockHoverAnimationKind.None == 6 && Enum.GetValues<DockHoverAnimationKind>().Length == 7,
+    "Dock hover animation persistence values changed.");
+Require(defaults is { DockHoverAnimation: DockHoverAnimationKind.LiquidSwell, DockHoverAnimationSpeedPercent: 100, DockHoverAnimationIntensityPercent: 100 },
+    "Dock hover animation must default to today's Liquid Swell at 100%.");
 Require((int)DockBackgroundKind.Transparent == 0 && (int)DockBackgroundKind.Solid == 1
     && (int)DockBackgroundKind.Mica == 2 && (int)DockBackgroundKind.MicaAlt == 3
     && (int)DockBackgroundKind.Acrylic == 4 && (int)DockBackgroundKind.AcrylicThin == 5
@@ -306,6 +313,14 @@ try
         Require(savedIdle.CanSave && savedIdle.Settings.DockIdleAnimation == kind,
             $"Dock idle animation {kind} must round-trip.");
     }
+    foreach (var kind in Enum.GetValues<DockHoverAnimationKind>())
+    {
+        await visStore.SaveAsync(visSaved with { DockHoverAnimation = kind, DockHoverAnimationSpeedPercent = 175, DockHoverAnimationIntensityPercent = 60 });
+        var savedHover = await visStore.LoadAsync();
+        Require(savedHover.CanSave && savedHover.Settings.DockHoverAnimation == kind
+            && savedHover.Settings is { DockHoverAnimationSpeedPercent: 175, DockHoverAnimationIntensityPercent: 60 },
+            $"Dock hover animation {kind} must round-trip.");
+    }
     var reverseSaved = visSaved with { DockDisappearanceAnimation = null };
     await visStore.SaveAsync(reverseSaved);
     var reverseLoaded = (await visStore.LoadAsync()).Settings;
@@ -355,6 +370,14 @@ try
         visSaved with { TitleSizePercent = double.NaN },
         visSaved with { TitleFontFamily = "file:///C:/fonts/#Other" },
         visSaved with { TitleFontFamily = new string('a', 129) },
+        visSaved with { DockHoverAnimation = (DockHoverAnimationKind)(-1) },
+        visSaved with { DockHoverAnimation = (DockHoverAnimationKind)7 },
+        visSaved with { DockHoverAnimationSpeedPercent = 49 },
+        visSaved with { DockHoverAnimationSpeedPercent = 201 },
+        visSaved with { DockHoverAnimationSpeedPercent = double.NaN },
+        visSaved with { DockHoverAnimationIntensityPercent = 49 },
+        visSaved with { DockHoverAnimationIntensityPercent = 151 },
+        visSaved with { DockHoverAnimationIntensityPercent = double.NaN },
         visSaved with { DockIdleAnimation = (DockIdleAnimationKind)(-1) },
         visSaved with { DockIdleAnimation = (DockIdleAnimationKind)5 },
         visSaved with { DockIdleAnimation = (DockIdleAnimationKind)99 },
@@ -435,6 +458,7 @@ try
         && legacy.DockVisibilityAnimationSpeedPercent == 100
         && legacy.DockVisibilityAnimationIntensityPercent == 100
         && legacy.DockRespectReducedMotion
+        && legacy.DockHoverAnimation == DockHoverAnimationKind.LiquidSwell
         && legacy.DockIdleAnimation == DockIdleAnimationKind.None && !legacy.DockSmartAutoHide
         && legacy is { SoundEffectsEnabled: false, SoundEffectsVolumePercent: 50, HoverSoundEnabled: true },
         "Legacy settings without visibility/idle animation fields must receive defaults.");

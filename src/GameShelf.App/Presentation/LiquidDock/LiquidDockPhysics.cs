@@ -54,6 +54,7 @@ public sealed class LiquidDockWaveField
     private readonly double[] _height = new double[LiquidDockPhysics.WaveNodeCount];
     private readonly double[] _velocity = new double[LiquidDockPhysics.WaveNodeCount];
     private readonly double[] _nextHeight = new double[LiquidDockPhysics.WaveNodeCount];
+    private double[]? _overlay;
     private readonly double[] _targetHeight = new double[LiquidDockPhysics.WaveNodeCount];
 
     private bool _settled = true;
@@ -86,7 +87,7 @@ public sealed class LiquidDockWaveField
     {
         if ((uint)index >= (uint)_height.Length)
             throw new ArgumentOutOfRangeException(nameof(index), index, "Wave node index is out of range.");
-        return _height[index];
+        return _height[index] + (_overlay?[index] ?? 0);
     }
 
     public double GetVelocity(int index)
@@ -110,7 +111,19 @@ public sealed class LiquidDockWaveField
         var low = (int)Math.Floor(position);
         var high = Math.Min(_height.Length - 1, low + 1);
         var fraction = position - low;
-        return _height[low] * (1 - fraction) + _height[high] * fraction;
+        var height = _height[low] * (1 - fraction) + _height[high] * fraction;
+        return _overlay is null ? height : height + _overlay[low] * (1 - fraction) + _overlay[high] * fraction;
+    }
+
+    /// <summary>
+    /// Per-node heights shown on top of the simulated field without feeding back into it; null removes them.
+    /// The array is borrowed and may be refilled between frames.
+    /// </summary>
+    internal void SetOverlay(double[]? overlay)
+    {
+        if (overlay is not null && overlay.Length != _height.Length)
+            throw new ArgumentException("A wave overlay needs one height per node.", nameof(overlay));
+        _overlay = overlay;
     }
 
     /// <summary>Reference sampleWaveH across the active bounds; uses a scaled minimum 1-DIP span.</summary>
@@ -215,7 +228,9 @@ public sealed class LiquidDockWaveField
         bool active,
         double focusX,
         double peakHeight,
-        double sigma)
+        double sigma,
+        double attractScale = 1,
+        double dampingScale = 1)
     {
         if (!double.IsFinite(elapsedSeconds) || elapsedSeconds < 0)
             throw new ArgumentOutOfRangeException(nameof(elapsedSeconds), elapsedSeconds, "Wave elapsed seconds must be finite and non-negative.");
@@ -231,6 +246,9 @@ public sealed class LiquidDockWaveField
             leftX == _lastLeft && rightX == _lastRight && focusX == _lastFocus &&
             peakHeight == _lastPeak && sigma == _lastSigma)
             return false;
+
+        var attractK = LiquidDockPhysics.AttractK * attractScale;
+        var dampingK = LiquidDockPhysics.DampingK * dampingScale;
 
         _settled = false;
         _hasParameters = true;
@@ -267,9 +285,9 @@ public sealed class LiquidDockWaveField
                 var leftHeight = i > 0 ? _height[i - 1] : _height[i];
                 var rightHeight = i < _height.Length - 1 ? _height[i + 1] : _height[i];
                 var laplacian = leftHeight + rightHeight - 2 * _height[i];
-                var acceleration = (targetHeight - _height[i]) * LiquidDockPhysics.AttractK
+                var acceleration = (targetHeight - _height[i]) * attractK
                     + laplacian * LiquidDockPhysics.TensionK
-                    - _velocity[i] * LiquidDockPhysics.DampingK;
+                    - _velocity[i] * dampingK;
                 _velocity[i] += acceleration * subDt;
                 _nextHeight[i] = _height[i] + _velocity[i] * subDt;
             }
@@ -321,9 +339,9 @@ public sealed class LiquidDockWaveField
                 var leftHeight = i > 0 ? _height[i - 1] : _height[i];
                 var rightHeight = i < _height.Length - 1 ? _height[i + 1] : _height[i];
                 var laplacian = leftHeight + rightHeight - 2 * _height[i];
-                var acceleration = (targetHeight - _height[i]) * LiquidDockPhysics.AttractK
+                var acceleration = (targetHeight - _height[i]) * attractK
                     + laplacian * LiquidDockPhysics.TensionK
-                    - _velocity[i] * LiquidDockPhysics.DampingK;
+                    - _velocity[i] * dampingK;
                 if (!double.IsFinite(acceleration))
                 {
                     Reset();

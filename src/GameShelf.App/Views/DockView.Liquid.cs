@@ -463,7 +463,7 @@ public sealed partial class DockView
             var newShiftX = (_windowStart + _windowCount * 0.5) * columnWidth + flankWidth - _scrollOffset - metrics.StageWidth * 0.5;
             var snapRebase = !libraryReset && !metricsChanged && !resetSimulation && windowChanged;
 
-            _simulation = new LiquidDockSimulation(_windowCount, metrics, _anchorStyle);
+            _simulation = new LiquidDockSimulation(_windowCount, metrics, _anchorStyle) { HoverStyle = _hoverStyle };
             if (canMapPointer && double.IsFinite(previousShiftX) && double.IsFinite(newShiftX)
                 && double.IsFinite(previousPointerX) && double.IsFinite(previousPointerY))
             {

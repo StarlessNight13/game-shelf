@@ -1395,3 +1395,16 @@ Pending an authorized Windows desktop session:
 - [ ] Sleep and resume during a session; quit and reopen Game Shelf during one; end the process of Game Shelf during one.
 - [ ] Turn tracking off and on during a game, and clear history during a game.
 - [ ] Open the history window from Shelf and Dock in desktop and preview mode, and from Settings; check keyboard use and capture it and the settings group.
+
+## Dock hover animations (2026-12-25)
+
+**Settings → Dock options → Hover animation** offers Liquid Swell (default), Tidal, Ripple, Accordion, Jelly, Spotlight Sweep and None, with Speed and Intensity. Behaviour is in [Dock details](../layout-modes/dock.md#preferences-and-settings). The Shelf is unchanged.
+
+A Release build (0 warnings) plus `GameShelf.Core.SmokeTests`, `GameShelf.LiquidDock.SmokeTests`, `GameShelf.Settings.SmokeTests --background`, `GameShelf.App.SmokeTests --background` and `GameShelf.App.SmokeTests --background --dock-only` passed. A one-off numeric comparison against the previous commit gave bit-identical default motion in both anchors. Offscreen frames of every style with placeholder covers were inspected; they are not desktop acceptance. Hosting was not run: no hosting code changed.
+
+Pending an authorized Windows desktop session:
+
+- [ ] Before/after desktop captures of each style with real covers and heroes, in Edge-Connected and Floating, at rest, hovered and at both end covers; record differences.
+- [ ] Sweep the pointer quickly and slowly, reverse, leave, and use the keyboard: no jumps, flicker or clipped crests, including at 150% intensity and 50%/200% speed.
+- [ ] Choose options, move sliders, Preview, Save and Cancel with the desktop-hosted Dock; use the pointer during a preview and confirm it takes over.
+- [ ] Hover while a game launches, with a scrolling library, idle animations and ambient lighting on, and in High Contrast and with Windows animations off.

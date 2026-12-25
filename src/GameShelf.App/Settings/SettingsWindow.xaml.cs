@@ -17,6 +17,7 @@ using System.Windows.Media;
 using GameShelf.App.Presentation;
 using GameShelf.App.Presentation.DockVisibilityAnimations;
 using GameShelf.App.Presentation.LaunchAnimations;
+using GameShelf.App.Presentation.LiquidDock;
 
 namespace GameShelf.App.Settings;
 
@@ -28,6 +29,7 @@ public partial class SettingsWindow : Window
     private readonly Action? _previewEnded;
     private readonly Func<UserSettings, DockVisibilityDirection?, string>? _previewAnimation;
     private readonly Func<UserSettings, string>? _previewIdleAnimation;
+    private readonly Func<UserSettings, bool, string>? _previewHoverAnimation;
     private readonly Action? _cancelAnimationPreview;
     private readonly Func<UserSettings, Task>? _rollbackApplied;
     private readonly IReadOnlyList<GameEntry> _games;
@@ -54,7 +56,7 @@ public partial class SettingsWindow : Window
         Action? previewEnded = null, bool previewStarted = false, string? styleDataDirectory = null,
         Func<UserSettings, Task>? rollbackApplied = null,
         Func<UserSettings, DockVisibilityDirection?, string>? previewAnimation = null, Action? cancelAnimationPreview = null,
-        Func<UserSettings, string>? previewIdleAnimation = null,
+        Func<UserSettings, string>? previewIdleAnimation = null, Func<UserSettings, bool, string>? previewHoverAnimation = null,
         LibraryController? library = null, Action<string, double>? previewSound = null,
         PlaytimeService? playtime = null)
     {
@@ -62,6 +64,7 @@ public partial class SettingsWindow : Window
         WindowTitleBarChrome.Attach(this);
         _previewAnimation = previewAnimation;
         _previewIdleAnimation = previewIdleAnimation;
+        _previewHoverAnimation = previewHoverAnimation;
         _cancelAnimationPreview = cancelAnimationPreview;
         _session = session; _applied = applied; _previewEnded = previewEnded; _rollbackApplied = rollbackApplied; _games = games; _monitors = monitors;
         var styleRoot = styleDataDirectory ?? (Application.Current as App)?.DataDirectory;
@@ -69,6 +72,7 @@ public partial class SettingsWindow : Window
         PopulateDockLaunchAnimationSelector();
         PopulateDockVisibilityAnimationSelectors();
         PopulateDockIdleAnimationSelector();
+        DockHoverAnimationSettingsHelper.PopulateSelector(DockHoverAnimationSelector);
         _ready = true;
         LibraryView.Attach(library, editArtwork, playtime);
         LibraryView.MergeScope = MergeLibrary;
@@ -186,6 +190,9 @@ public partial class SettingsWindow : Window
             DockVisibilityAnimationSettingsHelper.TrySelectAppearance(DockAppearanceAnimationSelector, current.DockAppearanceAnimation);
             DockVisibilityAnimationSettingsHelper.TrySelectDisappearance(DockDisappearanceAnimationSelector, current.DockDisappearanceAnimation);
             DockIdleAnimationSettingsHelper.TrySelectByTag(DockIdleAnimationSelector, current.DockIdleAnimation);
+            DockHoverAnimationSettingsHelper.TrySelectByTag(DockHoverAnimationSelector, current.DockHoverAnimation);
+            DockHoverAnimationSpeedSlider.Value = current.DockHoverAnimationSpeedPercent;
+            DockHoverAnimationIntensitySlider.Value = current.DockHoverAnimationIntensityPercent;
             var titleFonts = GameTitleFont.Choices(current.TitleFontFamily);
             TitleFontSelector.ItemsSource = titleFonts;
             TitleFontSelector.SelectedItem = GameTitleFont.Find(titleFonts, current.TitleFontFamily);
@@ -263,6 +270,8 @@ public partial class SettingsWindow : Window
             (ResetDockHeightSlider, DockHeightSlider),
             (ResetDockCornerRadiusSlider, DockCornerRadiusSlider),
             (ResetDockHorizontalPositionSlider, DockHorizontalPositionSlider),
+            (ResetDockHoverAnimationSpeedSlider, DockHoverAnimationSpeedSlider),
+            (ResetDockHoverAnimationIntensitySlider, DockHoverAnimationIntensitySlider),
             (ResetDockLaunchAnimationSpeedSlider, DockLaunchAnimationSpeedSlider),
             (ResetDockLaunchAnimationIntensitySlider, DockLaunchAnimationIntensitySlider),
             (ResetDockAuroraMorphIntensitySlider, DockAuroraMorphIntensitySlider),
@@ -292,6 +301,8 @@ public partial class SettingsWindow : Window
         "DockBackgroundCustomTintOpacitySlider" => Defaults.DockBackgroundCustomTintOpacity,
         "DockBackgroundCustomLuminositySlider" => Defaults.DockBackgroundCustomLuminosity,
         "DockShadowSlider" => Defaults.DockShadowOpacity,
+        "DockHoverAnimationSpeedSlider" => Defaults.DockHoverAnimationSpeedPercent,
+        "DockHoverAnimationIntensitySlider" => Defaults.DockHoverAnimationIntensityPercent,
         "DockLaunchAnimationSpeedSlider" => Defaults.DockLaunchAnimationSpeed,
         "DockLaunchAnimationIntensitySlider" => Defaults.DockLaunchAnimationIntensity,
         "DockVisibilityAnimationSpeedSlider" => Defaults.DockVisibilityAnimationSpeedPercent,
@@ -372,6 +383,11 @@ public partial class SettingsWindow : Window
                     DockRespectReducedMotion.IsChecked = Defaults.DockRespectReducedMotion;
                     DockSmartAutoHide.IsChecked = Defaults.DockSmartAutoHide;
                     break;
+                case "HoverAnimation":
+                    DockHoverAnimationSettingsHelper.TrySelectByTag(DockHoverAnimationSelector, Defaults.DockHoverAnimation);
+                    DockHoverAnimationSpeedSlider.Value = Defaults.DockHoverAnimationSpeedPercent;
+                    DockHoverAnimationIntensitySlider.Value = Defaults.DockHoverAnimationIntensityPercent;
+                    break;
                 case "IdleAnimation":
                     DockIdleAnimationSettingsHelper.TrySelectByTag(DockIdleAnimationSelector, Defaults.DockIdleAnimation);
                     break;
@@ -386,6 +402,7 @@ public partial class SettingsWindow : Window
                     break;
             }
             UpdateDockOptions();
+            if (group == "HoverAnimation") PreviewHoverAnimation(play: false);
             QueueSaveRefresh();
             Status.Text = "Defaults restored in the draft. Preview to see them or Save to keep them.";
         }
@@ -442,6 +459,9 @@ public partial class SettingsWindow : Window
             DockVisibilityAnimationSettingsHelper.TrySelectAppearance(DockAppearanceAnimationSelector, Defaults.DockAppearanceAnimation);
             DockVisibilityAnimationSettingsHelper.TrySelectDisappearance(DockDisappearanceAnimationSelector, Defaults.DockDisappearanceAnimation);
             DockIdleAnimationSettingsHelper.TrySelectByTag(DockIdleAnimationSelector, Defaults.DockIdleAnimation);
+            DockHoverAnimationSettingsHelper.TrySelectByTag(DockHoverAnimationSelector, Defaults.DockHoverAnimation);
+            DockHoverAnimationSpeedSlider.Value = Defaults.DockHoverAnimationSpeedPercent;
+            DockHoverAnimationIntensitySlider.Value = Defaults.DockHoverAnimationIntensityPercent;
             UpdateDockVisibilityAnimationDescriptions();
             DockLaunchAnimationSpeedSlider.Value = UserSettings.DefaultDockLaunchAnimationSpeed;
             DockLaunchAnimationIntensitySlider.Value = UserSettings.DefaultDockLaunchAnimationIntensity;
@@ -456,7 +476,8 @@ public partial class SettingsWindow : Window
             DockLaunchAnimationSettingsHelper.TrySelectAuroraColorMode(DockAuroraColorModeSelector, DockAuroraColorMode.Rgb);
             DockLaunchAnimationSettingsHelper.TrySelectAuroraColorMovement(DockAuroraColorMovementSelector, DockAuroraColorMovement.Flowing);
             UpdateDockOptions();
-            Status.Text = $"Dock options reset to their defaults: Edge-Connected anchor, 40 DIP icons, centered position. Launch animation reset to {DockLaunchAnimationCatalog.Get(Defaults.DockLaunchAnimation).DisplayName}. Visibility animation reset to Unfold / Match Appearance. Idle animation reset to None.";
+            PreviewHoverAnimation(play: false);
+            Status.Text = $"Dock options reset to their defaults: Edge-Connected anchor, 40 DIP icons, centered position. Launch animation reset to {DockLaunchAnimationCatalog.Get(Defaults.DockLaunchAnimation).DisplayName}. Visibility animation reset to Unfold / Match Appearance. Hover animation reset to Liquid Swell. Idle animation reset to None.";
         }
         finally
         {
@@ -590,6 +611,52 @@ public partial class SettingsWindow : Window
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         { Status.Text = "The live idle animation preview could not start. Try again when the Dock is visible and idle."; }
+    }
+
+    private DockHoverAnimationKind SelectedDockHoverAnimationKind() =>
+        DockHoverAnimationSettingsHelper.SelectedKind(DockHoverAnimationSelector, Defaults.DockHoverAnimation);
+
+    private void UpdateDockHoverAnimationOptions()
+    {
+        var kind = SelectedDockHoverAnimationKind();
+        DockHoverAnimationDescription.Text = DockHoverAnimationSettingsHelper.DescriptionFor(kind);
+        DockHoverAnimationSpeedOptions.Visibility = LiquidDockHoverStyle.SupportsSpeed(kind) ? Visibility.Visible : Visibility.Collapsed;
+        DockHoverAnimationIntensityOptions.Visibility = LiquidDockHoverStyle.SupportsIntensity(kind) ? Visibility.Visible : Visibility.Collapsed;
+        DockHoverAnimationReducedMotionNote.Visibility = kind != DockHoverAnimationKind.None && IsEffectiveReducedMotion
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void DockHoverAnimation_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready) return;
+        UpdateDockHoverAnimationOptions();
+        PreviewHoverAnimation(play: true);
+    }
+
+    private void DockHoverAnimation_Committed(object sender, EventArgs e)
+    {
+        if (!_ready || sender is AnimationSelectorComboBox { LastCommitChangedSelection: true }) return;
+        PreviewHoverAnimation(play: true);
+    }
+
+    private void DockHoverAnimation_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_ready && !_populating) PreviewHoverAnimation(play: false);
+    }
+
+    private void PreviewHoverAnimation_Click(object sender, RoutedEventArgs e) => PreviewHoverAnimation(play: true);
+
+    private void PreviewHoverAnimation(bool play)
+    {
+        // Populating and group resets only apply quietly; there is nothing to see until Dock is the layout.
+        if (_saving || _rollingBack || (_populating && play) || LayoutDock.IsChecked != true) return;
+        try
+        {
+            Status.Text = _previewHoverAnimation?.Invoke(Draft(), play)
+                ?? "Hover animation preview is available when Settings is opened from a running Dock.";
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        { Status.Text = "The live hover animation preview could not start. Try again when the Dock is visible and idle."; }
     }
 
     private DockVisibilityAnimationKind SelectedDockAppearanceAnimationKind() =>
@@ -805,6 +872,7 @@ public partial class SettingsWindow : Window
         UpdateDockAuroraOptionVisibility();
         UpdateDockVisibilityAnimationDescriptions();
         UpdateDockIdleAnimationDescription();
+        UpdateDockHoverAnimationOptions();
     }
 
     internal bool IsSystemParametersSubscribed => _systemParametersSubscribed;
@@ -972,6 +1040,9 @@ public partial class SettingsWindow : Window
             DockRespectReducedMotion = DockRespectReducedMotion.IsChecked == true,
             DockSmartAutoHide = DockSmartAutoHide.IsChecked == true,
             DockIdleAnimation = SelectedDockIdleAnimationKind(),
+            DockHoverAnimation = SelectedDockHoverAnimationKind(),
+            DockHoverAnimationSpeedPercent = DockHoverAnimationSpeedSlider.Value,
+            DockHoverAnimationIntensityPercent = DockHoverAnimationIntensitySlider.Value,
             TitleFontFamily = (TitleFontSelector.SelectedItem as GameTitleFontChoice)?.Name,
             TitleSizePercent = TitleSizeSlider.Value,
             MonitorDevice = monitor,

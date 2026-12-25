@@ -200,6 +200,9 @@ public static class LiquidDockRenderSnapshotAdapter
                 HoverProgress = item.Hover,
                 TitleVisibility = item.TitleOpacity,
                 LocalWaveLift = item.LocalWaveHeight,
+                SweepProgress = item.SweepProgress,
+                SweepOpacity = item.SweepOpacity,
+                ExtraDim = item.ExtraDim,
                 IsRunning = options.RunningIds?.Contains(id) == true,
                 IsFocused = (options.FocusedIndex >= 0 && options.FocusedIndex == index)
                     || (options.FocusedId is not null && string.Equals(options.FocusedId, id, StringComparison.Ordinal)),
