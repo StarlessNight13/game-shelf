@@ -1,5 +1,13 @@
 # Windows release acceptance checklist
 
+## Taskbar replacements and monitor-sized overlays (2026-12-28)
+
+[Smooth](https://github.com/fursonek/smooth) draws its bar in a click-through window the size of the monitor. Game Shelf took that for a fullscreen program and hid the Shelf or Dock while the bar was visible. Click-through windows, and layered tool or non-activating windows, no longer trigger the fullscreen pause; a fullscreen program below one still does.
+
+- Release solution build passed with zero warnings and errors in an isolated copy. The new offscreen Hosting check passed on Windows and fails without the fix. A read-only look at the running Smooth confirmed the window's size and styles.
+- The rest of Hosting `--background --monitor 1 --overlap-only` did not complete: a maximized window covered the secondary display. The unchanged code stops at the same check.
+- [ ] Pending an authorized Windows desktop session with Smooth running, from Shelf and Dock: the desktop layout stays while the bar, Start and panels are open, with the bar always shown and hiding by itself; a real fullscreen game still pauses it; starting and quitting Smooth leaves it attached and correctly placed.
+
 ## Games that need administrator rights (2026-12-25)
 
 When Windows reports that a manual game or launch executable requires elevation, Game Shelf retries the same validated file through the Windows permission prompt. The 15-second launch timeout stops while the prompt is open.

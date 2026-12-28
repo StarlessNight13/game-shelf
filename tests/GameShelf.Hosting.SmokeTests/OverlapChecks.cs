@@ -79,6 +79,51 @@ internal static partial class Program
         Console.WriteLine("PASS: Dock overlap thresholds, window styles, transient windows, delays, regions and move filter.");
     }
 
+    /// <summary>Monitor-sized overlays (a taskbar replacement's bar, for example) must not count as a fullscreen program.</summary>
+    private static void CheckFullscreenOverlays()
+    {
+        // A made-up monitor far outside every display: nothing appears on screen and the user's windows cannot interfere.
+        var bounds = new Rect(-20000, -20000, 640, 360);
+        var monitor = new DesktopMonitor("Offscreen fixture", bounds, bounds, false);
+        const long tool = DesktopNative.WsExToolWindow, inactive = DesktopNative.WsExNoActivate,
+            layered = DesktopNative.WsExLayered, through = DesktopNative.WsExTransparent;
+        var program = CreatePlainWindow(0, "STATIC", "Owned offscreen program fixture", 0x80000000, 0, 0, 0, 0, 0, 0, 0, 0);
+        var overlay = CreatePlainWindow(0x8, "STATIC", "Owned offscreen overlay fixture", 0x80000000, 0, 0, 0, 0, 0, 0, 0, 0);
+        using var observer = new FullscreenActivityMonitor(monitor, _ => { }, ignoredProcess: 0);
+        try
+        {
+            Require(program != 0 && overlay != 0, "Could not create the fullscreen overlay fixtures.");
+            Require(!observer.IsPaused, "Something already covers the offscreen fixture area.");
+            Cover(overlay, bounds);
+            ShowPlainWindow(overlay, 4); // SW_SHOWNOACTIVATE
+            var style = DesktopNative.GetExStyle(overlay);
+            bool Pauses(long added)
+            {
+                DesktopNative.SetExStyle(overlay, style | added);
+                if ((added & layered) != 0)
+                    Require(SetLayeredWindowAttributes(overlay, 0, 255, DesktopNative.LwaAlpha), "Could not set fixture alpha.");
+                observer.CheckNow();
+                var paused = observer.IsPaused;
+                DesktopNative.SetExStyle(overlay, style);
+                return paused;
+            }
+            Require(Pauses(0) && Pauses(layered), "An ordinary fullscreen window no longer pauses.");
+            Require(!Pauses(layered | through | tool | inactive), "A click-through bar the size of the monitor paused the desktop.");
+            Require(!Pauses(layered | tool) && !Pauses(layered | inactive), "A monitor-sized layered overlay paused the desktop.");
+
+            // A fullscreen program under the overlay is still found.
+            Cover(program, bounds);
+            ShowPlainWindow(program, 4);
+            Require(Pauses(layered | through | tool | inactive), "An overlay hid the fullscreen program below it.");
+        }
+        finally
+        {
+            if (overlay != 0) DestroyWindow(overlay);
+            if (program != 0) DestroyWindow(program);
+        }
+        Console.WriteLine("PASS: monitor-sized overlays do not pause; fullscreen windows with or without one above still do.");
+    }
+
     private static async Task CheckBackgroundOverlapAsync(DesktopMonitor monitor)
     {
         var changes = 0;

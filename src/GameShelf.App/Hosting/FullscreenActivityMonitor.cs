@@ -238,8 +238,10 @@ internal sealed class FullscreenActivityMonitor : IDisposable
             if (mayOverlap && CountsAsOverlapping(window, outer.ToRect(), frame.ToRect(), overlapTarget!.Value))
                 overlapper = window;
             if (!coversMonitor || !CoversMonitor(frame.ToRect(), _monitor.Bounds)) return true;
+            // Taskbar replacements and similar tools draw on a see-through window the size of the monitor.
+            if (IsOverlayStyle(DesktopNative.GetExStyle(window))) return true;
             paused = true;
-            // Enumeration stops here, so a fullscreen window over the target counts whatever its style.
+            // Enumeration stops here, so a fullscreen window over the target counts even if it is transient or shaped.
             if (overlapper == 0 && overlapTarget is { } hidden && Overlaps(frame.ToRect(), hidden)) overlapper = window;
             return false;
         }, 0);

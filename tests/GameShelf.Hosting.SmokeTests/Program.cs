@@ -50,6 +50,7 @@ internal static partial class Program
         CheckHostingDecisions();
         CheckIdleMotionDecisions();
         CheckOverlapDecisions();
+        CheckFullscreenOverlays();
         var controller = new Window { Title = "Game Shelf hosting checks", Width = 300, Height = 120,
             ShowActivated = !background, ShowInTaskbar = !background };
         controller.SourceInitialized += (_, _) => PlaceBackgroundWindow(controller, monitor);
