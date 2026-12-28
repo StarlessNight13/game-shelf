@@ -7,6 +7,8 @@
 - Release solution build passed with zero warnings and errors in an isolated copy. The new offscreen Hosting check passed on Windows and fails without the fix. A read-only look at the running Smooth confirmed the window's size and styles.
 - The rest of Hosting `--background --monitor 1 --overlap-only` did not complete: a maximized window covered the secondary display. The unchanged code stops at the same check.
 - [ ] Pending an authorized Windows desktop session with Smooth running, from Shelf and Dock: the desktop layout stays while the bar, Start and panels are open, with the bar always shown and hiding by itself; a real fullscreen game still pauses it; starting and quitting Smooth leaves it attached and correctly placed.
+- Follow-up: **Settings → Dock options → Position and size → Space below** (0–200, default 0) keeps free space under the Dock for bars that do not reserve room. The desktop Dock, its preview window and a bottom launch glow rise together, and the Dock never leaves the work area. Release solution build had zero warnings and errors in an isolated copy; Core, Settings `--background` and App `--background --dock-only` passed on Windows, as did the Hosting placement decisions. The rest of Hosting stopped at the covered secondary display described above, so placement on the real desktop is untested.
+- [ ] Pending an authorized Windows desktop session: with Smooth's bar at the bottom, raise **Space below** in both anchors until covers, titles and hover clear the bar; check Preview, Save, Cancel and Reset, 125%/150% scaling, how the flat lower edge of Edge-Connected looks when raised, and the Aurora launch glow.
 
 ## Games that need administrator rights (2026-12-25)
 

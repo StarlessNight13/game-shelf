@@ -45,6 +45,7 @@ public partial class MainWindow : Window
     private DockView? _previewDock;
     private bool _placingDockPreview;
     private double _dockHorizontalPosition = UserSettings.DefaultDockHorizontalPosition;
+    private double _dockBottomSpace;
     private LayoutMode _layoutMode = LayoutMode.Shelf;
     private IDesktopHost? _host;
     private string? _monitorDevice;
@@ -160,6 +161,7 @@ public partial class MainWindow : Window
         Shelf.SetTitleFont(Preferences.TitleFontFamily, Preferences.TitleSizePercent);
         _layoutMode = EffectiveLayout(Preferences.Layout, out var unsupportedLayout);
         _dockHorizontalPosition = Preferences.DockHorizontalPosition;
+        _dockBottomSpace = Preferences.DockBottomSpace;
         if (unsupportedLayout) _settingsStatus = "Saved layout is planned and currently unavailable; showing Shelf.";
         if (_layoutMode == LayoutMode.Shelf)
         {
@@ -410,7 +412,7 @@ public partial class MainWindow : Window
             var left = Math.Clamp(center - width / 2, workArea.Left, Math.Max(workArea.Left, workArea.Right - width));
             // Both reference anchors share the stage bottom: Edge-Connected is flush and
             // Floating carries its own 26-DIP scaled clearance inside the stage height.
-            var top = Math.Clamp(workArea.Bottom - height, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - height));
+            var top = Math.Max(workArea.Top, ShelfPlacement.DockBottom(workArea, height, Preferences.DockBottomSpace, 1) - height);
             Width = width;
             Height = height;
             Left = left;
@@ -655,7 +657,8 @@ public partial class MainWindow : Window
                 MonitorDevice = _monitorDevice,
                 HorizontalPosition = _host is WindowsDesktopHost placementHost ? placementHost.HorizontalPosition : Preferences.HorizontalPosition,
                 BottomOffset = _host is WindowsDesktopHost offsetHost ? offsetHost.BottomOffset : Preferences.BottomOffset,
-                DockHorizontalPosition = _host is WindowsDesktopHost dockPlacementHost ? dockPlacementHost.DockHorizontalPosition : _dockHorizontalPosition
+                DockHorizontalPosition = _host is WindowsDesktopHost dockPlacementHost ? dockPlacementHost.DockHorizontalPosition : _dockHorizontalPosition,
+                DockBottomSpace = _host is WindowsDesktopHost dockSpaceHost ? dockSpaceHost.DockBottomSpace : _dockBottomSpace
             };
             async Task RestoreRuntimeAsync(UserSettings persisted)
             {
@@ -737,21 +740,22 @@ public partial class MainWindow : Window
             // Reference anchor modes include their own bottom clearance in the stage height
             // (Edge-Connected is flush; Floating carries the scaled 26-DIP gap). The legacy
             // saved bottom offset is preserved in preferences but not applied to placement.
-            const double dockOffset = 0;
             placementChanged = newLayout == LayoutMode.Dock
-                ? host.DockHorizontalPosition != settings.DockHorizontalPosition || host.DockBottomOffset != dockOffset
+                ? host.DockHorizontalPosition != settings.DockHorizontalPosition || host.DockBottomSpace != settings.DockBottomSpace
                 : host.HorizontalPosition != settings.HorizontalPosition || host.BottomOffset != settings.BottomOffset;
             host.HorizontalPosition = settings.HorizontalPosition;
             host.BottomOffset = settings.BottomOffset;
             host.DockHorizontalPosition = settings.DockHorizontalPosition;
-            host.DockBottomOffset = dockOffset;
+            host.DockBottomSpace = settings.DockBottomSpace;
             host.SmartAutoHide = newLayout == LayoutMode.Dock && settings.DockSmartAutoHide;
         }
         else if (newLayout == LayoutMode.Dock)
         {
-            placementChanged = Math.Abs(_dockHorizontalPosition - settings.DockHorizontalPosition) > 1e-9;
+            placementChanged = Math.Abs(_dockHorizontalPosition - settings.DockHorizontalPosition) > 1e-9
+                || Math.Abs(_dockBottomSpace - settings.DockBottomSpace) > 1e-9;
         }
         _dockHorizontalPosition = settings.DockHorizontalPosition;
+        _dockBottomSpace = settings.DockBottomSpace;
 
         if (newLayout == LayoutMode.Dock)
         {
@@ -1131,10 +1135,15 @@ public partial class MainWindow : Window
             bounds = workArea = new Rect(wa.Left * dpiScale, wa.Top * dpiScale, wa.Width * dpiScale, wa.Height * dpiScale);
         }
         var horizontal = _host is WindowsDesktopHost host ? host.DockHorizontalPosition : Preferences.DockHorizontalPosition;
-        return AuroraGlowPlacement.Calculate(
+        AuroraOverlayPlacement Place(double bottom) => AuroraGlowPlacement.Calculate(
             bounds.Left, bounds.Top, bounds.Right, bounds.Bottom,
-            workArea.Left, workArea.Top, workArea.Right, workArea.Bottom,
+            workArea.Left, workArea.Top, workArea.Right, bottom,
             dpiScale, spec.AuroraGlowHeight, horizontal);
+        var placement = Place(workArea.Bottom);
+        var space = _host is WindowsDesktopHost spaceHost ? spaceHost.DockBottomSpace : Preferences.DockBottomSpace;
+        // A glow along the bottom rises with the Dock; one beside a side or top taskbar stays there.
+        return space > 0 && placement.Edge == AuroraGlowEdge.Bottom
+            ? Place(ShelfPlacement.DockBottom(workArea, spec.AuroraGlowHeight * dpiScale, space, dpiScale)) : placement;
     }
 
     private void AttachAuroraPresenter(DockView view)
@@ -1571,7 +1580,7 @@ public partial class MainWindow : Window
                 return view;
             })
             {
-                DockHorizontalPosition = Preferences.DockHorizontalPosition, DockBottomOffset = 0,
+                DockHorizontalPosition = Preferences.DockHorizontalPosition, DockBottomSpace = Preferences.DockBottomSpace,
                 SmartAutoHide = Preferences.DockSmartAutoHide
             };
             host.AutoHiddenChanged += (_, _) => _sounds.Play(host.IsAutoHidden ? SoundCue.DockHide : SoundCue.DockShow);

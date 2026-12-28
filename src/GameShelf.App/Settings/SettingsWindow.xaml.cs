@@ -173,6 +173,7 @@ public partial class SettingsWindow : Window
             DockCornerRadiusSlider.Value = current.DockCornerRadius;
             DockHorizontalPositionSlider.Value = current.DockHorizontalPosition;
             DockBottomOffsetSlider.Value = current.DockBottomOffset;
+            DockBottomSpaceSlider.Value = current.DockBottomSpace;
             DockStyleSelector.SelectedIndex = (int)current.DockStyle;
             SelectDockAnchorMode(current.DockAnchorMode);
             DockBackgroundCustomColor.Text = current.DockBackgroundCustomColor;
@@ -270,6 +271,7 @@ public partial class SettingsWindow : Window
             (ResetDockHeightSlider, DockHeightSlider),
             (ResetDockCornerRadiusSlider, DockCornerRadiusSlider),
             (ResetDockHorizontalPositionSlider, DockHorizontalPositionSlider),
+            (ResetDockBottomSpaceSlider, DockBottomSpaceSlider),
             (ResetDockHoverAnimationSpeedSlider, DockHoverAnimationSpeedSlider),
             (ResetDockHoverAnimationIntensitySlider, DockHoverAnimationIntensitySlider),
             (ResetDockLaunchAnimationSpeedSlider, DockLaunchAnimationSpeedSlider),
@@ -297,6 +299,7 @@ public partial class SettingsWindow : Window
         "DockCornerRadiusSlider" => Defaults.DockCornerRadius,
         "DockHorizontalPositionSlider" => Defaults.DockHorizontalPosition,
         "DockBottomOffsetSlider" => Defaults.DockBottomOffset,
+        "DockBottomSpaceSlider" => Defaults.DockBottomSpace,
         "DockBackgroundCustomOpacitySlider" => Defaults.DockBackgroundCustomOpacity,
         "DockBackgroundCustomTintOpacitySlider" => Defaults.DockBackgroundCustomTintOpacity,
         "DockBackgroundCustomLuminositySlider" => Defaults.DockBackgroundCustomLuminosity,
@@ -366,6 +369,7 @@ public partial class SettingsWindow : Window
                     DockWidthSlider.Value = Defaults.DockWidthPercent;
                     DockHeightSlider.Value = Defaults.DockHeight;
                     DockHorizontalPositionSlider.Value = Defaults.DockHorizontalPosition;
+                    DockBottomSpaceSlider.Value = Defaults.DockBottomSpace;
                     DockMonitors.SelectedIndex = 0;
                     break;
                 case "LaunchAnimation":
@@ -442,6 +446,7 @@ public partial class SettingsWindow : Window
             DockCornerRadiusSlider.Value = Defaults.DockCornerRadius;
             DockHorizontalPositionSlider.Value = UserSettings.DefaultDockHorizontalPosition;
             DockBottomOffsetSlider.Value = UserSettings.DefaultDockBottomOffset;
+            DockBottomSpaceSlider.Value = Defaults.DockBottomSpace;
             DockStyleSelector.SelectedIndex = 0;
             SelectDockAnchorMode(DockAnchorMode.EdgeConnected);
             DockBackgroundCustomColor.Text = Defaults.DockBackgroundCustomColor;
@@ -1009,6 +1014,7 @@ public partial class SettingsWindow : Window
             DockCornerRadius = DockCornerRadiusSlider.Value,
             DockHorizontalPosition = DockHorizontalPositionSlider.Value,
             DockBottomOffset = DockBottomOffsetSlider.Value,
+            DockBottomSpace = DockBottomSpaceSlider.Value,
             DockStyle = DockStyleSelector.SelectedIndex == 1 ? DockStyle.Connected : DockStyle.Separate,
             DockAnchorMode = SelectedDockAnchorMode(),
             DockBackground = SelectedDockBackgroundKind(),

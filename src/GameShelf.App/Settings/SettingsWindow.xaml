@@ -318,6 +318,14 @@
                     <TextBlock Style="{StaticResource SliderValue}" Text="{Binding ElementName=DockHeightSlider, Path=Value, StringFormat={}{0:0} px}"/>
                   </StackPanel>
                 </settings:SettingsRow>
+                <Border Style="{StaticResource GroupDivider}"/>
+                <settings:SettingsRow Header="Space below" Description="Lifts the Dock above another app's bar at the bottom of the screen.">
+                  <StackPanel Orientation="Horizontal">
+                    <Button x:Name="ResetDockBottomSpaceSlider" Style="{StaticResource SliderReset}" Tag="{Binding ElementName=DockBottomSpaceSlider}" Click="ResetSlider_Click" AutomationProperties.Name="Reset space below the Dock"/>
+                    <Slider x:Name="DockBottomSpaceSlider" Style="{StaticResource RowSlider}" Minimum="0" Maximum="200" TickFrequency="1" IsSnapToTickEnabled="True" Value="0" AutomationProperties.Name="Space below the Dock" ValueChanged="Dock_ValueChanged"/>
+                    <TextBlock Style="{StaticResource SliderValue}" Text="{Binding ElementName=DockBottomSpaceSlider, Path=Value, StringFormat={}{0:0} px}"/>
+                  </StackPanel>
+                </settings:SettingsRow>
               </StackPanel>
             </Border>
             <DockPanel Margin="0,24,0,8">

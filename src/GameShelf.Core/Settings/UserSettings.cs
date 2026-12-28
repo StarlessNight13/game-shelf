@@ -32,6 +32,7 @@ public sealed record UserSettings
     public const double MaximumDockShadowOpacity = 1;
     public const double DefaultDockShadowOpacity = 0.5;
     public const double MaximumDockBottomOffset = 200;
+    public const double MaximumDockBottomSpace = 200;
     public const double MinimumDockHoverAnimationSpeedPercent = 50;
     public const double MaximumDockHoverAnimationSpeedPercent = 200;
     public const double DefaultDockHoverAnimationSpeedPercent = 100;
@@ -124,6 +125,11 @@ public sealed record UserSettings
     public double DockHorizontalPosition { get; init; } = DefaultDockHorizontalPosition;
     /// <summary>Distance in DIPs between the dock and the selected work area's bottom edge.</summary>
     public double DockBottomOffset { get; init; } = DefaultDockBottomOffset;
+    /// <summary>
+    /// Free space in DIPs kept under the Dock, for bars that do not reserve room on the desktop. Separate from the
+    /// retired <see cref="DockBottomOffset"/>, whose saved values never applied to the current Dock.
+    /// </summary>
+    public double DockBottomSpace { get; init; }
     public DockStyle DockStyle { get; init; } = DockStyle.Separate;
     /// <summary>Dock anchor shape: edge-connected (default) or floating above the work-area edge.</summary>
     public DockAnchorMode DockAnchorMode { get; init; } = DockAnchorMode.EdgeConnected;
@@ -241,6 +247,7 @@ public sealed record UserSettings
             || !double.IsFinite(DockHeight) || DockHeight is < MinimumDockHeight or > MaximumDockHeight
             || !double.IsFinite(DockHorizontalPosition) || DockHorizontalPosition is < 0 or > 1
             || !double.IsFinite(DockBottomOffset) || DockBottomOffset is < 0 or > MaximumDockBottomOffset
+            || !double.IsFinite(DockBottomSpace) || DockBottomSpace is < 0 or > MaximumDockBottomSpace
             || !double.IsFinite(DockShadowOpacity) || DockShadowOpacity is < MinimumDockShadowOpacity or > MaximumDockShadowOpacity
             || !Enum.IsDefined(DockLaunchAnimation)
             || !double.IsFinite(DockLaunchAnimationSpeed) || DockLaunchAnimationSpeed is < MinimumDockLaunchAnimationSpeed or > MaximumDockLaunchAnimationSpeed

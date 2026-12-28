@@ -39,6 +39,12 @@ internal static partial class Program
         Require(WindowsDesktopHost.ClassifySettingChange(null, same, false, 0) == Action.Rebuild,
             "An unknown attachment topology did not rebuild.");
 
+        // Space under the Dock: none by default, scaled by DPI, and never pushes the Dock off the work area.
+        var work = second.WorkArea;
+        Require(ShelfPlacement.DockBottom(work, 280, 0, 1.5) == 1032 && ShelfPlacement.DockBottom(work, 280, 56, 1) == 976
+            && ShelfPlacement.DockBottom(work, 280, 56, 1.5) == 948 && ShelfPlacement.DockBottom(work, 900, 200, 1) == 900
+            && ShelfPlacement.DockBottom(work, 2000, 200, 1) == 1032, "The space under the Dock was placed wrongly.");
+
         foreach (var eventId in new uint[] { 0x0003, 0x0016, 0x0017, 0x8000, 0x8001, 0x8002, 0x8003, 0x800B, 0x8017, 0x8018 })
         {
             Require(FullscreenActivityMonitor.CanChangeState(eventId, paused: true), $"Paused event 0x{eventId:X} was ignored.");

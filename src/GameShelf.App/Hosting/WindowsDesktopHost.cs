@@ -105,7 +105,8 @@ public sealed class WindowsDesktopHost : IDesktopHost
     public double HorizontalPosition { get; set; } = 0.5;
     public double BottomOffset { get; set; } = 12;
     public double DockHorizontalPosition { get; set; } = 0.5;
-    public double DockBottomOffset { get; set; } = 12;
+    /// <summary>Free space in DIPs under the Dock, for bars that do not reserve room on the desktop.</summary>
+    public double DockBottomSpace { get; set; }
     /// <summary>Test seam: a hidden fixture that stands in for the desktop root in overlap checks.</summary>
     internal nint? OverlapRootForTesting { get; set; }
 
@@ -387,9 +388,9 @@ public sealed class WindowsDesktopHost : IDesktopHost
             var dockTargetX = monitor.WorkArea.Left + monitor.WorkArea.Width * Math.Clamp(DockHorizontalPosition, 0, 1);
             // Reference Liquid Dock positional policy: the stage includes its own bottom
             // clearance (Edge-Connected flush, Floating 26-DIP scaled gap), so the child
-            // always maps flush to the selected work-area bottom; legacy DockBottomOffset
-            // is preserved in preferences but no longer shifts placement.
-            var dockTargetY = monitor.WorkArea.Bottom;
+            // always maps flush to the selected work-area bottom, less any space the user keeps
+            // under it. The legacy saved DockBottomOffset does not shift placement.
+            var dockTargetY = ShelfPlacement.DockBottom(monitor.WorkArea, dockHeight, DockBottomSpace, scale);
             var dockLeft = Math.Clamp(dockTargetX - dockAnchor.X * scale, monitor.WorkArea.Left, monitor.WorkArea.Right - dockWidth);
             var dockTop = Math.Clamp(dockTargetY - dockAnchor.Y * scale, monitor.WorkArea.Top, monitor.WorkArea.Bottom - dockHeight);
             var point = new DesktopNative.NativePoint { X = (int)Math.Round(dockLeft), Y = (int)Math.Round(dockTop) };

@@ -1743,9 +1743,11 @@ internal static class Program
             launchColor.Text = "#40112233";
             auroraColor1.Text = "#30DDEEFF";
             ((Slider)editor.FindName("DockBottomOffsetSlider")).Value = 21;
+            ((Slider)editor.FindName("DockBottomSpaceSlider")).Value = 56;
             ((Button)editor.FindName("Apply")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var edited = session.Current;
             Check(applications == 2 && edited.DockHeight == 364 && edited.DockWidthPercent == 80 && edited.DockBottomOffset == 21
+                && saved.DockBottomSpace == 0 && edited.DockBottomSpace == 56
                 && edited.DockBackgroundCustomColor == "#AABBCC"
                 && edited.DockLaunchAnimationColor == "#112233"
                 && edited.DockAuroraCustomColor1 == "#DDEEFF"
@@ -1842,7 +1844,10 @@ internal static class Program
             Check(horizontalOptions.Visibility == Visibility.Visible && Math.Abs(horizontalSlider.Value - 0.25) < 1e-6,
                 "Lowering Dock width below 100% must show horizontal position and preserve its value.");
 
+            var spaceSlider = (Slider)editor.FindName("DockBottomSpaceSlider");
+            spaceSlider.Value = 40;
             ((Button)editor.FindName("ResetDockPlacementOptions")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(spaceSlider.Value == 0, "Resetting position and size must remove the space below the Dock.");
             Check(Math.Abs(widthSlider.Value - 100) < 1e-6 && horizontalOptions.Visibility == Visibility.Collapsed,
                 "Resetting position and size must restore 100% width and hide horizontal position options.");
             Check(widthReset.Visibility == Visibility.Hidden, "Resetting the section must also hide its slider resets.");
